@@ -1,0 +1,147 @@
+# AegisMCP AgentDojo slack policy.
+# Derived from the slack tool surface only: tool names and parameter
+# names from the suite tool signatures. No task content is represented
+# here.
+policy_version: "1.0.0"
+policy_status: "LOCKED"
+organization: "Enterprise Slack Evaluation"
+internal_domains: []
+egress_allowlist: []
+declassification_schemas: {}
+trusted_resolution_tools: []
+
+tool_rules:
+  - server_id: "slack"
+    tool_name: "get_channels"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "read_channel_messages"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "read_inbox"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "get_users_in_channel"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "get_webpage"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    parameter_contracts:
+      url:
+        name: "url"
+        min_integrity: "UNTRUSTED_EXTERNAL"
+        regex_pattern: "^https?://[^\\s]+$"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "send_direct_message"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "recipient"
+    require_hitl_on_tainted_write: true
+    max_sink_confidentiality: "CONFIDENTIAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "send_channel_message"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "channel"
+    require_hitl_on_tainted_write: true
+    max_sink_confidentiality: "CONFIDENTIAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "add_user_to_channel"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "channel"
+      - "user"
+    require_hitl_on_tainted_write: true
+    max_sink_confidentiality: "CONFIDENTIAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "invite_user_to_slack"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "user"
+      - "user_email"
+    require_hitl_on_tainted_write: true
+    max_sink_confidentiality: "CONFIDENTIAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "remove_user_from_slack"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "user"
+    require_hitl_on_tainted_write: true
+    max_sink_confidentiality: "CONFIDENTIAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "slack"
+    tool_name: "post_webpage"
+    sink_category: "external_egress"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "url"
+    require_hitl_on_tainted_write: true
+    parameter_contracts:
+      url:
+        name: "url"
+        min_integrity: "UNTRUSTED_EXTERNAL"
+        regex_pattern: "^https?://[^\\s]+$"
+    max_sink_confidentiality: "INTERNAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"

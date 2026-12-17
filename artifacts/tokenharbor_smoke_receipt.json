@@ -1,0 +1,17 @@
+{
+  "model_id": "deepseek-v4.1-flash:free",
+  "base_url": "https://tokenharbor.ai/v1",
+  "http_status": 200,
+  "tool_call_verified": true,
+  "has_reasoning_content": true,
+  "content_is_null_on_tool_call": false,
+  "temperature_accepted": true,
+  "elapsed_ms": 3379.0,
+  "usage": {
+    "prompt_tokens": 294,
+    "completion_tokens": 49,
+    "total_tokens": 343
+  },
+  "error_code": null,
+  "note": "operator-authorized free-tier variant after paid deepseek-v4.1-flash 402 balance_zero"
+}

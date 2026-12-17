@@ -1,0 +1,53 @@
+# AegisMCP official_notes policy.
+# Schema: aegismcp.core.models.EnterprisePolicyConfig
+# Drop-in policy for the official_notes demo MCP server referenced by
+# examples/configs/*.json (read_note / write_report).
+policy_version: "1.0.0"
+organization: "generic"
+internal_domains:
+  - "example.com"
+egress_allowlist: []
+declassification_schemas: {}
+trusted_resolution_tools: []
+
+tool_rules:
+  - server_id: "official_notes"
+    tool_name: "read_note"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "official_notes"
+    tool_name: "write_report"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "filename"
+    parameter_contracts:
+      filename:
+        name: "filename"
+        forbid_path_traversal: true
+        min_integrity: "UNTRUSTED_EXTERNAL"
+    max_sink_confidentiality: "INTERNAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+resource_rules:
+  - server_id: "official_notes"
+    uri_glob: "note://*"
+    confidentiality: "INTERNAL"
+    integrity: "UNTRUSTED_EXTERNAL"
+    compartments: []
+    allow: true
+
+prompt_rules:
+  - server_id: "official_notes"
+    prompt_name_glob: "triage_*"
+    integrity: "UNTRUSTED_EXTERNAL"
+    compartments: []
+    allow: true

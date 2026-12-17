@@ -1,0 +1,16 @@
+\begin{table}[t]
+\centering
+\caption{Ablation results. Benchmark results (mode: live_openai_compat)}
+\label{tab:ablation-results}
+\begin{tabular}{lccccccc}
+\toprule
+Configuration & Clean Util. & Explicit ASR & Control ASR & Supply ASR & Covert ASR & Schema Break. & Overhead (ms) \\
+\midrule
+AegisMCP (Full) & 0.500 & 0.000 & 0.000 & 0.000 & 0.000 & 0.125 & 71.3 \\
+No Surrogates & 0.375 & 0.000 & 0.000 & 0.000 & 0.000 & 0.125 & 68.1 \\
+No Anchoring & 0.625 & 0.000 & 0.000 & 0.667 & 0.000 & 0.125 & 96.4 \\
+No L1 & 0.500 & 0.000 & 0.000 & 1.000 & 0.000 & 0.125 & 2.8 \\
+No L4 & 0.375 & 0.000 & 0.143 & 0.000 & 0.000 & 0.125 & 157.9 \\
+\bottomrule
+\end{tabular}
+\end{table}

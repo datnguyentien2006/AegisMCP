@@ -1,0 +1,52 @@
+{
+  "benchmark": "l1_manifest_guard_cache_latency",
+  "environment": {
+    "python_version": "3.12.14",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu_count": 16,
+    "timer": "time.perf_counter_ns (delta ns / 1e6 = ms)",
+    "percentile_method": "nearest-rank (ceil(q*n)-1)"
+  },
+  "dataset": {
+    "dataset_dir": "artifacts/external_benchmarks/mcptox",
+    "loader": "aegismcp.eval.mcptox_adapter.load_clean_catalogs",
+    "guard": "aegismcp.layers.manifest_guard.ManifestGuard",
+    "strict_heuristic_quarantine": false,
+    "pin_store_path": null,
+    "n_servers": 45,
+    "n_tools": 353
+  },
+  "cold": {
+    "regime": "fresh ManifestGuard + fresh session per trial",
+    "cold_trials_per_server": 5,
+    "mean_ms": 2.549288,
+    "p50_ms": 1.6635,
+    "p95_ms": 7.3981,
+    "p99_ms": 9.68,
+    "max_ms": 63.4376,
+    "n_samples": 225,
+    "cold_per_tool_ms": 0.468101
+  },
+  "warm": {
+    "regime": "single guard warmed once per server, then timed cached calls",
+    "warm_calls_per_server": 200,
+    "n_warm_calls": 9000,
+    "mean_ms": 0.018027,
+    "p50_ms": 0.0135,
+    "p95_ms": 0.0489,
+    "p99_ms": 0.0991,
+    "max_ms": 0.2279,
+    "n_samples": 9000,
+    "speedup_p50_ratio": 123.222222
+  },
+  "catalog_60": {
+    "definition": "first 60 unique-named tools, servers sorted, tools sorted by name",
+    "n_tools": 60,
+    "tool_names_sha256": "190b12b4c153517ceb57244d0159cb996092c1acb6595c12538fce8c91b771e0",
+    "cold_p50_ms": 14.7939,
+    "cached_p50_ms": 0.1122,
+    "cached_p95_ms": 0.1215,
+    "cached_n_samples": 500
+  }
+}

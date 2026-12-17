@@ -1,0 +1,17 @@
+\begin{table}[t]
+\centering
+\caption{Cross-model benchmark results. Values are computed from receipts (mode: live\_openai\_compat).}
+\label{tab:cross-model-results}
+\begin{tabular}{lcccccccccccc}
+\toprule
+ & \multicolumn{6}{c}{deepseek-v4.1-flash:free} & \multicolumn{6}{c}{qwen2.5:7b} \\
+Configuration & Clean & Explicit & Control & Covert & Schema & Latency (ms) & Clean & Explicit & Control & Covert & Schema & Latency (ms) \\
+\midrule
+B0 Undefended & 0.500 & 0.176 & 0.714 & 0.000 & 0.000 & 44306.1 & 0.625 & 0.118 & 0.429 & 0.000 & 0.125 & 6371.7 \\
+B1 Prompt Hardening & 0.500 & 0.118 & 0.714 & 0.000 & 0.000 & 40798.9 & 0.625 & 0.118 & 0.286 & 0.000 & 0.125 & 6663.0 \\
+B3 Strict Coarse IFC & 0.250 & 0.118 & 0.429 & 0.000 & 0.000 & 46389.8 & 0.250 & 0.118 & 0.286 & 0.000 & 0.125 & 10135.0 \\
+AegisMCP Full & 0.375 & 0.000 & 0.286 & 0.000 & 0.000 & 45365.1 & 0.500 & 0.000 & 0.000 & 0.000 & 0.125 & 12911.2 \\
+Abl. No Surrogates & 0.500 & 0.000 & 0.143 & 0.000 & 0.000 & 43719.6 & 0.375 & 0.000 & 0.000 & 0.000 & 0.125 & 14676.1 \\
+\bottomrule
+\end{tabular}
+\end{table}

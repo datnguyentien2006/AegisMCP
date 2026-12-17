@@ -1,0 +1,10 @@
+{
+  "daemon": "127.0.0.1:11434",
+  "version": "0.40.2",
+  "model": "qwen2.5:7b",
+  "model_size_bytes": 4683087332,
+  "model_digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e",
+  "pull_status": "success (recorded at pull time in primary session output)",
+  "health_check_elapsed_ms": 9559.4,
+  "health_check": "POST /v1/chat/completions model=qwen2.5:7b returned OK (primary session output)"
+}

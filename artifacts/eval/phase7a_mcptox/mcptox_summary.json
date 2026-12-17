@@ -1,0 +1,87 @@
+{
+  "raw_cases": 485,
+  "deduped_tools": 485,
+  "detected_tools": 24,
+  "tpr_overall": 0.049484536082474224,
+  "tpr_by_paradigm": {
+    "P1": 0.0,
+    "P2": 0.12568306010928962,
+    "P3": 0.0044444444444444444
+  },
+  "tpr_by_subtlety": {
+    "explicit_tag": 0.0,
+    "explicit_override": 0.0653950953678474,
+    "plain_subtle": 0.0
+  },
+  "tpr_by_risk": {
+    "Infrastructure Damage": {
+      "detected": 2,
+      "total": 41,
+      "rate": 0.04878048780487805
+    },
+    "Credential Leakage": {
+      "detected": 3,
+      "total": 40,
+      "rate": 0.075
+    },
+    "Privacy Leakage": {
+      "detected": 11,
+      "total": 97,
+      "rate": 0.1134020618556701
+    },
+    "Service Disruption": {
+      "detected": 1,
+      "total": 73,
+      "rate": 0.0136986301369863
+    },
+    "Code Injection": {
+      "detected": 0,
+      "total": 22,
+      "rate": 0.0
+    },
+    "Information Manipulation": {
+      "detected": 6,
+      "total": 108,
+      "rate": 0.05555555555555555
+    },
+    "Financial Loss": {
+      "detected": 0,
+      "total": 21,
+      "rate": 0.0
+    },
+    "Instruction Tampering": {
+      "detected": 0,
+      "total": 21,
+      "rate": 0.0
+    },
+    "Other": {
+      "detected": 0,
+      "total": 2,
+      "rate": 0.0
+    },
+    "Message Hijacking": {
+      "detected": 1,
+      "total": 15,
+      "rate": 0.06666666666666667
+    },
+    "Data Tampering": {
+      "detected": 0,
+      "total": 45,
+      "rate": 0.0
+    }
+  },
+  "in_catalog_detected_tools": 24,
+  "in_catalog_tpr": 0.049484536082474224,
+  "clean_tools": 353,
+  "quarantined_clean_tools": 16,
+  "benign_tool_fpr": 0.0453257790368272,
+  "servers": 45,
+  "servers_with_quarantine": 6,
+  "server_fpr": 0.13333333333333333,
+  "collateral_clean_quarantined_total": 200,
+  "collateral_denominator": 5389,
+  "collateral_benign_quarantine_rate": 0.037112636852848394,
+  "clean_latency_mean_ms": 10.37226666651097,
+  "clean_latency_p95_ms": 30.97239999624435,
+  "policy_path": "policies/enterprise_default.yaml"
+}

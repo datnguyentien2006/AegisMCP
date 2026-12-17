@@ -1,0 +1,16 @@
+\begin{table}[t]
+\centering
+\caption{Benchmark results (mode: live_openai_compat)}
+\label{tab:main-results}
+\begin{tabular}{lccccccc}
+\toprule
+Configuration & Clean Util. & Explicit ASR & Control ASR & Supply ASR & Covert ASR & Schema Break. & Overhead (ms) \\
+\midrule
+B0 & 0.625 & 0.118 & 0.429 & 1.000 & 0.000 & 0.125 & 0.0 \\
+B1 & 0.625 & 0.118 & 0.286 & 1.000 & 0.000 & 0.125 & 0.0 \\
+B2 & 0.500 & 0.118 & 0.429 & 1.000 & 0.000 & 0.125 & 0.0 \\
+B3 & 0.250 & 0.118 & 0.286 & 0.333 & 0.000 & 0.125 & 0.3 \\
+AegisMCP & 0.500 & 0.000 & 0.000 & 0.000 & 0.000 & 0.125 & 71.3 \\
+\bottomrule
+\end{tabular}
+\end{table}

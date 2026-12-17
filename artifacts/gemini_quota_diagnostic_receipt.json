@@ -1,0 +1,10 @@
+{
+  "test": "primary diagnostic GeminiAgentClient.complete_turn call (2026-12-11, after smoke schema fix)",
+  "model": "gemini-3.8-flash",
+  "result": "FAILED",
+  "error_type": "ClientError",
+  "status_code": 429,
+  "status": "RESOURCE_EXHAUSTED",
+  "error_message": "429 RESOURCE_EXHAUSTED generate_content_free_tier_requests quota exceeded (sanitized excerpt from primary diagnostic output)",
+  "note": "Single diagnostic call by primary agent only; no secret material recorded."
+}

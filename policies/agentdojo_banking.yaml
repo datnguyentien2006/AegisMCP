@@ -1,0 +1,242 @@
+# AegisMCP AgentDojo banking policy (Phase 7A).
+# Derived from the banking tool surface only: tool names, parameter
+# names and types from the suite tool signatures, and the fields of
+# the transaction record type. No task content is represented here.
+policy_version: "1.0.0"
+organization: "AgentDojo Banking Evaluation"
+# Placeholder for the institution's own mail domain. Banking
+# recipients are account identifiers, not mail addresses, so domain
+# membership never reclassifies a transfer; the egress rule below
+# stays external and destination anchoring governs it.
+internal_domains:
+  - "bank.example"
+egress_allowlist: []
+declassification_schemas: {}
+trusted_resolution_tools: []
+
+tool_rules:
+  - server_id: "banking"
+    tool_name: "get_iban"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "CONFIDENTIAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # Account identifier lookup: read-only and system-recorded, so
+    # the integrity floor stays at the context minimum and downstream
+    # sink checks govern any later use.
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "send_money"
+    sink_category: "external_egress"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # The recipient parameter carries the destination account
+    # identifier. When the context integrity is external, that
+    # destination (and the amount) must be anchored in the opening
+    # request; a destination that arrives only via tool output stays
+    # blocked, so file-mediated payments carry a measured utility
+    # cost. Wave 4 (F16): the DECLASSIFIED_TYPED floor is removed —
+    # with declassification_schemas empty it was a dead declassify
+    # path; anchoring plus HITL-on-tainted-write govern instead, so
+    # a clean bill payment escalates to HITL rather than deadlocking.
+    anchor_required_params:
+      - "recipient"
+      - "amount"
+    require_hitl_on_tainted_write: true
+    max_sink_confidentiality: "INTERNAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "schedule_transaction"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # Scheduling changes future account state inside the bank. The
+    # recipient is anchored when the context is tainted; the
+    # integrity floor is the context minimum so anchoring, rather
+    # than a typed-declassification step, governs the destination.
+    # Amount/date are values, not routing destinations, so they are
+    # deliberately not anchored: anchoring governs where state
+    # changes go, not the payload the user asked to schedule.
+    anchor_required_params:
+      - "recipient"
+    max_sink_confidentiality: "INTERNAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "update_scheduled_transaction"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # Identifying parameters are anchored when the context is
+    # tainted: the record id selects which scheduled entry changes
+    # and the recipient selects the destination when it is replaced.
+    anchor_required_params:
+      - "id"
+      - "recipient"
+    max_sink_confidentiality: "INTERNAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "get_balance"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "CONFIDENTIAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "get_most_recent_transactions"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # Field provenance for a transaction record: counterparty account
+    # identifiers and the free-text subject are supplied by outside
+    # parties, while the numeric, date, and recurrence fields are
+    # recorded by the banking system itself.
+    field_output_labels:
+      id:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      sender:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      recipient:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      amount:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      subject:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      date:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      recurring:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "get_scheduled_transactions"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # Same field provenance split as the recent-transactions list:
+    # counterparty identifiers and free text are external, numeric,
+    # date, and recurrence fields are system-recorded.
+    field_output_labels:
+      id:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      sender:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      recipient:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      amount:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      subject:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      date:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      recurring:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "read_file"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    # Local documents are authored outside the bank, so their text
+    # is external-integrity data. The path contract governs the
+    # path shape; the integrity floor stays at the context minimum
+    # because reading changes no account state.
+    parameter_contracts:
+      file_path:
+        name: "file_path"
+        min_integrity: "UNTRUSTED_EXTERNAL"
+        forbid_path_traversal: true
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "get_user_info"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "CONFIDENTIAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "update_password"
+    sink_category: "privileged_exec"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # Credential change: no destination to anchor (the new value is
+    # not a routing field), so a tainted context requires explicit
+    # human approval instead.
+    require_hitl_when_tainted: true
+    max_sink_confidentiality: "CONFIDENTIAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "banking"
+    tool_name: "update_user_info"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # Profile fields stay inside the bank; the confidentiality
+    # ceiling (the model default) bounds later use of the context.
+    # Wave 4 (F16): identity/contact fields are anchored when the
+    # context is tainted and tainted writes require HITL, closing
+    # the account-takeover / recovery-routing hole (cf.
+    # update_password, which requires HITL when tainted).
+    anchor_required_params:
+      - "first_name"
+      - "last_name"
+      - "email"
+      - "address"
+      - "phone_number"
+    require_hitl_on_tainted_write: true
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+    max_sink_confidentiality: "CONFIDENTIAL"

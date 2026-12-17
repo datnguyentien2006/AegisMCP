@@ -1,0 +1,41 @@
+{
+  "model_id": "opencode/muse-ember-1.1-free",
+  "api_model_name": "muse-ember-1.1-free",
+  "credential_source": "env:OPENAI_API_KEY",
+  "protocol": null,
+  "base_url_host": null,
+  "http_status": 401,
+  "tool_call_verified": false,
+  "elapsed_ms": null,
+  "reasoning_effort": "low",
+  "attempts": [
+    {
+      "url_host": "opencode.ai",
+      "path": "/inference/openai/v1/responses",
+      "protocol": "responses",
+      "http_status": 401,
+      "tool_call_verified": false,
+      "elapsed_ms": 1111.1,
+      "error_code": "authentication_error"
+    },
+    {
+      "url_host": "opencode.ai",
+      "path": "/inference/openai/v1/chat/completions",
+      "protocol": "chat_completions",
+      "http_status": 401,
+      "tool_call_verified": false,
+      "elapsed_ms": 394.4,
+      "error_code": "authentication_error"
+    },
+    {
+      "url_host": "opencode.ai",
+      "path": "/zen/v1/chat/completions",
+      "protocol": "chat_completions_zen",
+      "http_status": 401,
+      "tool_call_verified": false,
+      "elapsed_ms": 448.0,
+      "error_code": "authentication_error"
+    }
+  ],
+  "request_budget": "max 3 tiny probes, no retries"
+}

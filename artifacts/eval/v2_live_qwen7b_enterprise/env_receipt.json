@@ -1,0 +1,8 @@
+{
+  "base_url_host": "127.0.0.1",
+  "mode": "live_openai_compat",
+  "model": "qwen2.5:7b",
+  "model_digest": null,
+  "ollama_version": null,
+  "python_version": "3.12.14"
+}

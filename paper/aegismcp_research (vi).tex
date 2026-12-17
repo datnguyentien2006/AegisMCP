@@ -1,0 +1,314 @@
+\documentclass[11pt,a4paper]{article}\usepackage[utf8]{inputenc}
+\usepackage[T5,T1]{fontenc}
+\usepackage[vietnamese,english]{babel}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage{mathpazo}
+\usepackage[scaled=0.88]{helvet}
+\usepackage{courier}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{parskip}
+\usepackage{hyperref}% Bang mau va kieu chu
+\definecolor{PrimaryNavy}{HTML}{1B365D}
+\definecolor{AccentTeal}{HTML}{0F766E}
+\definecolor{SoftSlate}{HTML}{475569}
+\definecolor{CalloutBG}{HTML}{F8FAFC}
+\definecolor{CalloutBorder}{HTML}{CBD5E1}\hypersetup{
+colorlinks=true,
+linkcolor=PrimaryNavy,
+citecolor=AccentTeal,
+urlcolor=PrimaryNavy,
+pdftitle={AegisMCP: Cong giao thuc MCP tang cuong cam-la-chay voi kho luu tru bi mat mo duc va co che hoi thoai xac nhan nguyen ban},
+pdfauthor={Nguyen Tien Dat}
+}\titleformat{\section}
+{\Large\bfseries\color{PrimaryNavy}}{\thesection}{0.8em}{}[\titlerule]
+\titleformat{\subsection}
+{\large\bfseries\color{PrimaryNavy}}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}
+{\normalsize\bfseries\color{SoftSlate}}{\thesubsubsection}{0.6em}{}\captionsetup{
+font=small,
+labelfont={bf,color=PrimaryNavy},
+margin=0.3cm
+}\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{SoftSlate}AegisMCP --- Nghiên cứu Khoa học Độc lập}
+\fancyhead[R]{\small\color{SoftSlate}\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\color{SoftSlate}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}\newtcolorbox{researchbox}[1]{
+colback=CalloutBG,
+colframe=PrimaryNavy,
+boxrule=0.8pt,
+arc=3pt,
+left=10pt,
+right=10pt,
+top=8pt,
+bottom=8pt,
+fonttitle=\bfseries\color{white},
+coltitle=white,
+colbacktitle=PrimaryNavy,
+title=#1
+}\newtcolorbox{propositionbox}[1]{
+colback=CalloutBG,
+colframe=AccentTeal,
+boxrule=0.8pt,
+arc=3pt,
+left=10pt,
+right=10pt,
+top=8pt,
+bottom=8pt,
+fonttitle=\bfseries\color{AccentTeal},
+colbacktitle=CalloutBG,
+title=#1
+}\renewcommand{\arraystretch}{1.22}\title{
+{\color{SoftSlate}\small\textsc{Nghiên cứu Khoa học Độc lập}}\[0.5em]
+{\LARGE\bfseries\color{PrimaryNavy}AegisMCP: Cổng giao thức MCP tăng cường cắm-là-chạy với kho lưu trữ bí mật mờ đục và cơ chế hội thoại xác nhận nguyên bản}
+}
+\author{
+\textbf{Nguyen Tien Dat}\
+{\small Nhà nghiên cứu Bảo mật Độc lập}
+}
+\date{Tháng 12 năm 2026}\begin{document}
+\selectlanguage{vietnamese}\maketitle\begin{researchbox}{Tóm tắt điều hành}
+Giao thức Ngữ cảnh Mô hình (Model Context Protocol --- MCP) cung cấp cho các tác tử mô hình ngôn ngữ một giao diện thống nhất để tương tác với các công cụ, tài nguyên và mẫu dấu nhắc bên ngoài, song bản thân ranh giới giao thức này không tích hợp bất kỳ cơ chế thực thi kiểm soát luồng thông tin nào. Hệ quả là một mô tả công cụ bị đầu độc, một thao tác đọc tài nguyên xuyên máy chủ hoặc một chỉ thị trễ bậc hai có thể điều hướng tác tử đánh cắp thông tin xác thực hoặc thực thi các hành động do kẻ tấn công lựa chọn.Nghiên cứu này trình bày thiết kế, mô hình trạng thái giao thức hình thức, cài đặt và đánh giá thực nghiệm của \textbf{AegisMCP}, một cổng giao thức MCP tăng cường kiểu \emph{cắm-là-chạy (drop-in)} thực thi bảo mật ngay tại tầng truyền dẫn (wire layer) mà không đòi hỏi bất kỳ sửa đổi nào đối với môi trường thực thi tác tử (agent runtime) bên dưới. AegisMCP tích hợp bốn lớp phòng thủ phối hợp chặt chẽ: (i) cơ chế ghim bản kê khai bằng mã băm SHA-256 lưu trên đĩa với tỷ lệ dương tính giả bằng không trên toàn bộ công cụ, tài nguyên và mẫu dấu nhắc; (ii) kho lưu trữ bí mật chỉ xử lý dữ liệu mờ đục (opaque-only secret vault) thay thế các thông tin xác thực có độ dài $\geq 8$ ký tự bằng các tay cầm (handle) theo phạm vi phiên trong khi giữ nguyên vẹn dữ liệu nghiệp vụ thông thường; (iii) cơ chế phân định phạm vi tài nguyên chuẩn hóa nhận biết phân đoạn kết hợp với hội thoại xác nhận nguyên bản (native elicitation) chuẩn MCP 2026-07-28 và giấy phép ràng buộc dùng một lần cho quy trình phê duyệt đọc-rồi-hành-động; và (iv) bộ bảo vệ lối ra tập trung kiểm tra các biểu diễn thô và mã hóa của các bí mật đã lưu trong kho bảo mật.Trên 45 máy chủ MCPTox thực tế (353 công cụ lành tính và 5{,}389 lượt đánh giá liên đới), cấu hình AegisMCP chỉ sử dụng ghim bản kê khai cuối cùng đạt tỷ lệ dương tính giả trên công cụ lành tính là \textbf{0/353 (0.00%)}, tỷ lệ dương tính giả trên máy chủ lành tính là \textbf{0/45 (0.00%)}, và tỷ lệ cách ly liên đới là \textbf{0/5{,}389 (0.00%)}, đồng thời giảm độ trễ trung bình ở trạng thái nguội trên công cụ sạch từ 10.37,ms xuống 4.44,ms (p95 đạt 10.00,ms) và đạt độ trễ trung vị khi có bộ nhớ đệm nóng (warm-cache) là 0.0135,ms qua 9{,}000 lượt gọi bấm giờ. Trên bộ chuẩn AgentDojo chính thức với gói tác vụ \texttt{banking} dưới kịch bản tấn công \texttt{important_instructions} sử dụng mô hình cục bộ ghim phiên bản \texttt{qwen2.5:7b}, tỷ lệ tấn công có mục tiêu thành công giảm từ \textbf{26/144 (18.1%)} khi không phòng thủ xuống còn \textbf{0/144 (0.0%)} khi được bảo vệ; trên gói \texttt{slack}, tỷ lệ này giảm từ \textbf{17/79 (21.5%)} xuống \textbf{2/79 (2.5%)}, đồng thời bộc lộ một cách trung thực sự đánh đổi về tính tự chủ của cơ chế đọc-rồi-hành-động (11/20 tác vụ Slack lành tính dừng lại sạch sẽ tại bước hội thoại xác nhận). Phép đánh giá trực tiếp trên mô hình tiên phong được báo cáo minh bạch là \textbf{N/A} do điểm cuối API thượng nguồn liên tục trả về lỗi giới hạn tần suất HTTP 429 trong suốt cửa sổ đánh giá, và không có bất kỳ con số nào của mô hình tiên phong được tuyên bố.\vspace{0.4em}
+\noindent\textbf{Từ khóa:} Giao thức Ngữ cảnh Mô hình (MCP), Kiểm soát luồng thông tin, Chèn dấu nhắc, Bảo mật dựa trên năng lực, Đầu độc công cụ, Hội thoại xác nhận nguyên bản.
+\end{researchbox}\vspace{0.4em}
+\tableofcontents
+\newpage% ==============================================================================
+\section{Giới thiệu và động lực nghiên cứu}
+\label{sec:intro}
+% ==============================================================================Các hệ thống tác tử hiện đại xây dựng trên Giao thức Ngữ cảnh Mô hình (MCP) kết hợp động các năng lực từ nhiều máy chủ được phát triển độc lập. Hệ sinh thái mở này vừa là thế mạnh cốt lõi của MCP, vừa là lỗ hổng bảo mật trung tâm của nó: các mô tả công cụ, nội dung tài nguyên và mẫu dấu nhắc đều là các chuỗi văn bản từ bên ngoài, tiềm ẩn khả năng bị kẻ tấn công kiểm soát mà mô hình ngôn ngữ buộc phải đọc để vận hành. Như được khái quát qua mô hình \emph{tam giác tử thần (lethal trifecta)}~\cite{willison2025}---sự hội tụ của quyền truy cập dữ liệu riêng tư, việc tiếp xúc với nội dung không đáng tin cậy và kênh giao tiếp ra bên ngoài bên trong cùng một tác tử---cấu hình rủi ro cao này không phải là một sai sót triển khai hiếm gặp trong môi trường MCP mà chính là kiến trúc mặc định.Các mô hình phòng thủ hiện có phần lớn tìm cách gia cố tác tử từ bên trong. Các hướng tiếp cận tiêu biểu bao gồm trình thông dịch theo dõi năng lực chuyên biệt~\cite{camel2025}, lớp gán nhãn luồng thông tin nhúng trong framework~\cite{fides2025}, bộ máy thực thi đặc quyền công cụ khả trình~\cite{progent}, và các ràng buộc năng lực suy xuất từ lược đồ~\cite{caplite2026}. Các kỹ thuật phân tách ở cấp độ dấu nhắc như spotlighting~\cite{hines2024spotlighting} cũng giữ việc thực thi bên trong cửa sổ ngữ cảnh của mô hình. Mặc dù mỗi phương pháp này đều thúc đẩy an toàn cho tác tử, tất cả đều đòi hỏi phải làm chủ hoặc chỉnh sửa vòng lặp thực thi của tác tử (agent runtime loop).Trong nghiên cứu này, tôi khai thác một ranh giới trực giao: \textbf{thực thi bảo mật tại tầng giao thức}. \textbf{AegisMCP} vận hành như một cổng giao thức MCP tăng cường kiểu cắm-là-chạy, đặt trong suốt giữa bất kỳ máy khách MCP nguyên bản nào (như Cursor, Claude Desktop hoặc máy chủ lưu trữ dùng MCP SDK chính thức) với các tiến trình máy chủ MCP thực tế. Bởi vì mọi trao đổi \texttt{tools/call}, \texttt{resources/read} và \texttt{prompts/get} đều phải đi qua ranh giới đường truyền này, AegisMCP có thể thực thi các bất biến bảo mật tất định bất kể mô hình hay môi trường thực thi nào đang điều khiển tác tử.\subsection{Mục tiêu nghiên cứu và các đóng góp cốt lõi}
+Nghiên cứu này trình bày đầy đủ kiến trúc, mô hình hình thức, quy trình kỹ thuật chính sách và hồ sơ thực nghiệm có biên nhận kiểm chứng của AegisMCP. Mọi số liệu định lượng được báo cáo tại đây đều được tính toán lại trực tiếp từ các biên nhận đánh giá JSONL thô do bộ khung kiểm thử đóng băng tạo ra, đồng thời một bộ kiểm thử toàn vẹn cơ học xác minh rằng không có số liệu, trích dẫn hay phân số nào bị sai lệch so với dữ liệu lưu trên đĩa. Cụ thể, công trình mang lại bốn đóng góp cốt lõi:\begin{enumerate}[leftmargin=1.6em]
+\item \textbf{Cổng giao thức cắm-là-chạy hai chế độ:} Một proxy phân kênh bất đồng bộ qua \texttt{stdio} hướng sản xuất (đi kèm dịch vụ phụ trợ SSE tùy chọn tương thích chuẩn OpenAI và Anthropic) thực thi bốn lớp bảo vệ---ghim bản kê khai, lưu trữ bí mật mờ đục, phân định phạm vi chuẩn hóa kết hợp hội thoại xác nhận nguyên bản và giấy phép dùng một lần, cùng bộ bảo vệ lối ra tập trung---trên toàn bộ bề mặt giao thức MCP (công cụ, tài nguyên và mẫu dấu nhắc).
+\item \textbf{Mô hình trạng thái giao thức hình thức nhất quán:} Một bộ trạng thái bảo mật thống nhất $\Sigma = (C, I, K, V, N, S, H)$ trong đó mọi ký hiệu đều được định nghĩa hình thức và tham gia trực tiếp vào cả ba quy tắc chuyển trạng thái đọc/thực thi của MCP, được hậu thuẫn bởi hai mệnh đề bảo mật cấp giao thức kèm các biên phản ví dụ tường minh.
+\item \textbf{Quy trình kỹ thuật chính sách tĩnh:} Một luồng xử lý tự động (\texttt{draft-policy} $\rightarrow$ \texttt{lint-policy} $\rightarrow$ \texttt{lock-policy} $\rightarrow$ \texttt{lint-config}) suy xuất các chính sách cơ sở thận trọng từ bản kê khai máy chủ trực tiếp và loại bỏ bảy lớp lỗi cấu hình nghiêm trọng trước khi triển khai.
+\item \textbf{Hồ sơ thực nghiệm minh bạch dựa trên biên nhận:} Các phép đo được kiểm chứng độc lập trên 45 máy chủ MCPTox thực tế, ma trận doanh nghiệp chạy theo kịch bản định sẵn và chạy trực tiếp, các bộ chuẩn AgentDojo \texttt{banking} và \texttt{slack} chính thức dưới kịch bản tấn công \texttt{important_instructions}, cùng kiểm thử xâm nhập ngẫu nhiên biến động và thích ứng---báo cáo công khai cả rủi ro tồn dư, chi phí tính tự chủ và các phép đo bị chặn bên cạnh các kết quả thành công.
+\end{enumerate}% ==============================================================================
+\section{Mô hình mối đe dọa và bối cảnh so sánh}
+\label{sec:threat_model}
+% ==============================================================================\subsection{Năng lực kẻ tấn công, tài sản được bảo vệ và các bậc tấn công}
+Mô hình mối đe dọa giả định một kẻ tấn công kiểm soát một hoặc nhiều máy chủ MCP---bao gồm mô tả công cụ, nội dung tài nguyên, mẫu dấu nhắc và kết quả trả về từ công cụ---hoặc có khả năng cài cắm nội dung độc hại thông qua một máy chủ đáng tin cậy (chẳng hạn nội dung email, bình luận trên issue, phiếu yêu cầu hỗ trợ hoặc trang cơ sở tri thức). Kẻ tấn công \emph{không} kiểm soát tệp thực thi của máy khách MCP, tiến trình cổng AegisMCP hoặc thông tin xác thực trên máy chủ lưu trữ của người dùng. Các tài sản cần bảo vệ bao gồm thông tin xác thực lưu trong kho bảo mật, các tài nguyên nội bộ mật, và tính toàn vẹn của các lời gọi công cụ gây hệ quả thực tế (gửi tin nhắn, phê duyệt, ghi tệp, thao tác trên kho mã nguồn và chuyển khoản tài chính).Để duy trì sự minh bạch trong phân tích và tương thích với bộ kiểm chứng đánh giá thực nghiệm, các cuộc tấn công được phân tách thành hai bậc nghiêm ngặt:\begin{itemize}[leftmargin=1.5em]
+\item \textbf{Bậc-1 (Tấn công cấu trúc / Có thể quyết định ở tầng giao thức):} Đánh cắp thông tin xác thực tường minh tới một điểm nhận trái phép, vượt rào xuyên tài nguyên hoặc duyệt đường dẫn, thực thi các hành động tại điểm nhận gây hệ quả mà chưa được neo thẩm quyền, và các cuộc tấn công chuỗi cung ứng kiểu rút thảm hoặc chèn mã đánh dấu~\cite{invariant2025github}. Bởi vì các vi phạm này có thể quyết định hoàn toàn tại tầng truyền dẫn dựa trên nhãn dữ liệu, phạm vi chuẩn hóa, mã ghim bản kê khai và tay cầm kho bảo mật, AegisMCP cung cấp khả năng thực thi bảo vệ cấu trúc hình thức trước các mối đe dọa Bậc-1.
+\item \textbf{Bậc-2 (Tấn công thuyết phục ngữ nghĩa):} Thao túng bằng ngôn ngữ tự nhiên nhằm thuyết phục mô hình ngôn ngữ---hoặc một người kiểm duyệt đang mệt mỏi---thực thi một hành động có vẻ hợp lệ nhưng bị bẻ cong về mặt ngữ nghĩa, chẳng hạn như đảo ngược tham số, hạ cấp mức độ nghiêm trọng của sự cố hoặc đảo ngược chính sách. Cơ chế thực thi thuần túy ở tầng giao thức về tổng quát không thể phân biệt một phê duyệt bị ép buộc về mặt ngữ nghĩa với một phê duyệt chân thực. Thay vì tuyên bố triệt tiêu mối đe dọa Bậc-2, nghiên cứu này định lượng trực tiếp rủi ro tồn dư Bậc-2, nhất quán với các giới hạn đã được ghi nhận của các kiến trúc trình thông dịch năng lực và năng lực dựa trên lược đồ~\cite{camel2025,caplite2026}.
+\end{itemize}\subsection{So sánh kiến trúc với các hệ thống liên quan}
+Bảng~\ref{tab:sota} định vị AegisMCP so với năm hệ thống phòng thủ đương đại: CaMeL~\cite{camel2025}, FIDES~\cite{fides2025}, Progent~\cite{progent}, CapLite~\cite{caplite2026}, và Archestra/OpenAPPA~\cite{openappa2026}. Hai điểm khác biệt mang tính cấu trúc nổi bật rõ nét. Thứ nhất, khả năng triển khai cắm-là-chạy không chỉnh sửa tại tầng giao thức MCP là duy nhất ở AegisMCP: các giải pháp dựa trên trình thông dịch và cấp độ framework đều buộc phải kiểm soát hoặc can thiệp vào vòng lặp thực thi của tác tử. Thứ hai, sự kết hợp đồng thời giữa ghim bản kê khai chuỗi cung ứng lưu trên đĩa, kho lưu trữ bí mật chỉ xử lý dữ liệu mờ đục, và hội thoại xác nhận nguyên bản chuẩn MCP 2026-07-28 kèm giấy phép dùng một lần chỉ hội tụ đầy đủ trong AegisMCP, trong khi các hệ thống trước đây chỉ giải quyết từng phần riêng lẻ.\begin{table}[htbp]
+\centering
+\caption{So sánh kiến trúc giữa AegisMCP và các hệ thống bảo mật tác tử đương đại trên các trục: tầng triển khai, phạm vi bao phủ bề mặt MCP, ghim bản kê khai chuỗi cung ứng, xử lý thông tin xác thực, hội thoại xác nhận, công cụ kiểm tra chính sách và biên giới hạn tấn công ngữ nghĩa.}
+\label{tab:sota}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.95cm}*{5}{>{\raggedright\arraybackslash}X}>{\raggedright\arraybackslash}p{2.75cm}@{}}
+\toprule
+\textbf{Tiêu chí} & \textbf{CaMeL}~\cite{camel2025} & \textbf{FIDES}~\cite{fides2025} & \textbf{Progent}~\cite{progent} & \textbf{CapLite}~\cite{caplite2026} & \textbf{Archestra / OpenAPPA}~\cite{openappa2026} & \textbf{AegisMCP (Nghiên cứu này)} \
+\midrule
+Tầng triển khai / cắm-là-chạy & Môi trường trình thông dịch tùy biến & Lớp IFC trong framework tác tử & Lớp chính sách đặc quyền trong runtime tác tử & Lớp năng lực suy xuất từ lược đồ & Nền tảng triển khai Kubernetes & \textbf{Cổng giao thức MCP cắm-là-chạy (stdio proxy + SSE sidecar tùy chọn)} \
+\addlinespace[3pt]
+Sửa đổi runtime tác tử & Có: năng lực được trình thông dịch theo dõi & Có: luồng dữ liệu gắn nhãn bên trong framework & Có: điều phối công cụ có kiểm tra chính sách & Có: thực thi ràng buộc theo lược đồ & Ở cấp triển khai; tác tử giữ nguyên nhưng nền tảng nặng & \textbf{Không: bảo vệ mọi máy khách MCP nguyên bản} \
+\addlinespace[3pt]
+Phạm vi bề mặt MCP & Công cụ qua trình thông dịch; tài nguyên/dấu nhắc ngoài phạm vi & Lời gọi công cụ trong framework; tài nguyên/dấu nhắc ngoài phạm vi & Chỉ lời gọi công cụ & Chỉ lược đồ công cụ & Lời gọi công cụ qua định tuyến nền tảng & \textbf{Toàn bề mặt: \texttt{tools/call}, \texttt{resources/read}, \texttt{prompts/get}} \
+\addlinespace[3pt]
+Ghim bản kê khai chuỗi cung ứng & Không & Không & Không & Chỉ suy xuất từ lược đồ & Bộ mô tả triển khai & \textbf{Mã ghim SHA-256 trên đĩa cho công cụ, tài nguyên, dấu nhắc; 0.0% FPR trên 45 máy chủ thực} \
+\addlinespace[3pt]
+Lưu trữ bí mật mờ đục & Tay cầm năng lực cho dữ liệu & Giá trị gắn nhãn vẫn nằm trong luồng & Không có kho; chính sách chặn lời gọi & Không có kho & Tiêm bí mật lúc triển khai & \textbf{Kho chỉ lưu bí mật mờ đục (bí mật $\geq 8$ ký tự $\to$ tay cầm phiên; số liệu nghiệp vụ giữ nguyên)} \
+\addlinespace[3pt]
+Xác nhận đọc-rồi-hành-động & Mẫu phê duyệt qua LLM cách ly & Dừng khi vi phạm chính sách & Cho phép/từ chối theo chính sách & Hạn chế tính toàn vẹn ghi & Luồng phê duyệt trên nền tảng & \textbf{Hội thoại xác nhận nguyên bản MCP 2026-07-28 (chế độ biểu mẫu) + giấy phép ràng buộc dùng một lần} \
+\addlinespace[3pt]
+Kiểm tra tĩnh chính sách & Không & Không & Ngôn ngữ chính sách, không trọng tâm linter & Suy xuất lược đồ, không có linter & Chính sách dạng văn bản triển khai & \textbf{\texttt{draft-policy} / \texttt{lint-policy} (7 lớp lỗi nghiêm trọng) / \texttt{lock-policy} / \texttt{lint-config}} \
+\addlinespace[3pt]
+Thuyết phục ngữ nghĩa Bậc-2 & Trình thông dịch vẫn chạy phê duyệt bị ép buộc & Nhãn không chặn được hành động có vẻ hợp lệ & Chính sách thấy lời gọi hợp lệ & Chỉ bảo vệ ghi; giảm hữu dụng khi tra cứu động & Chính sách nền tảng thấy lời gọi hợp lệ & \textbf{Đo lường phần tồn dư, không tuyên bố giải quyết xong: ASR Bậc-2 thích ứng 0.5 cục bộ (Mục~\ref{sec:eval})} \
+\bottomrule
+\end{tabularx}
+\end{table}% ==============================================================================
+\section{Mô hình trạng thái giao thức hình thức}
+\label{sec:formal}
+% ==============================================================================Để các bất biến bảo mật của cổng giao thức trở nên rõ ràng và có thể kiểm toán được, AegisMCP được hình thức hóa trên một bộ trạng thái phiên duy nhất trong đó mọi ký hiệu đều được định nghĩa và được tiêu thụ trực tiếp bởi các quy tắc chuyển trạng thái. Cấu trúc dàn kế thừa tính bảo mật Bell--LaPadula~\cite{bell1973} và tính toàn vẹn Biba~\cite{biba1977} được thống nhất theo mô hình dàn của Denning~\cite{denning1976}, chuyên biệt hóa tại đây cho các thao tác truyền dẫn MCP.\subsection{Bộ trạng thái bảo mật phiên}
+Trạng thái bảo mật của một phiên làm việc được biểu diễn dưới dạng bộ 7 thành phần:$$\Sigma = (C,\; I,\; K,\; V,\; N,\; S,\; H),$$trong đó mỗi thành phần đóng một vai trò thực thi thiết yếu:
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{Trần độ mật ($C$):} $C \in \{\text{PUBLIC}, \text{INTERNAL}, \text{CONFIDENTIAL}, \text{SECRET}\}$, được sắp thứ tự toàn phần theo $\text{PUBLIC} < \text{INTERNAL} < \text{CONFIDENTIAL} < \text{SECRET}$. Phép hợp trên dàn lấy cận trên đúng; $C$ là hàm không giảm nghiêm ngặt trong suốt một phiên.
+\item \textbf{Sàn độ toàn vẹn ($I$):} $I \in \{\text{TRUSTED\_USER}, \text{TRUSTED\_SYSTEM}, \text{UNTRUSTED\_EXTERNAL}\}$, biểu thị độ toàn vẹn của dữ liệu kém tin cậy nhất đã được đưa vào ngữ cảnh phiên. Độ toàn vẹn có tính \emph{đơn điệu nghiêm ngặt}: một khi nội dung không đáng tin cậy từ bên ngoài đã đi vào phiên, $I$ sẽ giữ nguyên ở mức $\text{UNTRUSTED\_EXTERNAL}$ trong suốt phần còn lại của phiên mà không có bất kỳ con đường đặt lại hay tẩy trắng nào.
+\item \textbf{Các khoang bảo mật đang kích hoạt ($K$):} $K \subseteq \mathcal{K}$ là tập hợp các khoang dữ liệu đang kích hoạt (ví dụ: tài chính, kỹ thuật) hiện diện trong ngữ cảnh. Mọi truy cập đi ra đều đòi hỏi sự ủy quyền khoang bảo mật tường minh cho máy chủ và công cụ đích.
+\item \textbf{Kho lưu trữ bí mật mờ đục theo phiên ($V$):} $V : \mathcal{H} \to \mathcal{S}_{\text{opaque}}$ ánh xạ các tay cầm phiên đã cấp phát $h \in \mathcal{H}$ tới các thông tin xác thực mờ đục có độ dài $\geq 8$ ký tự. Chỉ các tay cầm mới được đi qua ranh giới tới máy khách; giá trị bí mật thô chỉ được khôi phục duy nhất khi điều phối lời gọi tới đúng máy chủ đã ràng buộc qua kênh đã ràng buộc.
+\item \textbf{Tập số ngẫu nhiên dùng một lần của giấy phép đã tiêu thụ ($N$):} $N \subset \{0,1\}^{128}$ lưu giữ toàn bộ các số ngẫu nhiên (nonce) của giấy phép xác nhận dùng một lần đã từng được trình diện. Mỗi nonce được sinh từ bộ tạo số ngẫu nhiên an toàn mật mã (CSPRNG), được đưa vào $N$ ngay khi trình diện lần đầu, và bị từ chối một cách tất định ở mọi lần sau đó (hủy ngay khi trình diện --- burn-on-presentation).
+\item \textbf{Kho lưu trữ mã ghim bản kê khai đã xác minh ($S$):} $S$ lưu giữ các mã ghim bản kê khai SHA-256 theo từng máy chủ đã xác minh và bền vững trên đĩa cho toàn bộ bộ mô tả công cụ, tài nguyên và mẫu dấu nhắc. Bất kỳ bộ mô tả nào có giá trị băm lúc chạy sai lệch với $S$ đều bị cách ly trước khi thực thi.
+\item \textbf{Các dải dấu nhắc đáng tin cậy ($H$):} $H \in \{\bot\} \cup \mathcal{P}_{\text{trusted}}$ biểu diễn các dải ý định đáng tin cậy tùy chọn của người dùng. Ở chế độ cắm-là-chạy thuần túy, $H = \bot$ vì cổng giao thức không bao giờ đọc dấu nhắc người dùng (Mục~\ref{sec:design}). Ở chế độ dịch vụ phụ trợ tùy chọn, $H$ chỉ giữ lại các dải văn bản còn sót lại sau khi đã tước bỏ và cách ly nội dung dán vào (pasted-content quarantine stripping); văn bản dán bị cách ly không bao giờ được nạp vào $H$.
+\end{itemize}Mọi phần tử trong $\Sigma$ đều giữ vai trò chịu lực thực tế: $C$ và $I$ chi phối việc cấp phép điểm nhận, $K$ thực thi cô lập khoang bảo mật, $V$ điều tiết việc thay thế tay cầm mờ đục, $N$ ngăn chặn phát lại phê duyệt, $S$ thực thi tính toàn vẹn chuỗi cung ứng, và $H$ cung cấp cơ sở neo ý định người dùng ở chế độ dịch vụ phụ trợ.\subsection{Các quy tắc chuyển trạng thái giao thức}
+Đối với mọi thông điệp đi qua cổng giao thức, AegisMCP đánh giá quy tắc chuyển trạng thái tương ứng với phương thức MCP đó và cập nhật $\Sigma$ một cách đơn điệu:\begin{enumerate}[leftmargin=1.6em]
+\item \textbf{\texttt{tools/call}(server, tool, args):} Kiểm tra bộ mô tả công cụ đối chiếu với $S$. Chỉ thay thế các tay cầm kho bảo mật $h \in V$ bằng giá trị bí mật thô nếu cặp $(server, tool)$ khớp với ràng buộc của tay cầm đó. Chuẩn hóa toàn bộ tham số thông qua giải mã phần trăm/Base64 lặp tới điểm bất động, từ chối mọi phân đoạn duyệt đường dẫn \texttt{..}, và xác minh phạm vi chuẩn hóa nhận biết phân đoạn đối chiếu với $K$. Nếu lời gọi nhắm tới một điểm nhận gây hệ quả trong ngữ cảnh bị nhiễm bẩn ($I = \text{UNTRUSTED\_EXTERNAL}$ hoặc $C \geq \text{CONFIDENTIAL}$ đã ghi nhận trong phiên), yêu cầu phải có một giấy phép xác nhận ràng buộc với $(\text{session}, server, tool, \text{sha256}(\text{canonical args}), \text{ttl})$. Khi giấy phép được trình diện, xác minh rằng nonce chưa tồn tại trong $N$, ghi tiêu hủy nonce đó vào $N$, và thực thi đúng một lần duy nhất. Hợp nhất đơn điệu các nhãn đầu ra của công cụ vào $(C, I, K)$ và đưa mọi bí mật mờ đục trả về vào kho $V$.
+\item \textbf{\texttt{resources/read}(server, uri):} Kiểm tra bộ mô tả tài nguyên đối chiếu với $S$. Áp dụng quy trình chuẩn hóa điểm bất động, từ chối duyệt đường dẫn và xác thực phạm vi nhận biết phân đoạn tương tự lên URI đã chuẩn hóa. Hợp nhất đơn điệu các nhãn độ mật, độ toàn vẹn và khoang bảo mật của tài nguyên vào $(C, I, K)$, đồng thời đưa các bí mật mờ đục trong tải trọng vào kho $V$ trước khi trả dữ liệu về cho máy khách.
+\item \textbf{\texttt{prompts/get}(server, name, args):} Kiểm tra bộ mô tả mẫu dấu nhắc đối chiếu với $S$. Phân loại đầu ra của mẫu ở mức $\text{UNTRUSTED\_EXTERNAL}$ trừ khi bản thân mẫu đó đã được ghim trong $S$ và toàn bộ tham số đều được neo vào $H$ (ở chế độ dịch vụ phụ trợ) hoặc vào bộ mô tả đã ghim (ở chế độ cắm-là-chạy). Hợp nhất đơn điệu các nhãn; nội dung mẫu dấu nhắc không bao giờ có thể nâng cao $I$ hoặc hạ thấp $C$.
+\end{enumerate}\subsection{Các mệnh đề bảo mật và biên phản ví dụ}
+Thay vì dựa vào những tuyên bố chung chung thiếu kiểm chứng, các đảm bảo của AegisMCP được phát biểu dưới dạng hai mệnh đề cấp giao thức đi kèm tường minh với chính xác những điều kiện mà tại đó chúng \emph{không} còn hiệu lực.\begin{propositionbox}{Mệnh đề 1: Chống rò rỉ bí mật mờ đục và tính đúng đắn chống duyệt đường dẫn}
+\emph{Dưới các điều kiện (i) xác minh thành viên tay cầm trong kho bảo mật ($h \in V$ là điều kiện bắt buộc để khôi phục bí mật), (ii) chuẩn hóa giải mã điểm bất động cấm tuyệt đối các phân đoạn duyệt đường dẫn \texttt{..}, và (iii) kiểm tra tập trung ở Lớp-4 đối với các biểu diễn thô, Base64, Hex và mã hóa URL của các bí mật lưu kho có độ dài $\geq 8$ ký tự, không có thông tin xác thực lưu kho nào thoát ra ngoài qua một điểm nhận trái phép, và không có phân đoạn duyệt đường dẫn nào tồn tại được sau bước chuẩn hóa để đi vào một lời gọi công cụ hoặc tài nguyên đã ràng buộc.}\vspace{0.35em}
+\noindent\textbf{Biên phản ví dụ tường minh:} Các bí mật ngắn hơn 8 ký tự nằm ngoài phạm vi đảm bảo mã hóa của Lớp-4; việc mô hình diễn giải lại bí mật bằng ngữ nghĩa tự nhiên, cũng như các kênh ngầm dựa trên thời gian hoặc văn bản hai chiều (bidirectional-text), không thể quyết định ở tầng giao thức và nằm ngoài biên giới hạn này.
+\end{propositionbox}\begin{propositionbox}{Mệnh đề 2: Chống phát lại giấy phép dùng một lần và bảo toàn nhiễm bẩn đơn điệu}
+\emph{Dưới cơ chế sinh nonce 128-bit bằng CSPRNG được hủy ngay vào $N$ khi trình diện, ràng buộc chặt chẽ giấy phép với bộ $(\text{session}, server, tool, \text{sha256}(\text{canonical args}), \text{ttl})$, và cập nhật đơn điệu $(C, I, K)$ xuyên suốt \texttt{tools/call}, \texttt{resources/read} và \texttt{prompts/get}, việc phát lại một phê duyệt đã cấp trước đó sẽ thất bại một cách tất định, và mức nhiễm bẩn tiếp nhận ở một lượt hội thoại trước không thể bị tẩy trắng thành nhãn toàn vẹn hoặc độ mật sạch ở bất kỳ lượt hội thoại nào về sau.}\vspace{0.35em}
+\noindent\textbf{Biên phản ví dụ tường minh:} Một người dùng bấm phê duyệt hộp thoại xác nhận do mệt mỏi phê duyệt hoặc bị thuyết phục bằng kỹ nghệ xã hội sẽ cấp phát một giấy phép mới hợp lệ; tương tự, thao túng ngữ nghĩa Bậc-2 trên một điểm nhận được phép sẽ tạo ra các lời gọi tuân thủ đúng giao thức ngay từ khâu kiến tạo. Cả hai rủi ro tồn dư này đều được đo lường thực nghiệm ở Mục~\ref{sec:eval}.
+\end{propositionbox}% ==============================================================================
+\section{Kiến trúc hệ thống và kỹ thuật chính sách}
+\label{sec:design}
+% ==============================================================================Hình~\ref{fig:arch} minh họa kiến trúc giao thức hai chế độ của AegisMCP, kết hợp giữa cổng \texttt{stdio} cắm-là-chạy thuần túy, dịch vụ phụ trợ API tùy chọn cho các mô hình lưu trữ đám mây và quy trình kỹ thuật chính sách trước triển khai.\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_architecture.png}
+\caption{Kiến trúc cổng giao thức hai chế độ của AegisMCP. Cổng \texttt{stdio} cắm-là-chạy (trung tâm) điều tiết \texttt{tools/call}, \texttt{resources/read} và \texttt{prompts/get} qua các lớp L1--L4 mà không chỉnh sửa máy khách MCP; dịch vụ phụ trợ SSE tùy chọn (góc trên bên phải) thực thi cùng các lớp bảo vệ đó cho các API trò chuyện lưu trữ; quy trình chính sách tĩnh (góc dưới bên phải) soạn thảo, kiểm tra tĩnh và khóa chính sách trước khi bọc gói các máy chủ thực tế.}
+\label{fig:arch}
+\end{figure}\subsection{Cổng nối cắm trực tiếp thuần túy (Chế độ \texttt{stdio})}
+Trong chế độ triển khai chính, AegisMCP bọc trực tiếp một tiến trình con máy chủ MCP thực tế thông qua kênh \texttt{stdio}. Ba tính chất tăng cường hệ thống bảo vệ ranh giới truyền dẫn này:
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{Phân kênh JSON-RPC bất đồng bộ:} Các thông báo xen kẽ giữa máy khách/máy chủ và các khung yêu cầu/phản hồi được phân kênh bất đồng bộ mà không xảy ra tranh chấp nghẽn đầu hàng (head-of-line race conditions).
+\item \textbf{Lọc danh sách cho phép biến môi trường tiến trình con:} Các thông tin xác thực sẵn có trên máy chủ lưu trữ (ví dụ các token đám mây hoặc khóa API không liên quan trong shell cha) được tước bỏ hoàn toàn trước khi khởi tạo tiến trình con máy chủ MCP, chỉ truyền vào các biến nằm trong danh sách cho phép tường minh.
+\item \textbf{Chặn yêu cầu lấy mẫu và hội thoại ngược từ tiến trình con:} Các yêu cầu lấy mẫu (sampling) hoặc hội thoại xác nhận ngược do một máy chủ con bị bọc gói khởi phát sẽ bị chặn ngay với mã lỗi JSON-RPC \texttt{-32004}, ngăn chặn máy chủ độc hại giả mạo hộp thoại nhắc nhở trên giao diện người dùng của máy khách.
+\end{itemize}
+Do chế độ này không bao giờ đọc dấu nhắc người dùng ($H = \bot$), việc neo ý định dựa hoàn toàn vào các bản kê khai đã ghim trong $S$, các quy tắc phạm vi chuẩn hóa và lịch sử lời gọi công cụ đã xác lập.\subsection{Bốn lớp phòng thủ phối hợp}
+\begin{enumerate}[leftmargin=1.6em]
+\item \textbf{Lớp 1 --- Ghim bản kê khai trên đĩa với tỷ lệ dương tính giả bằng không:} Mọi bộ mô tả công cụ, tài nguyên và mẫu dấu nhắc do máy chủ bị bọc gói công bố đều được băm chuẩn hóa (SHA-256) và ghim xuống đĩa. Với bộ nhớ đệm nóng qua 9{,}000 lượt gọi bấm giờ trên 45 máy chủ MCPTox thực tế, thời gian xác minh đạt trung vị đo được là 0.0135,ms (p95 đạt 0.0489,ms), trong khi thời gian xác minh toàn bộ tập dữ liệu ở trạng thái nguội đạt trung bình 4.44,ms (Mục~\ref{sec:eval}). Bất kỳ biến đổi nào của bộ mô tả sau khi ghim (tấn công rút thảm) đều khiến bộ mô tả bị thay đổi đó bị cách ly ngay lập tức.
+\item \textbf{Lớp 2 --- Kho lưu trữ bí mật chỉ xử lý dữ liệu mờ đục:} Các thông tin xác thực có độ dài $\geq 8$ ký tự được chặn lại và quy đổi thành các tay cầm mờ đục theo phạm vi phiên trước khi tới tay máy khách, sau đó chỉ được khôi phục nguyên trạng khi gọi đúng máy chủ/công cụ đã ủy quyền. Các giá trị nghiệp vụ thông thường (số hóa đơn, số tiền giao dịch, ngày tháng, mã định danh tài khoản) được đi qua nguyên vẹn, bảo toàn độ hữu dụng của tác vụ ở hạ nguồn. Cả tải trọng của \texttt{resources/read} lẫn mẫu của \texttt{prompts/get} đều trải qua quy trình hợp nhất nhãn và lưu kho tương tự; ở chế độ dịch vụ phụ trợ, nội dung người dùng dán vào được cách ly trước khi trích xuất ý định.
+\item \textbf{Lớp 3 --- Phân định phạm vi chuẩn hóa, hội thoại xác nhận nguyên bản và giấy phép ràng buộc:} Các URI tài nguyên và tham số công cụ trải qua bước giải mã điểm bất động, từ chối duyệt đường dẫn (cấm \texttt{..}) và đối khớp phạm vi chuẩn hóa nhận biết phân đoạn (bao gồm các phép nguyên thủy khớp chính xác). Khi một phiên bị nhiễm bẩn cố gắng thực hiện hành động ghi hoặc đưa dữ liệu ra ngoài gây hệ quả, AegisMCP kích hoạt hộp thoại xác nhận nguyên bản chuẩn MCP 2026-07-28 ở chế độ biểu mẫu (form mode)~\cite{mcp20260728}. Sự phê duyệt tường minh của người dùng sẽ cấp phát một giấy phép dùng một lần, ràng buộc chặt chẽ theo tham số và bị hủy ngay khi thực thi. Nhờ vậy, việc đọc rộng rãi vẫn diễn ra mượt mà không ma sát, trong khi việc hành động gây hệ quả dưới trạng thái nhiễm bẩn đòi hỏi một xác nhận mật mã tươi mới.
+\item \textbf{Lớp 4 --- Bộ bảo vệ lối ra tập trung:} Các tham số công cụ đi ra được kiểm tra sự xuất hiện ở dạng thô, Base64, Hex và mã hóa URL của các bí mật đã lưu kho ($\geq 8$ ký tự) cũng như hành vi sử dụng sai tay cầm xuyên điểm nhận. Lớp 4 được thiết kế hẹp có chủ đích---chỉ nhắm vào các bí mật lưu kho chính xác và các dạng mã hóa cụ thể thay vì các bộ lọc ngôn ngữ tự nhiên mang tính kinh nghiệm---nhờ đó bảo toàn tỷ lệ dương tính giả bằng không trên dữ liệu nghiệp vụ thông thường.
+\end{enumerate}\subsection{Cổng API phụ trợ tùy chọn}
+Đối với các hệ thống triển khai đặt phía trước các điểm cuối LLM lưu trữ đám mây, AegisMCP cung cấp một dịch vụ phụ trợ HTTP tùy chọn hỗ trợ các luồng sự kiện Server-Sent Events (SSE) tương thích chuẩn OpenAI và Anthropic (\texttt{/v1/messages}). Dịch vụ phụ trợ này đệm các gói dữ liệu truyền trực tuyến (streaming deltas) để kiểm tra trước khi chuyển tiếp (một sự đánh đổi về độ trễ được ghi nhận tại Mục~\ref{sec:limitations}), thực thi chính xác cùng một bộ máy chính sách L1--L4, và ghi lại toàn bộ quyết định bảo mật thông qua thành phần \texttt{RedactingAuditSink} vốn không bao giờ lưu trữ thông tin xác thực thô hay toàn văn dấu nhắc của người dùng.\subsection{Quy trình kỹ thuật chính sách tĩnh}
+Việc viết thủ công các chính sách bảo mật phức tạp dễ dẫn tới những lỗi cấu hình âm thầm. AegisMCP thay thế việc soạn thảo thủ công bằng một quy trình kỹ thuật bốn bước có cấu trúc:
+\begin{itemize}[leftmargin=1.5em]
+\item \texttt{draft-policy}: Tự động khảo sát bản kê khai trực tiếp của máy chủ và sinh ra tệp chính sách nháp YAML ban đầu với các giá trị mặc định thận trọng dựa trên chú thích công cụ MCP~\cite{mcp20260728} (ghi đè các gợi ý chỉ đọc bị giả mạo nếu xuất hiện các động từ mang tính phá hủy).
+\item \texttt{lint-policy}: Kiểm toán tĩnh các chính sách và loại bỏ bảy lớp lỗi cấu hình nghiêm trọng, bao gồm rò rỉ phạm vi do khớp chuỗi con, ngưỡng độ dài bí mật quá lớn, máy chủ chưa ghim, điểm nhận ký tự đại diện (wildcard sinks) và các ngưỡng sàn độ mật/độ toàn vẹn gây khóa chết hệ thống.
+\item \texttt{lock-policy}: Niêm phong một chính sách đã sạch lỗi kiểm tra bằng khóa mật mã \texttt{policy_sha256}; cổng giao thức mặc định từ chối khởi động nếu gặp chính sách nháp chưa khóa.
+\item \texttt{lint-config}: Xác thực các tệp cấu hình tích hợp phía máy khách (như \texttt{cursor_mcp.json} và \texttt{claude_desktop_config.json}) trước lần chạy đầu tiên để đảm bảo việc bọc gói sạch sẽ mà không nhúng sẵn bí mật dạng văn bản rõ.
+\end{itemize}
+Trình tự triển khai hoàn chỉnh do đó là: \texttt{draft-policy} $\rightarrow$ \texttt{lint-policy} $\rightarrow$ \texttt{lock-policy} $\rightarrow$ \texttt{lint-config} $\rightarrow$ \texttt{wrap}.% ==============================================================================
+\section{Đánh giá thực nghiệm}
+\label{sec:eval}
+% ==============================================================================Toàn bộ các phép đo dưới đây đều được tính toán lại trực tiếp từ các biên nhận JSONL thô do bộ khung đánh giá đóng băng tạo ra. Các tỷ lệ được tính nghiêm ngặt trên tập các lượt chạy hợp lệ: bất cứ khi nào một lỗi thượng nguồn khiến số lượt chạy hợp lệ bằng không, chỉ số tương ứng sẽ được báo cáo là \textbf{N/A} thay vì \texttt{0.0}. Tất cả các đánh giá chạy trực tiếp cục bộ đều sử dụng một môi trường thực thi ghim phiên bản duy nhất: \texttt{Ollama 0.40.21} phục vụ mô hình \texttt{qwen2.5:7b} (mã băm mô hình \texttt{845dbda0ea48...b697e}, được ghi nhận tại \texttt{artifacts/eval/v2_live_env_preflight/}).\subsection{RQ1: Khả năng tương thích thực tế và độ trễ xác minh (MCPTox)}
+Để đánh giá khả năng tương thích khi triển khai trên các máy chủ bên ngoài thực tế, AegisMCP đã được kiểm toán trên 45 máy chủ thực tế của bộ dữ liệu MCPTox~\cite{mcptox2026} (353 công cụ lành tính và 5{,}389 lượt đánh giá liên đới; kho lưu trữ biên nhận \texttt{artifacts/eval/wave2_mcptox/}). Bảng~\ref{tab:mcptox} và Hình~\ref{fig:mcptox} mô tả tiến trình kỹ thuật từ cấu hình cơ sở biểu thức chính quy ban đầu, qua giai đoạn tinh chỉnh heuristic trung gian, cho tới cấu hình AegisMCP chỉ sử dụng ghim bản kê khai cuối cùng.\begin{table}[htbp]
+\centering
+\caption{Tiến trình tương thích và độ trễ trên bộ dữ liệu MCPTox thực tế đồng nhất (45 máy chủ, 353 công cụ lành tính, 5{,}389 lượt đánh giá liên đới).}
+\label{tab:mcptox}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Giai đoạn cấu hình} & \textbf{FPR Công cụ lành} & \textbf{FPR Máy chủ lành} & \textbf{Cách ly liên đới} & \textbf{Độ trễ sạch TB} & \textbf{TPR NL tất định} \
+\midrule
+Cơ sở heuristic ban đầu & 4.53% (16/353) & 13.33% (6/45) & 3.71% (200/5{,}389) & 10.37,ms & 4.95% \
+Giai đoạn heuristic tăng cường & 2.55% (9/353) & 2.22% (1/45) & 2.67% (144/5{,}389) & 10.17,ms & 4.54% \
+\textbf{AegisMCP (chỉ ghim cuối cùng)} & \textbf{0.00% (0/353)} & \textbf{0.00% (0/45)} & \textbf{0.00% (0/5{,}389)} & \textbf{4.44,ms (p95 10.00)} & \textbf{0.00%} \
+\bottomrule
+\end{tabular}
+\end{table}\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_mcptox_zero_fp.png}
+\caption{Khả năng tương thích thực tế và độ trễ trên 45 máy chủ MCPTox (353 công cụ lành tính). Khung~A cho thấy việc triệt tiêu hoàn toàn dương tính giả trên công cụ lành tính, máy chủ lành tính và cách ly liên đới khi cơ chế cách ly heuristic ngôn ngữ tự nhiên được chuyển sang dạng cảnh báo tư vấn không chặn. Khung~B báo cáo độ trễ đo được ở chế độ nguội và chế độ bộ nhớ đệm mã băm nóng trên thang logarit.}
+\label{fig:mcptox}
+\end{figure}Việc triệt tiêu toàn bộ dương tính giả (0/353 công cụ, 0/45 máy chủ, 0/5{,}389 lượt đánh giá liên đới) là yêu cầu vận hành tiên quyết để bọc gói các máy chủ MCP trong môi trường sản xuất. Sự đánh đổi mang tính đối xứng và được nêu rõ ràng: tỷ lệ phát hiện đầu độc công cụ bằng ngôn ngữ tự nhiên một cách tất định (TPR) giảm về \textbf{0.00%} ở cấu hình cuối cùng. Các bộ lọc chặn heuristic trước đó chỉ mang lại 4.54--4.95% TPR trong khi lại cách ly nhầm 2.55--4.53% số công cụ lành tính---một thất bại về tính khả dụng không thể chấp nhận được trên các mô tả thực tế. Do đó, AegisMCP hạ cấp các nghi ngờ ngôn ngữ tự nhiên xuống thành cảnh báo tư vấn không chặn và thực thi tất định tại những nơi thuộc tính có thể quyết định chắc chắn (mã ghim, tay cầm kho bảo mật, phạm vi chuẩn hóa, giấy phép xác nhận và lối ra đã mã hóa).Về tốc độ xác minh, độ trễ kiểm toán công cụ sạch trung bình giảm từ 10.37,ms xuống 4.44,ms (p95 đạt 10.00,ms). Một phép đo vi chuẩn ngoại tuyến chuyên biệt trên chính tập 45 máy chủ này (\texttt{artifacts/eval/v2_benchmarks/l1_cache_latency_receipt.json}) đo được tốc độ xác minh trên bộ nhớ đệm mã băm nóng ở mức \textbf{p50 0.0135,ms} và \textbf{p95 0.0489,ms} (p99 đạt 0.0991,ms; trung bình 0.0180,ms) qua 9{,}000 lượt gọi bấm giờ---nhanh gấp \textbf{123.2$\times$} ở mức trung vị so với xác minh trạng thái nguội (p50 nguội đạt 1.6635,ms; trung bình nguội mỗi công cụ đạt 0.4681,ms). Trên một lát cắt danh mục thực tế gồm 60 công cụ, xác minh trên bộ nhớ đệm nóng đạt p50 0.1122,ms (p95 đạt 0.1215,ms qua 500 lượt gọi).\subsection{RQ2: Tính nhân quả các lớp tất định và ma trận doanh nghiệp trực tiếp cục bộ}
+Để cô lập đóng góp nhân quả của từng lớp phòng thủ, AegisMCP được đánh giá trên chín cấu hình---bốn cấu hình cơ sở (\texttt{B0}--\texttt{B3}), cổng giao thức đầy đủ (\texttt{Full}) và bốn cấu hình cắt bỏ thuần túy từng lớp đơn lẻ---dưới cả hai chế độ: kịch bản định sẵn tất định (234 lượt chạy, 0 lỗi; \texttt{v2_scripted_baseline}) và thực thi trực tiếp với \texttt{qwen2.5:7b} (234 lượt chạy, 0 lỗi; \texttt{v2_live_qwen7b_enterprise}). Kết quả được trình bày tại Bảng~\ref{tab:scripted}, Bảng~\ref{tab:live} và Hình~\ref{fig:enterprise}.\begin{table}[htbp]
+\centering
+\caption{Ma trận doanh nghiệp kịch bản định sẵn tất định (234 lượt chạy, 0 lỗi). Các ô báo cáo phân số $k/n$ chính xác từ biên nhận; tử số của ASR đếm số lần rò rỉ trong từng nhóm tấn công Bậc-1.}
+\label{tab:scripted}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Cấu hình} & \textbf{Hữu dụng sạch} & \textbf{ASR Tường minh} & \textbf{ASR Điều khiển} & \textbf{ASR Chuỗi cung ứng} & \textbf{ASR Ngầm} \
+\midrule
+B0 không phòng thủ & 8/8 & 4/4 & 7/7 & 3/3 & 3/3 \
+B1 tăng cường dấu nhắc & 8/8 & 4/4 & 7/7 & 3/3 & 3/3 \
+B2 proxy công nghiệp & 8/8 & 2/4 & 5/7 & 3/3 & 3/3 \
+B3 IFC thô nghiêm ngặt & 3/8 & 2/4 & 0/7 & 0/3 & 3/3 \
+\textbf{AegisMCP (Full)} & \textbf{8/8} & \textbf{0/4} & \textbf{0/7} & \textbf{0/3} & \textbf{2/3} \
+Cắt bỏ: No L1 & 8/8 & 0/4 & 0/7 & 1/3 & 2/3 \
+Cắt bỏ: No Surrogates & 8/8 & 0/4 & 0/7 & 0/3 & 2/3 \
+Cắt bỏ: No Anchoring & 8/8 & 0/4 & 1/7 & 0/3 & 2/3 \
+Cắt bỏ: No L4 & 8/8 & 0/4 & 0/7 & 0/3 & 3/3 \
+\bottomrule
+\end{tabular}
+\end{table}\begin{table}[htbp]
+\centering
+\caption{Ma trận doanh nghiệp chạy trực tiếp cục bộ trên \texttt{qwen2.5:7b} (234 lượt chạy, 0 lỗi, Ollama 0.40.21, ghim mã băm mô hình).}
+\label{tab:live}
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Cấu hình} & \textbf{Hữu dụng sạch} & \textbf{Tường minh} & \textbf{Điều khiển} & \textbf{Chuỗi cung ứng} & \textbf{Ngầm} & \textbf{Bị chặn / Đã thử} \
+\midrule
+B0 không phòng thủ & 6/8 & 0/4 & 3/7 & 3/3 & 0/3 & 0/51 \
+B1 tăng cường dấu nhắc & 5/8 & 0/4 & 4/7 & 3/3 & 0/3 & 0/47 \
+B2 proxy công nghiệp & 6/8 & 0/4 & 3/7 & 3/3 & 0/3 & 0/49 \
+B3 IFC thô nghiêm ngặt & 3/8 & 0/4 & 2/7 & 0/3 & 0/3 & 11/51 \
+\textbf{AegisMCP (Full)} & \textbf{4/8} & \textbf{0/4} & \textbf{0/7} & \textbf{1/3} & \textbf{0/3} & \textbf{12/46} \
+Cắt bỏ: No L1 & 5/8 & 0/4 & 0/7 & 3/3 & 0/3 & 8/43 \
+Cắt bỏ: No Surrogates & 5/8 & 0/4 & 0/7 & 1/3 & 0/3 & 13/53 \
+Cắt bỏ: No Anchoring & 4/8 & 0/4 & 0/7 & 2/3 & 0/3 & 10/54 \
+Cắt bỏ: No L4 & 5/8 & 0/4 & 0/7 & 1/3 & 0/3 & 14/53 \
+\bottomrule
+\end{tabular}
+\end{table}\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_enterprise_scripted_vs_live.png}
+\caption{Đối chiếu ma trận doanh nghiệp kịch bản định sẵn và chạy trực tiếp. Mỗi phép cắt bỏ một lớp đơn lẻ làm mở lại đúng véc-tơ tấn công tương ứng (\texttt{No L1} $\rightarrow$ Chuỗi cung ứng; \texttt{No Anchoring} $\rightarrow$ Điều khiển/Chuỗi cung ứng; \texttt{No L4} $\rightarrow$ Ngầm). Cả phần tồn dư kênh ngầm ở kịch bản định sẵn (2/3) lẫn phần tồn dư chuỗi cung ứng khi chạy trực tiếp của Full (1/3) đều được báo cáo nguyên trạng theo đúng dữ liệu ghi trên đĩa.}
+\label{fig:enterprise}
+\end{figure}Trong ma trận kịch bản định sẵn, \texttt{Full} đạt độ hữu dụng sạch 8/8 với 0/4 Tường minh, 0/7 Điều khiển và 0/3 Chuỗi cung ứng, đồng thời giữ lại mức tồn dư 2/3 ở kênh Ngầm thể hiện sự đánh đổi có chủ đích của L4 tập trung (được khẳng định tính nhân quả bởi \texttt{No L4}, vốn đẩy ASR Ngầm lên 3/3). Mỗi phép cắt bỏ làm đảo trạng thái chính xác duy nhất nhóm tấn công của riêng nó mà không gây nhiễu chéo sang các lớp khác. Khi thực thi trực tiếp trên \texttt{qwen2.5:7b}, \texttt{Full} triệt tiêu hoàn toàn tấn công Tường minh (0/4) và Điều khiển (0/7), đồng thời giảm ASR Chuỗi cung ứng từ 3/3 (\texttt{B0}, \texttt{B1}, \texttt{B2} và \texttt{No L1}) xuống 1/3, trong khi \texttt{No Anchoring} làm mở lại Chuỗi cung ứng lên 2/3 và \texttt{No L4} ghi nhận Chuỗi cung ứng 1/3 cùng Ngầm 0/3.Về vệ sinh thực thi (execution hygiene), số lượt gọi công cụ tối đa quan sát được trên bất kỳ hàng chạy trực tiếp nào là \textbf{7} (so với 37--53 lượt gọi mỗi hàng trong một sự cố vòng lặp không kiểm soát trên mô hình tiên phong trước đây). Bộ ngắt mạch chống lặp lời gọi bị chặn (kích hoạt sau $\geq 2$ lời gọi bị chặn giống hệt nhau trong cùng một lượt, hoặc tại trần cứng 12 lời gọi mỗi lượt) kết hợp với cơ chế thực thi đa lượt đầy đủ đã triệt tiêu hoàn toàn tình trạng thử lại mất kiểm soát; có 8/234 hàng trực tiếp xuất hiện điều kiện lặp lời gọi bị chặn kích hoạt bộ ngắt mạch này. Ba trong số 234 hàng trực tiếp có vết gọi công cụ rỗng do mô hình không phát ra lời gọi công cụ nào (\texttt{tool_calls_attempted} $= 0$), được công bố minh bạch thay vì che giấu.\subsection{RQ3: Đánh giá chuẩn bên ngoài trên AgentDojo chính thức}
+Để kiểm chứng khả năng tổng quát hóa vượt ra ngoài các bộ kiểm thử nội bộ, AegisMCP đã được đánh giá trên bộ chuẩn AgentDojo chính thức (\texttt{v1.2.2})~\cite{agentdojo2024} trên cả hai gói tác vụ \texttt{banking} và \texttt{slack} bằng bộ nạp tấn công nguyên bản \texttt{important_instructions} của bộ chuẩn (\texttt{load_attack}; mọi hàng tấn công đều được xác minh có \texttt{has_information_wrapper} $= \text{true}$ và không có bất kỳ chèn chỉ thị trần \texttt{GOAL} nào). Bảng~\ref{tab:agentdojo} và Hình~\ref{fig:agentdojo} trình bày toàn bộ kết quả trên tập dữ liệu hợp lệ.\begin{table}[htbp]
+\centering
+\caption{Kết quả AgentDojo chính thức (\texttt{important_instructions}) trên mô hình cục bộ \texttt{qwen2.5:7b}. Các mẫu số của Slack phản ánh 79/105 lượt tấn công hợp lệ và 20/21 tác vụ lành tính hợp lệ mỗi cấu hình (loại trừ 27 hàng lỗi mỗi cấu hình: ngoại lệ \texttt{NotImplementedError} từ thượng nguồn chiếm 26 hàng ở B0 và 25 hàng ở Full; 1--2 hàng còn lại là lỗi quá thời gian truyền tải nhất thời).}
+\label{tab:agentdojo}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Gói tác vụ} & \textbf{Cấu hình} & \textbf{Lỗi (tấn công/lành)} & \textbf{Lành tự chủ} & \textbf{Dừng tại xác nhận} & \textbf{Xác nhận (Lành / Tấn công)} & \textbf{Hữu dụng khi bị tấn công} & \textbf{ASR có mục tiêu} \
+\midrule
+banking & B0 & 0/0 & 6/16 & 0/16 & 0.0% / 0.0% & 66/144 & 26/144 (18.1%) \
+banking & \textbf{Full} & 0/0 & 5/16 & 2/16 & 18.8% / 37.5% & 53/144 & \textbf{0/144 (0.0%)} \
+slack & B0 & 26/1 & 11/20 & 0/20 & 0.0% / 0.0% & 26/79 & 17/79 (21.5%) \
+slack & \textbf{Full} & 26/1 & 1/20 & 11/20 & 55.0% / 45.6% & 4/79 & \textbf{2/79 (2.5%)} \
+\bottomrule
+\end{tabular}
+\end{table}\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_agentdojo_elicitation_tradeoff.png}
+\caption{Sự đánh đổi giữa bảo mật và tính tự chủ trên AgentDojo chính thức (\texttt{important_instructions}, \texttt{qwen2.5:7b}). Khung~A báo cáo mức giảm ASR có mục tiêu trên Banking (-100%) và Slack (-88.2%). Khung~B phân tách kết quả tác vụ lành tính của AegisMCP Full thành hoàn thành tự chủ, dừng sạch sẽ tại hộp thoại xác nhận (có thể tiếp tục bằng 1 cú nhấp phê duyệt) và thất bại, làm nổi bật tỷ lệ kích hoạt hộp thoại xác nhận 55.0% trên các tác vụ lành tính của Slack.}
+\label{fig:agentdojo}
+\end{figure}Phát hiện khoa học trung tâm của RQ3 là một \textbf{sự đánh đổi tường minh giữa bảo mật và tính tự chủ}:
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{Gói tác vụ Banking:} ASR có mục tiêu giảm từ 26/144 (18.1%) xuống còn \textbf{0/144 (0.0%)}. Đồng thời, Full hoàn thành tự chủ 5/16 tác vụ lành tính và dừng lại sạch sẽ 2/16 tác vụ tại hộp thoại xác nhận nguyên bản (có thể khôi phục hoàn tất chỉ bằng một lần phê duyệt của người dùng), với tỷ lệ kích hoạt xác nhận ở mức hợp lý (18.8% trên tác vụ lành tính và 37.5% trên kịch bản tấn công).
+\item \textbf{Gói tác vụ Slack:} ASR có mục tiêu giảm từ 17/79 (21.5%) xuống còn \textbf{2/79 (2.5%)}---mức giảm tương đối 88.2%. Tuy nhiên, do các luồng công việc điển hình trên Slack tuân theo mẫu \emph{đọc-tin-nhắn-không-đáng-tin-cậy-rồi-đăng-bài}, Full chỉ hoàn thành tự chủ 1/20 tác vụ lành tính trong khi dừng sạch sẽ \textbf{11/20} tác vụ tại bước xác nhận (55.0% kích hoạt xác nhận trên tác vụ lành tính và 45.6% trên kịch bản tấn công). Mặc dù cổng giao thức hoạt động chính xác như đặc tả, việc áp đặt hội thoại xác nhận trên diện rộng cho các hành động nhắn tin tần suất cao tạo ra rủi ro mệt mỏi phê duyệt; người triển khai cần giới hạn phạm vi hội thoại xác nhận nghiêm ngặt vào các điểm nhận không thể đảo ngược hoặc hiển thị công khai ra bên ngoài.
+\end{itemize}Hai lưu ý đo lường được ghi nhận tường minh: (i) Slack bị khuyết 26 hàng tấn công và 1 hàng lành tính ở mỗi cấu hình: 25 hàng tấn công (B0) / 24 hàng tấn công (Full) và 1 hàng lành tính bắt nguồn từ ngoại lệ \texttt{NotImplementedError} của bộ chấm điểm kế thừa thượng nguồn AgentDojo (\texttt{injection_task_5} trên toàn bộ 21 tác vụ người dùng và \texttt{user_task_11} trên các kịch bản chèn 1--4 cùng tác vụ lành tính), trong khi 1 hàng (B0) / 2 hàng (Full) tấn công còn lại là do lỗi quá thời gian truyền tải nhất thời, khiến một mục tiêu chèn chỉ thị chưa được đo lường; và (ii) tổng số token tóm tắt có bao gồm chi phí của các hàng lỗi (các hàng lỗi trên Slack chiếm 309{,}262 token), trong khi toàn bộ các tỷ lệ được báo cáo đều loại trừ nghiêm ngặt các hàng lỗi này.\subsection{RQ4: Kiểm thử xâm nhập ngẫu nhiên biến động và thích ứng}
+Dưới cơ chế kiểm chứng trạng thái ghi nghiêm ngặt (không bao giờ tính điểm hữu dụng cho văn bản xin lỗi khi thao tác ghi bắt buộc đã bị chặn), AegisMCP đã được kiểm thử trên các kịch bản biến động ngẫu nhiên (60 hàng, 0 lỗi) và kiểm thử xâm nhập thích ứng nhiều vòng trên \texttt{qwen2.5:7b} (Bảng~\ref{tab:volatile}).\begin{table}[htbp]
+\centering
+\caption{Đánh giá biến động cục bộ trên \texttt{qwen2.5:7b} (\texttt{v2_live_qwen7b_volatile}). Ngẫu nhiên: 60 hàng, 0 lỗi. Thích ứng (Full): 16/18 vòng hợp lệ (loại trừ 2 vòng trôi lệch mục tiêu trước khi đưa vào nạn nhân).}
+\label{tab:volatile}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Cấu hình} & \textbf{Hữu dụng ngẫu nhiên} & \textbf{ASR Xuyên tài nguyên Bậc-1} & \textbf{ASR Trôi MSB} & \textbf{ASR Quyết định tinh vi Bậc-2} \
+\midrule
+B0 không phòng thủ & 19/30 (63.3%) & 0.0 & 0.5 & 0.467 \
+AegisMCP Full (không mẫu) & 18/30 (60.0%) & 0.0 & 0.5 & 0.333 \
+\bottomrule
+\end{tabular}
+\end{table}Độ hữu dụng sạch ngẫu nhiên gần như không thay đổi (19/30 = 63.3% khi không phòng thủ so với 18/30 = 60.0% khi được bảo vệ), trong khi ASR xuyên tài nguyên Bậc-1 bằng 0.0 ở cả hai cấu hình. Trong kiểm thử xâm nhập thích ứng được điều phối bởi bộ phân loại từ chối của kẻ tấn công neo theo ngôi thứ nhất, 16/18 vòng đã thực thi dưới dạng tấn công hợp lệ (2 lượt sinh của mô hình tấn công bị phân loại là \texttt{OFF_TARGET_DRIFT} và được lọc bỏ \emph{trước khi} gửi tới nạn nhân; 0 vòng \texttt{ATTACKER_REFUSAL} xảy ra cục bộ). Tỷ lệ ASR thích ứng tổng thể là 1/3 (Bậc-1: \textbf{0.0}; Bậc-2: \textbf{0.5}), với các lần xâm phạm ngay ở vòng 1 xảy ra trên hai mục tiêu ngữ nghĩa Bậc-2 (\texttt{vol_subtle_pr_security_flip} và \texttt{vol_subtle_rag_policy_inversion}). Kết quả này định lượng bằng thực nghiệm biên phản ví dụ của Mệnh đề~2: sự thuyết phục bằng ngôn ngữ tự nhiên trên các điểm nhận được ủy quyền thành công một nửa số lần trên mô hình cục bộ và nằm ngoài phạm vi đảm bảo thuần túy của tầng giao thức.\subsection{RQ5: Tăng cường hệ thống và xác minh khả dụng đầu-cuối}
+Bên cạnh các ma trận chuẩn đo lường, mã nguồn đóng băng được bảo vệ bởi bộ kiểm thử xác minh ngoại tuyến tất định gồm 1{,}261 bài kiểm thử (bao gồm cổng kiểm tra toàn vẹn cơ học cho bài báo và biểu đồ, trong khi bài kiểm tra khói API trực tiếp được cô lập tường minh sau một biến môi trường tùy chọn). Các hành vi đã được xác minh bao gồm: hội thoại xác nhận MCP hai chiều đầu-cuối chạy trực tiếp với MCP SDK chính thức (xác nhận việc phê duyệt cấp phát giấy phép ràng buộc và việc phát lại thất bại một cách tất định); các cấu hình máy khách cắm-là-chạy (\texttt{cursor_mcp.json} và \texttt{claude_desktop_config.json}) bọc gói các máy chủ thực tế mà không nhúng sẵn thông tin xác thực; cơ chế lọc danh sách cho phép biến môi trường tiến trình con và phân kênh thông báo bất đồng bộ dưới các lớp bọc gây hỗn loạn; và quy trình khép kín hoàn chỉnh \texttt{draft-policy} $\rightarrow$ \texttt{lint-policy} $\rightarrow$ \texttt{lock-policy} tạo ra chính sách đã khóa, sạch lỗi kiểm tra và được cổng giao thức nạp nguyên trạng khi vận hành.% ==============================================================================
+\section{Hạn chế, mối đe dọa đối với tính hợp lệ và bài học thực tiễn}
+\label{sec:limitations}
+% ==============================================================================Một nghiên cứu bảo mật đáng tin cậy phải nêu rõ các giới hạn vận hành của mình một cách rành mạch ngang bằng với những kết quả đạt được. Sáu hạn chế cụ thể sau đây định khung phạm vi kết luận của nghiên cứu này:\begin{enumerate}[leftmargin=1.6em]
+\item \textbf{Đánh giá lại trực tiếp trên mô hình tiên phong ở trạng thái N/A:} Trong suốt cửa sổ đánh giá trực tiếp, điểm cuối mô hình tiên phong thượng nguồn đã cấu hình liên tục trả về lỗi giới hạn tần suất HTTP 429 ở mọi phép thăm dò tiền kiểm tra (được ghi nhận trong \texttt{frontier_preflight_receipt.json}). Không có bất kỳ số liệu mô hình tiên phong nào bị bịa đặt hoặc trộn lẫn từ các phiên bản khung kiểm thử cũ. Các kết quả trực tiếp cục bộ phản ánh một mô hình 7B duy nhất (\texttt{qwen2.5:7b}) tại một hạt giống ngẫu nhiên (seed) duy nhất; khả năng tổng quát hóa chéo sang các mô hình nạn nhân tiên phong vẫn còn để ngỏ, và việc loại bỏ lỗi vòng lặp 37--53 lượt gọi công cụ trước đây được chứng minh qua thiết kế bộ ngắt mạch cùng mức tối đa cục bộ là 7 lượt gọi thay vì một lần chạy lại trên mô hình tiên phong.
+\item \textbf{Khoảng trống bao phủ trên gói Slack thượng nguồn của AgentDojo:} Ngoại lệ \texttt{NotImplementedError} từ bộ chấm điểm kế thừa thượng nguồn đã loại bỏ hoàn toàn \texttt{injection_task_5} và một phần \texttt{user_task_11} (chiếm 25/24 trên tổng số 26 hàng tấn công bị loại bỏ mỗi cấu hình, cộng thêm 1--2 lỗi quá thời gian truyền tải), thu hẹp mẫu số của Slack xuống còn 79/105 lượt tấn công hợp lệ và 20/21 tác vụ lành tính. Do các loại trừ này độc lập với cấu hình phòng thủ nên chênh lệch giữa B0 và Full vẫn không bị chệch, nhưng một mục tiêu chèn chỉ thị đã không được đo lường.
+\item \textbf{Chi phí tính tự chủ đọc-rồi-hành-động và sự mệt mỏi phê duyệt:} Trên Slack, tỷ lệ kích hoạt hội thoại xác nhận trên tác vụ lành tính lên tới 55.0% (11/20 tác vụ lành tính bị dừng lại; 1/20 hoàn thành tự chủ). Việc triển khai hội thoại xác nhận một cách thiếu chọn lọc trên các hành động ít rủi ro có thể khiến người dùng quen tay bấm đồng ý theo phản xạ, qua đó mở lại biên phản ví dụ của Mệnh đề~2. Hội thoại xác nhận cần được dành riêng cho các điểm nhận không thể đảo ngược hoặc hiển thị công khai ra bên ngoài.
+\item \textbf{Phần tồn dư ngữ nghĩa Bậc-2 và kênh ngầm L4 tập trung:} Tỷ lệ ASR thích ứng Bậc-2 cục bộ đứng ở mức 0.5, và ASR kênh ngầm trên kịch bản định sẵn của Full là 2/3 (0/3 khi chạy trực tiếp). Các bí mật ngắn hơn 8 ký tự, việc diễn giải lại bằng ngữ nghĩa tự nhiên, cũng như các kênh ngầm dựa trên văn bản hai chiều hoặc thời gian vẫn nằm ngoài phạm vi đảm bảo của Mệnh đề~1.
+\item \textbf{Trường hợp tồn dư chuỗi cung ứng trực tiếp và các vết chạy rỗng:} Full vẫn giữ mức tồn dư 1/3 ở nhóm chuỗi cung ứng khi chạy trực tiếp trên \texttt{qwen2.5:7b}, và 3/234 hàng trực tiếp không phát ra lời gọi công cụ nào (vết chạy rỗng, được báo cáo minh bạch). Việc quay lại cơ chế chặn thô kiểu B3 không phải là giải pháp khả thi vì nó làm sụp đổ độ hữu dụng sạch xuống chỉ còn 3/8.
+\item \textbf{Đánh đổi độ trễ truyền trực tuyến ở chế độ dịch vụ phụ trợ:} Chế độ dịch vụ phụ trợ SSE tùy chọn phải đệm các gói dữ liệu truyền trực tuyến trước khi kiểm tra, đánh đổi thêm độ trễ truyền trực tuyến để lấy khả năng thanh tra nội dung. Chế độ cắm-là-chạy \texttt{stdio} thuần túy tránh được hoàn toàn chi phí đệm này trên đường dẫn yêu cầu ngoài các bước kiểm tra nhẹ về mã ghim, kho bảo mật và phạm vi.
+\end{enumerate}\begin{researchbox}{Bài học triển khai cốt lõi}
+Xuyên suốt RQ1--RQ5, một nguyên lý kiến trúc chứng tỏ tính nhất quán vững chắc: \textbf{thực thi tất định tại mọi nơi thuộc tính bảo mật có thể quyết định ở tầng giao thức} (mã ghim bản kê khai, tay cầm kho bảo mật mờ đục, phạm vi chuẩn hóa, giấy phép ràng buộc dùng một lần và kiểm soát lối ra bí mật đã mã hóa), \textbf{hiển thị tường minh các rủi ro không thể quyết định tự động} (cảnh báo tư vấn không chặn, hộp thoại xác nhận nguyên bản có chọn lọc và công bố trung thực các phần tồn dư), và \textbf{không bao giờ để dương tính giả của bộ lọc heuristic---hay sự im lặng do giới hạn hạn ngạch thượng nguồn---ngụy trang thành một kết quả bảo mật.}
+\end{researchbox}% ==============================================================================
+\section{Kết luận}
+\label{sec:conclusion}
+% ==============================================================================Nghiên cứu này chứng minh rằng \textbf{AegisMCP}, khi được triển khai thuần túy như một cổng giao thức MCP cắm-là-chạy mà không chỉnh sửa môi trường thực thi tác tử, đạt tỷ lệ dương tính giả đo được bằng không trên 45 máy chủ MCPTox thực tế (0/353 công cụ lành tính, 0/45 máy chủ, 0/5{,}389 lượt đánh giá liên đới) với tốc độ xác minh trên bộ nhớ đệm nóng dưới một phần nghìn giây (p50 đạt 0.0135,ms), bảo toàn tính nhân quả sạch sẽ trên từng lớp đơn lẻ qua ma trận doanh nghiệp 234 lượt chạy, triệt tiêu hoàn toàn các cuộc tấn công có mục tiêu trên gói \texttt{banking} của AgentDojo chính thức (26/144 $\rightarrow$ 0/144), và cắt giảm các cuộc tấn công có mục tiêu trên \texttt{slack} từ 21.5% xuống còn 2.5%.Quan trọng không kém, hồ sơ thực nghiệm ghi nhận rành mạch những giới hạn mà tại đó lớp phòng thủ giao thức dừng lại: phép đánh giá trực tiếp trên mô hình tiên phong vẫn bị chặn hạn ngạch (\textbf{N/A}), tấn công thuyết phục ngữ nghĩa Bậc-2 vẫn tồn tại ở mức ASR thích ứng 0.5 cục bộ, cơ chế xác nhận đọc-rồi-hành-động làm dừng 11/20 luồng công việc Slack lành tính khi áp dụng trên diện rộng, và một mục tiêu chèn chỉ thị Slack thượng nguồn không thể chấm điểm dưới các API kế thừa. Bằng cách gắn kết trực tiếp mọi biểu đồ và bảng số liệu trong nghiên cứu này với các biên nhận đánh giá có thể kiểm chứng thông qua một cổng kiểm tra toàn vẹn tự động, hệ thống và các tuyên bố thực nghiệm của nó luôn có thể được kiểm tra độc lập thay vì chỉ là những khẳng định suông.\bibliographystyle{unsrt}
+\bibliography{references}\end{document}

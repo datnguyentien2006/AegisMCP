@@ -1,0 +1,15 @@
+{
+  "wave": "5B",
+  "endpoint": "https://tokenharbor.ai/v1",
+  "model_id": "deepseek-v4.1-flash:free",
+  "key_env_var_present": true,
+  "attempts": [
+    {
+      "at_utc": "2026-12-14T03:32:36.777348+00:00",
+      "status_code": 429,
+      "latency_ms": 588.8
+    }
+  ],
+  "outcome": "BLOCKED_RATE_LIMIT",
+  "note": "Frontier suites 5B-5..5B-8 were gated on a 200 pre-flight. Every 1-token probe returned HTTP 429 (sustained rate limit / quota exhaustion on the only configured Token Harbor key). No --allow-mixed-env used; no frontier suite was run rather than fabricating numbers."
+}

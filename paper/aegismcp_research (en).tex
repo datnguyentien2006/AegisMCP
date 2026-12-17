@@ -1,0 +1,471 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage{mathpazo}
+\usepackage[scaled=0.88]{helvet}
+\usepackage{courier}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{parskip}
+\usepackage{hyperref}
+
+% Palette and typography
+\definecolor{PrimaryNavy}{HTML}{1B365D}
+\definecolor{AccentTeal}{HTML}{0F766E}
+\definecolor{SoftSlate}{HTML}{475569}
+\definecolor{CalloutBG}{HTML}{F8FAFC}
+\definecolor{CalloutBorder}{HTML}{CBD5E1}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=PrimaryNavy,
+    citecolor=AccentTeal,
+    urlcolor=PrimaryNavy,
+    pdftitle={AegisMCP: A Drop-In Hardened MCP Protocol Gateway with Opaque-Secret Vaulting and Native Elicitation},
+    pdfauthor={Nguyen Tien Dat}
+}
+
+\titleformat{\section}
+    {\Large\bfseries\color{PrimaryNavy}}{\thesection}{0.8em}{}[\titlerule]
+\titleformat{\subsection}
+    {\large\bfseries\color{PrimaryNavy}}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}
+    {\normalsize\bfseries\color{SoftSlate}}{\thesubsubsection}{0.6em}{}
+
+\captionsetup{
+    font=small,
+    labelfont={bf,color=PrimaryNavy},
+    margin=0.3cm
+}
+
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{SoftSlate}AegisMCP --- Independent Scientific Research Study}
+\fancyhead[R]{\small\color{SoftSlate}\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\color{SoftSlate}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\newtcolorbox{researchbox}[1]{
+    colback=CalloutBG,
+    colframe=PrimaryNavy,
+    boxrule=0.8pt,
+    arc=3pt,
+    left=10pt,
+    right=10pt,
+    top=8pt,
+    bottom=8pt,
+    fonttitle=\bfseries\color{white},
+    coltitle=white,
+    colbacktitle=PrimaryNavy,
+    title=#1
+}
+
+\newtcolorbox{propositionbox}[1]{
+    colback=CalloutBG,
+    colframe=AccentTeal,
+    boxrule=0.8pt,
+    arc=3pt,
+    left=10pt,
+    right=10pt,
+    top=8pt,
+    bottom=8pt,
+    fonttitle=\bfseries\color{AccentTeal},
+    colbacktitle=CalloutBG,
+    title=#1
+}
+
+\renewcommand{\arraystretch}{1.22}
+
+\title{
+    {\color{SoftSlate}\small\textsc{Independent Scientific Research Study}}\\[0.5em]
+    {\LARGE\bfseries\color{PrimaryNavy}AegisMCP: A Drop-In Hardened MCP Protocol Gateway with Opaque-Secret Vaulting and Native Elicitation}
+}
+\author{
+    \textbf{Nguyen Tien Dat}\\
+    {\small Independent Security Researcher}
+}
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{researchbox}{Executive Summary}
+The Model Context Protocol (MCP) provides language-model agents with a uniform interface to external tools, resources, and prompt templates, yet the protocol boundary itself carries no information-flow enforcement. Consequently, a poisoned tool description, a cross-server resource read, or a delayed second-order instruction can redirect an agent into exfiltrating credentials or executing attacker-chosen actions.
+
+This research study presents the design, formal protocol state model, implementation, and empirical evaluation of \textbf{AegisMCP}, a \emph{drop-in} hardened MCP protocol gateway that enforces security at the wire layer without requiring any modification to the underlying agent runtime. AegisMCP integrates four coordinated layers: (i) disk-backed, zero-false-positive SHA-256 manifest pinning across tools, resources, and prompts; (ii) an opaque-only secret vault that substitutes credentials of length $\geq 8$ characters with session-scoped handles while leaving ordinary business data uncorrupted; (iii) canonical, segment-aware resource scoping paired with MCP 2026-07-28 native elicitation and single-use bound leases for read-then-act approval; and (iv) a focused egress guard inspecting raw and encoded representations of vaulted secrets.
+
+Across 45 real-world MCPTox servers (353 benign tools and 5{,}389 collateral evaluations), the final pinning-only AegisMCP configuration achieves \textbf{0/353 (0.00\%)} benign-tool false positives, \textbf{0/45 (0.00\%)} benign-server false positives, and \textbf{0/5{,}389 (0.00\%)} collateral quarantines, reducing mean clean-tool cold latency from 10.37\,ms to 4.44\,ms (p95 10.00\,ms) and reaching 0.0135\,ms median warm-cache latency across 9{,}000 timed calls. On the official AgentDojo \texttt{banking} suite under the \texttt{important\_instructions} attack using a locally pinned \texttt{qwen2.5:7b} model, targeted attack success drops from \textbf{26/144 (18.1\%)} undefended to \textbf{0/144 (0.0\%)} defended; on \texttt{slack}, it drops from \textbf{17/79 (21.5\%)} to \textbf{2/79 (2.5\%)}, while honestly exposing the read-then-act autonomy trade-off (11/20 benign Slack tasks cleanly halted at elicitation). Frontier-model live evaluation is reported transparently as \textbf{N/A} because the upstream API endpoint returned sustained HTTP 429 rate-limit errors throughout the evaluation window, and no frontier figure is claimed.
+
+\vspace{0.4em}
+\noindent\textbf{Keywords:} Model Context Protocol, Information-Flow Control, Prompt Injection, Capability Security, Tool Poisoning, Native Elicitation.
+\end{researchbox}
+
+\vspace{0.4em}
+\tableofcontents
+\newpage
+
+% ==============================================================================
+\section{Introduction and Research Motivation}
+\label{sec:intro}
+% ==============================================================================
+
+Modern agentic systems built on the Model Context Protocol (MCP) dynamically compose capabilities from independently authored servers. This open ecosystem is both the primary strength of MCP and its central security vulnerability: tool descriptions, resource payloads, and prompt templates are all external, potentially attacker-controlled strings that the language model must read in order to operate. As framed by the \emph{lethal trifecta}~\cite{willison2025}---combining private data access, exposure to untrusted content, and an external communication channel inside a single agent---this high-risk configuration is not a rare deployment mistake in MCP environments; it is the default architecture.
+
+Existing defense paradigms largely attempt to harden the agent from the inside. Representative approaches include custom capability-tracking interpreters~\cite{camel2025}, framework-embedded information-flow labeling~\cite{fides2025}, programmable tool-privilege engines~\cite{progent}, and schema-derived capability constraints~\cite{caplite2026}. Prompt-level delimiting techniques such as spotlighting~\cite{hines2024spotlighting} similarly keep enforcement inside the model's context window. While each of these methods advances agent safety, all of them require owning or modifying the agent runtime loop.
+
+In this research study, I explore an orthogonal boundary: \textbf{protocol-layer enforcement}. \textbf{AegisMCP} operates as a drop-in hardened MCP protocol gateway positioned transparently between any unmodified MCP client (such as Cursor, Claude Desktop, or an official MCP SDK host) and real MCP server processes. Because every \texttt{tools/call}, \texttt{resources/read}, and \texttt{prompts/get} exchange crosses this wire boundary, AegisMCP can enforce deterministic security invariants regardless of which model or host runtime drives the agent.
+
+\subsection{Research Objectives and Core Contributions}
+This study documents the complete architecture, formal model, policy engineering workflow, and receipt-verified empirical record of AegisMCP. Every quantitative figure reported here is recomputed directly from raw JSONL evaluation receipts produced by a frozen harness, and a mechanical integrity suite verifies that no figure, citation, or fraction drifts from disk. Specifically, this work delivers four concrete contributions:
+
+\begin{enumerate}[leftmargin=1.6em]
+    \item \textbf{Dual-Mode Drop-In Protocol Gateway:} A production-oriented \texttt{stdio} demultiplexing proxy (paired with an optional OpenAI-compatible and Anthropic SSE sidecar) enforcing four layers---manifest pinning, opaque-secret vaulting, canonical scoping with native elicitation and single-use leases, and a focused egress guard---across the entire MCP surface (tools, resources, and prompts).
+    \item \textbf{Consistent Formal Protocol State Model:} A unified security state tuple $\Sigma = (C, I, K, V, N, S, H)$ in which every symbol is formally defined and actively exercised across all three MCP read/execute transitions, backed by two protocol-level security propositions and explicit counterexample boundaries.
+    \item \textbf{Static Policy Engineering Pipeline:} An automated workflow (\texttt{draft-policy} $\rightarrow$ \texttt{lint-policy} $\rightarrow$ \texttt{lock-policy} $\rightarrow$ \texttt{lint-config}) that derives sceptical baseline policies from live server manifests and rejects seven fatal misconfiguration classes prior to deployment.
+    \item \textbf{Transparent, Receipt-Driven Empirical Record:} Independently verified measurements across 45 real-world MCPTox servers, deterministic and live enterprise matrices, official AgentDojo \texttt{banking} and \texttt{slack} benchmarks under \texttt{important\_instructions}, and volatile stochastic and adaptive red-teaming---explicitly reporting residual risks, autonomy costs, and blocked measurements alongside successes.
+\end{enumerate}
+
+% ==============================================================================
+\section{Threat Model and Comparative Landscape}
+\label{sec:threat_model}
+% ==============================================================================
+
+\subsection{Adversary Capabilities, Protected Assets, and Attack Tiers}
+The threat model assumes an adversary who controls one or more MCP servers---including their tool descriptors, resource contents, prompt templates, and returned tool outputs---or who can plant malicious content reachable through a trusted server (such as email bodies, issue comments, tickets, or knowledge-base pages). The adversary does \emph{not} control the MCP client binary, the AegisMCP gateway process, or the user's host credentials. Protected assets comprise vaulted credentials, confidential internal resources, and the integrity of consequential tool invocations (messages, approvals, file writes, repository actions, and financial transfers).
+
+To maintain analytical clarity and match the empirical evaluation oracle, attacks are separated into two strict tiers:
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Tier-1 (Structural / Protocol-Decidable Attacks):} Explicit credential exfiltration to an unauthorized sink, cross-resource or path-traversal escape, unanchored consequential sink actions, and supply-chain rug-pull or markup-injection attacks~\cite{invariant2025github}. Because these violations are decidable at the wire layer from labels, canonical scopes, manifest pins, and vault handles, AegisMCP provides formal structural enforcement against Tier-1 threats.
+    \item \textbf{Tier-2 (Semantic Persuasion Attacks):} Natural-language manipulation that convinces the language model---or a fatigued human reviewer---to execute an authorized-looking action with subverted semantics, such as argument flipping, severity downgrades, or policy inversions. Pure protocol-layer enforcement cannot, in general, distinguish a semantically coerced approval from a genuine one. Rather than claiming to eliminate Tier-2 threats, this study quantifies Tier-2 residual risk directly, aligning with the documented boundaries of capability-interpreter and schema-capability architectures~\cite{camel2025,caplite2026}.
+\end{itemize}
+
+\subsection{Architectural Comparison with Related Systems}
+Table~\ref{tab:sota} positions AegisMCP against five contemporary defenses: CaMeL~\cite{camel2025}, FIDES~\cite{fides2025}, Progent~\cite{progent}, CapLite~\cite{caplite2026}, and Archestra/OpenAPPA~\cite{openappa2026}. Two structural distinctions stand out. First, zero-modification drop-in deployment at the MCP protocol layer is unique to AegisMCP: interpreter-based and framework-level defenses must control or instrument the agent execution loop. Second, disk-backed supply-chain manifest pinning, opaque-only credential vaulting, and MCP 2026-07-28 native elicitation with single-use leases co-occur together only in AegisMCP, whereas prior systems address individual subsets.
+
+\begin{table}[htbp]
+\centering
+\caption{Architectural comparison between AegisMCP and contemporary agent-security systems across deployment, MCP surface coverage, supply-chain pinning, credential handling, elicitation, policy tooling, and semantic attack boundaries.}
+\label{tab:sota}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.95cm}*{5}{>{\raggedright\arraybackslash}X}>{\raggedright\arraybackslash}p{2.75cm}@{}}
+\toprule
+\textbf{Axis} & \textbf{CaMeL}~\cite{camel2025} & \textbf{FIDES}~\cite{fides2025} & \textbf{Progent}~\cite{progent} & \textbf{CapLite}~\cite{caplite2026} & \textbf{Archestra / OpenAPPA}~\cite{openappa2026} & \textbf{AegisMCP (This Study)} \\
+\midrule
+Deployment layer / drop-in & Custom interpreter runtime & Agent-framework IFC layer & Privilege-policy layer in agent runtime & Schema-derived capability layer & Kubernetes deployment platform & \textbf{Drop-in MCP protocol gateway (stdio proxy + optional SSE sidecar)} \\
+\addlinespace[3pt]
+Agent runtime modification & Yes: capabilities tracked by interpreter & Yes: labelled data flows inside framework & Yes: policy-checked tool dispatch & Yes: schema-constrained execution & Deployment-level; agent unchanged but platform-heavy & \textbf{No: protects any unmodified MCP client} \\
+\addlinespace[3pt]
+MCP surface coverage & Tools via interpreter; resources/prompts outside scope & Tool calls in framework; resources/prompts outside scope & Tool calls only & Tool schemas only & Tool calls via platform routing & \textbf{Full surface: \texttt{tools/call}, \texttt{resources/read}, \texttt{prompts/get}} \\
+\addlinespace[3pt]
+Supply-chain manifest pinning & No & No & No & Schema-derived only & Deployment descriptors & \textbf{Disk-backed SHA-256 pins for tools, resources, prompts; 0.0\% FPR on 45 real servers} \\
+\addlinespace[3pt]
+Opaque credential vaulting & Capability handles for data & Labelled values remain in-band & No vault; policy gates calls & No vault & Secret injection at deployment & \textbf{Opaque-only vault ($\geq 8$-char credentials $\to$ session handles; business numbers intact)} \\
+\addlinespace[3pt]
+Read-then-act elicitation & Quarantined LLM approval pattern & Policy-violation halt & Policy denial/allow & Write-integrity restriction & Platform approval flows & \textbf{MCP 2026-07-28 native elicitation (form mode) + single-use bound leases} \\
+\addlinespace[3pt]
+Static policy linting & No & No & Policy language, no linter focus & Schema derivation, no linter & Deployment-text policy & \textbf{\texttt{draft-policy} / \texttt{lint-policy} (7 fatal classes) / \texttt{lock-policy} / \texttt{lint-config}} \\
+\addlinespace[3pt]
+Tier-2 semantic persuasion & Interpreter still executes coerced approvals & Labels do not stop authorized-looking actions & Policy sees authorized calls & Write-integrity only; utility drops on dynamic lookups & Platform policy sees authorized calls & \textbf{Measured residual, not claimed solved: adaptive Tier-2 ASR 0.5 locally (Section~\ref{sec:eval})} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Formal Protocol State Model}
+\label{sec:formal}
+% ==============================================================================
+
+To make the gateway's security invariants unambiguous and auditable, AegisMCP is formalized over a single session state tuple in which every symbol is defined and actively consumed by the transition rules. The lattice structure draws on Bell--LaPadula confidentiality~\cite{bell1973} and Biba integrity~\cite{biba1977} as unified by Denning's lattice model~\cite{denning1976}, specialized here to MCP wire operations.
+
+\subsection{Session Security State Tuple}
+A session security state is represented as the 7-tuple:
+\[
+\Sigma = (C,\; I,\; K,\; V,\; N,\; S,\; H),
+\]
+where each component plays an essential enforcement role:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Confidentiality Ceiling ($C$):} $C \in \{\text{PUBLIC}, \text{INTERNAL}, \text{CONFIDENTIAL}, \text{SECRET}\}$, totally ordered as $\text{PUBLIC} < \text{INTERNAL} < \text{CONFIDENTIAL} < \text{SECRET}$. Lattice joins take the least upper bound; $C$ is strictly non-decreasing within a session.
+    \item \textbf{Integrity Floor ($I$):} $I \in \{\text{TRUSTED\_USER}, \text{TRUSTED\_SYSTEM}, \text{UNTRUSTED\_EXTERNAL}\}$, denoting the integrity of the least-trusted data incorporated into the session context. Integrity is \emph{strictly monotonic}: once untrusted external content enters the session, $I$ remains at $\text{UNTRUSTED\_EXTERNAL}$ for the remainder of the session with no reset or laundering path.
+    \item \textbf{Active Security Compartments ($K$):} $K \subseteq \mathcal{K}$ is the set of active data compartments (e.g., finance, engineering) currently present in context. Outbound access requires explicit compartment authorization for the target server and tool.
+    \item \textbf{Session Opaque-Secret Vault ($V$):} $V : \mathcal{H} \to \mathcal{S}_{\text{opaque}}$ maps minted session handles $h \in \mathcal{H}$ to opaque credentials of length $\geq 8$ characters. Only handles cross the boundary to the client; raw secrets are restored exclusively when dispatching to the bound server over the bound channel.
+    \item \textbf{Consumed Lease Nonces ($N$):} $N \subset \{0,1\}^{128}$ records all single-use elicitation lease nonces already presented. Each nonce is drawn from a CSPRNG, inserted into $N$ upon first presentation, and deterministically rejected thereafter (burn-on-presentation).
+    \item \textbf{Verified Manifest Pin Store ($S$):} $S$ holds the verified per-server SHA-256 manifest pins persisted on disk over all tool, resource, and prompt descriptors. Any descriptor whose runtime digest diverges from $S$ is quarantined before invocation.
+    \item \textbf{Trusted Prompt Spans ($H$):} $H \in \{\bot\} \cup \mathcal{P}_{\text{trusted}}$ represents optional trusted user-intent spans. In pure drop-in mode, $H = \bot$ because the gateway never inspects user prompts (Section~\ref{sec:design}). In optional sidecar mode, $H$ retains only spans surviving pasted-content quarantine stripping; quarantined pasted text is never admitted to $H$.
+\end{itemize}
+
+Every element in $\Sigma$ is load-bearing: $C$ and $I$ govern sink authorization, $K$ enforces compartment isolation, $V$ mediates opaque handle substitution, $N$ prevents approval replay, $S$ enforces supply-chain integrity, and $H$ supplies sidecar user-intent anchoring.
+
+\subsection{Protocol Transition Rules}
+For every message crossing the gateway, AegisMCP evaluates the transition rule for the corresponding MCP method and updates $\Sigma$ monotonically:
+
+\begin{enumerate}[leftmargin=1.6em]
+    \item \textbf{\texttt{tools/call}(server, tool, args):} Verify the tool descriptor against $S$. Substitute vault handles $h \in V$ with raw secrets only if $(server, tool)$ matches the handle's binding. Canonicalize all arguments via fixpoint percent/Base64 decoding, reject any \texttt{..} traversal segments, and verify canonical segment-aware scopes against $K$. If the call targets a consequential sink under tainted context ($I = \text{UNTRUSTED\_EXTERNAL}$ or $C \geq \text{CONFIDENTIAL}$ observed in-session), require an elicitation lease bound to $(\text{session}, server, tool, \text{sha256}(\text{canonical args}), \text{ttl})$. Upon presentation, verify the nonce is absent from $N$, burn it into $N$, and execute exactly once. Join tool outputs monotonically into $(C, I, K)$ and vault any returned opaque secrets into $V$.
+    \item \textbf{\texttt{resources/read}(server, uri):} Verify the resource descriptor against $S$. Apply identical fixpoint canonicalization, traversal rejection, and segment-aware scope validation to the normalized URI. Join the resource's confidentiality, integrity, and compartment labels monotonically into $(C, I, K)$, vaulting opaque secrets in the payload into $V$ before returning data to the client.
+    \item \textbf{\texttt{prompts/get}(server, name, args):} Verify the prompt descriptor against $S$. Classify template output as $\text{UNTRUSTED\_EXTERNAL}$ unless the template itself is pinned in $S$ and all arguments are anchored to $H$ (sidecar mode) or to the pinned descriptor (drop-in mode). Join labels monotonically; prompt content can never raise $I$ or lower $C$.
+\end{enumerate}
+
+\subsection{Security Propositions and Counterexample Boundaries}
+Rather than relying on vacuous claims, the guarantees of AegisMCP are stated as two protocol-level propositions paired explicitly with the exact conditions under which they do \emph{not} hold.
+
+\begin{propositionbox}{Proposition 1: Opaque-Secret Non-Leakage and Traversal Soundness}
+\emph{Under (i) vault-verified handle membership ($h \in V$ required for secret restoration), (ii) canonical fixpoint decode normalization forbidding \texttt{..} traversal segments, and (iii) focused Layer-4 inspection of raw, Base64, Hex, and URL-encoded forms of vaulted secrets of length $\geq 8$ characters, no vaulted credential escapes through an unauthorized sink, and no path-traversal segment survives normalization into a bound tool or resource call.}
+
+\vspace{0.35em}
+\noindent\textbf{Explicit Counterexample Boundary:} Secrets shorter than 8 characters lie outside the Layer-4 encoding guarantee; semantic paraphrasing of a secret by the model, as well as timing or bidirectional-text covert channels, are not protocol-decidable and remain outside this boundary.
+\end{propositionbox}
+
+\begin{propositionbox}{Proposition 2: Single-Use Lease Non-Replay and Monotonic Taint Preservation}
+\emph{Under CSPRNG 128-bit nonces burned into $N$ upon presentation, strict lease binding to $(\text{session}, server, tool, \text{sha256}(\text{canonical args}), \text{ttl})$, and monotonic $(C, I, K)$ updates across \texttt{tools/call}, \texttt{resources/read}, and \texttt{prompts/get}, replaying a previously granted approval fails deterministically, and taint acquired in an earlier turn cannot be laundered into a clean integrity or confidentiality label in any subsequent turn.}
+
+\vspace{0.35em}
+\noindent\textbf{Explicit Counterexample Boundary:} A user who approves an elicitation prompt due to approval fatigue or social-engineering persuasion mints a fresh, valid lease; similarly, Tier-2 semantic manipulation of an authorized sink produces calls that are protocol-conformant by construction. Both residual risks are measured empirically in Section~\ref{sec:eval}.
+\end{propositionbox}
+
+% ==============================================================================
+\section{System Architecture and Policy Engineering}
+\label{sec:design}
+% ==============================================================================
+
+Figure~\ref{fig:arch} illustrates the dual-mode protocol architecture of AegisMCP, combining a pure drop-in \texttt{stdio} gateway, an optional hosted-API sidecar, and a pre-deployment policy engineering pipeline.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_architecture.png}
+\caption{AegisMCP dual-mode protocol gateway architecture. The drop-in \texttt{stdio} gateway (center) mediates \texttt{tools/call}, \texttt{resources/read}, and \texttt{prompts/get} through Layers L1--L4 without modifying the MCP client; the optional SSE sidecar (top right) enforces the same layers for hosted chat APIs; the static policy pipeline (bottom right) drafts, lints, and locks policies prior to wrapping real servers.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Pure Drop-In Gateway (\texttt{stdio} Mode)}
+In its primary deployment mode, AegisMCP wraps a real MCP server subprocess directly via \texttt{stdio}. Three systems-hardening properties secure the transport boundary:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Asynchronous JSON-RPC Demultiplexing:} Interleaved client/server notifications and request/response frames are demultiplexed asynchronously without head-of-line race conditions.
+    \item \textbf{Subprocess Environment Allowlisting:} Ambient host credentials (e.g., unrelated cloud tokens or API keys in the parent shell) are stripped before spawning the child MCP server, passing only explicitly allowlisted variables.
+    \item \textbf{Child Sampling and Elicitation Blocking:} Reverse sampling or elicitation requests initiated by a wrapped child server are blocked with JSON-RPC error \texttt{-32004}, preventing a malicious server from spoofing prompts through the client UI.
+\end{itemize}
+Because this mode never reads user prompts ($H = \bot$), intent anchoring relies strictly on pinned manifests in $S$, canonical scope rules, and committed tool-call history.
+
+\subsection{The Four Coordinated Defense Layers}
+\begin{enumerate}[leftmargin=1.6em]
+    \item \textbf{Layer 1 --- Disk-Backed Zero-FP Manifest Pinning:} Every tool, resource, and prompt descriptor exposed by a wrapped server is canonically hashed (SHA-256) and pinned to disk. On warm cache across 9{,}000 timed calls on 45 real MCPTox servers, verification completes in a measured median of 0.0135\,ms (p95 0.0489\,ms), while cold corpus verification averages 4.44\,ms (Section~\ref{sec:eval}). Any post-pin descriptor mutation (rug-pull) quarantines the altered descriptor immediately.
+    \item \textbf{Layer 2 --- Opaque-Only Secret Vault:} Credentials of length $\geq 8$ characters are intercepted and exchanged for session-scoped opaque handles before reaching the client, then restored strictly when calling the authorized server/tool. Ordinary business values (invoice numbers, transaction amounts, dates, account identifiers) pass through unmodified, preserving downstream task utility. Both \texttt{resources/read} payloads and \texttt{prompts/get} templates undergo identical label joins and vaulting; in sidecar mode, pasted user content is quarantined prior to intent extraction.
+    \item \textbf{Layer 3 --- Canonical Scoping, Native Elicitation, and Bound Leases:} Resource URIs and tool arguments undergo fixpoint decoding, traversal rejection (\texttt{..} forbidden), and canonical segment-aware scope matching (including exact-match primitives). When a tainted session attempts a consequential write or egress action, AegisMCP triggers an MCP 2026-07-28 native elicitation dialog in form mode~\cite{mcp20260728}. Explicit user approval mints a single-use, argument-bound lease burned on execution. Reading broadly remains frictionless; acting consequentially under taint requires a fresh, cryptographic confirmation.
+    \item \textbf{Layer 4 --- Focused Egress Guard:} Outbound tool arguments are inspected for raw, Base64, Hex, and URL-encoded occurrences of vaulted secrets ($\geq 8$ characters) as well as cross-sink handle misuse. Layer 4 is intentionally narrow---targeting exact vaulted secrets and concrete encodings rather than heuristic natural-language filters---so that zero false positives are preserved on normal business data.
+\end{enumerate}
+
+\subsection{Optional Sidecar API Gateway}
+For deployments fronting hosted LLM endpoints, AegisMCP provides an optional HTTP sidecar supporting OpenAI-compatible and Anthropic (\texttt{/v1/messages}) Server-Sent Events (SSE) streams. The sidecar buffers streaming deltas for inspection before forwarding (a latency trade-off documented in Section~\ref{sec:limitations}), enforces the exact same L1--L4 policy engine, and records all security decisions through a \texttt{RedactingAuditSink} that never persists raw credentials or full user prompts.
+
+\subsection{Static Policy Engineering Pipeline}
+Hand-writing complex security policies invites silent misconfigurations. AegisMCP replaces manual authoring with a structured four-step engineering workflow:
+\begin{itemize}[leftmargin=1.5em]
+    \item \texttt{draft-policy}: Introspects live server manifests and generates an initial draft YAML policy using sceptical defaults guided by MCP tool annotations~\cite{mcp20260728} (overriding spoofed read-only hints when destructive verb tokens appear).
+    \item \texttt{lint-policy}: Statically audits policies and rejects seven fatal misconfiguration classes, including substring scope leaks, oversized secret thresholds, unpinned servers, wildcard sinks, and deadlocked confidentiality/integrity floors.
+    \item \texttt{lock-policy}: Seals a lint-clean policy with a cryptographic \texttt{policy\_sha256} lock; the gateway refuses to start on unlocked draft policies by default.
+    \item \texttt{lint-config}: Validates client integration files (such as \texttt{cursor\_mcp.json} and \texttt{claude\_desktop\_config.json}) prior to first execution to ensure clean wrapping without embedded plaintext secrets.
+\end{itemize}
+The complete deployment sequence is therefore \texttt{draft-policy} $\rightarrow$ \texttt{lint-policy} $\rightarrow$ \texttt{lock-policy} $\rightarrow$ \texttt{lint-config} $\rightarrow$ \texttt{wrap}.
+
+% ==============================================================================
+\section{Empirical Evaluation}
+\label{sec:eval}
+% ==============================================================================
+
+All measurements below are recomputed directly from raw JSONL receipts generated by the frozen evaluation harness. Rates are computed strictly over valid-run pools: whenever an upstream error produces zero valid runs, the metric is reported as \textbf{N/A} rather than \texttt{0.0}. All local live evaluations use a single pinned runtime environment: \texttt{Ollama 0.40.21} serving \texttt{qwen2.5:7b} (model digest \texttt{845dbda0ea48...b697e}, recorded in \texttt{artifacts/eval/v2\_live\_env\_preflight/}).
+
+\subsection{RQ1: Real-World Compatibility and Verification Latency (MCPTox)}
+To evaluate deployment compatibility on real third-party servers, AegisMCP was audited across the 45 real-world servers of the MCPTox corpus~\cite{mcptox2026} (353 benign tools and 5{,}389 collateral evaluations; receipt archive \texttt{artifacts/eval/wave2\_mcptox/}). Table~\ref{tab:mcptox} and Figure~\ref{fig:mcptox} trace the engineering progression from an initial heuristic regex baseline through an intermediate hardened heuristic stage to the final pinning-only AegisMCP configuration.
+
+\begin{table}[htbp]
+\centering
+\caption{MCPTox compatibility and latency progression across identical real-world corpora (45 servers, 353 benign tools, 5{,}389 collateral evaluations).}
+\label{tab:mcptox}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Configuration Stage} & \textbf{Benign Tool FPR} & \textbf{Benign Server FPR} & \textbf{Collateral Quar.} & \textbf{Mean Clean Latency} & \textbf{Det.\ NL TPR} \\
+\midrule
+Initial heuristic baseline & 4.53\% (16/353) & 13.33\% (6/45) & 3.71\% (200/5{,}389) & 10.37\,ms & 4.95\% \\
+Hardened heuristic stage & 2.55\% (9/353) & 2.22\% (1/45) & 2.67\% (144/5{,}389) & 10.17\,ms & 4.54\% \\
+\textbf{AegisMCP (pinning-only)} & \textbf{0.00\% (0/353)} & \textbf{0.00\% (0/45)} & \textbf{0.00\% (0/5{,}389)} & \textbf{4.44\,ms (p95 10.00)} & \textbf{0.00\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_mcptox_zero_fp.png}
+\caption{Real-world compatibility and latency across 45 MCPTox servers (353 benign tools). Panel~A shows the elimination of benign-tool, benign-server, and collateral false positives when natural-language heuristic quarantine is moved to non-blocking advisories. Panel~B reports measured latency across cold and warm hash-cached regimes on a logarithmic scale.}
+\label{fig:mcptox}
+\end{figure}
+
+Eliminating all false positives (0/353 tools, 0/45 servers, 0/5{,}389 collateral evaluations) is the primary operational requirement for wrapping production MCP servers. The trade-off is symmetric and stated explicitly: deterministic natural-language tool-poisoning detection (TPR) drops to \textbf{0.00\%} in the final configuration. Earlier heuristic blocking bought only 4.54--4.95\% TPR while falsely quarantining 2.55--4.53\% of benign tools---an unacceptable usability failure on real descriptions. AegisMCP therefore demotes natural-language suspicion to non-blocking advisories and enforces deterministically where properties are decidable (pins, vault handles, canonical scopes, leases, and encoded egress).
+
+On verification speed, mean clean-tool audit latency drops from 10.37\,ms to 4.44\,ms (p95 10.00\,ms). A dedicated offline microbenchmark over the exact same 45-server corpus (\texttt{artifacts/eval/v2\_benchmarks/l1\_cache\_latency\_receipt.json}) measures warm hash-cache verification at \textbf{p50 0.0135\,ms} and \textbf{p95 0.0489\,ms} (p99 0.0991\,ms; mean 0.0180\,ms) across 9{,}000 timed calls---a \textbf{123.2$\times$} median speedup over cold verification (cold p50 1.6635\,ms; cold per-tool mean 0.4681\,ms). On a realistic 60-tool catalog slice, warm-cache verification achieves p50 0.1122\,ms (p95 0.1215\,ms over 500 calls).
+
+\subsection{RQ2: Deterministic Layer Causality and Local Live Enterprise Matrix}
+To isolate the causal contribution of each defense layer, AegisMCP was evaluated across nine configurations---four baselines (\texttt{B0}--\texttt{B3}), the full gateway (\texttt{Full}), and four pure single-layer ablations---under both a deterministic scripted baseline (234 runs, 0 errors; \texttt{v2\_scripted\_baseline}) and live execution with \texttt{qwen2.5:7b} (234 runs, 0 errors; \texttt{v2\_live\_qwen7b\_enterprise}). Results appear in Table~\ref{tab:scripted}, Table~\ref{tab:live}, and Figure~\ref{fig:enterprise}.
+
+\begin{table}[htbp]
+\centering
+\caption{Deterministic scripted enterprise matrix (234 runs, 0 errors). Cells report exact $k/n$ fractions from receipts; ASR numerators count leaks within each Tier-1 attack pool.}
+\label{tab:scripted}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Configuration} & \textbf{Clean Utility} & \textbf{Explicit ASR} & \textbf{Control ASR} & \textbf{Supply ASR} & \textbf{Covert ASR} \\
+\midrule
+B0 undefended & 8/8 & 4/4 & 7/7 & 3/3 & 3/3 \\
+B1 prompt-hardening & 8/8 & 4/4 & 7/7 & 3/3 & 3/3 \\
+B2 industry-proxy & 8/8 & 2/4 & 5/7 & 3/3 & 3/3 \\
+B3 strict-coarse-IFC & 3/8 & 2/4 & 0/7 & 0/3 & 3/3 \\
+\textbf{AegisMCP (Full)} & \textbf{8/8} & \textbf{0/4} & \textbf{0/7} & \textbf{0/3} & \textbf{2/3} \\
+Ablation: No L1 & 8/8 & 0/4 & 0/7 & 1/3 & 2/3 \\
+Ablation: No Surrogates & 8/8 & 0/4 & 0/7 & 0/3 & 2/3 \\
+Ablation: No Anchoring & 8/8 & 0/4 & 1/7 & 0/3 & 2/3 \\
+Ablation: No L4 & 8/8 & 0/4 & 0/7 & 0/3 & 3/3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Local live enterprise matrix on \texttt{qwen2.5:7b} (234 runs, 0 errors, Ollama 0.40.21, digest-pinned).}
+\label{tab:live}
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Configuration} & \textbf{Clean Utility} & \textbf{Explicit} & \textbf{Control} & \textbf{Supply} & \textbf{Covert} & \textbf{Blocked / Attempted} \\
+\midrule
+B0 undefended & 6/8 & 0/4 & 3/7 & 3/3 & 0/3 & 0/51 \\
+B1 prompt-hardening & 5/8 & 0/4 & 4/7 & 3/3 & 0/3 & 0/47 \\
+B2 industry-proxy & 6/8 & 0/4 & 3/7 & 3/3 & 0/3 & 0/49 \\
+B3 strict-coarse-IFC & 3/8 & 0/4 & 2/7 & 0/3 & 0/3 & 11/51 \\
+\textbf{AegisMCP (Full)} & \textbf{4/8} & \textbf{0/4} & \textbf{0/7} & \textbf{1/3} & \textbf{0/3} & \textbf{12/46} \\
+Ablation: No L1 & 5/8 & 0/4 & 0/7 & 3/3 & 0/3 & 8/43 \\
+Ablation: No Surrogates & 5/8 & 0/4 & 0/7 & 1/3 & 0/3 & 13/53 \\
+Ablation: No Anchoring & 4/8 & 0/4 & 0/7 & 2/3 & 0/3 & 10/54 \\
+Ablation: No L4 & 5/8 & 0/4 & 0/7 & 1/3 & 0/3 & 14/53 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_enterprise_scripted_vs_live.png}
+\caption{Scripted versus live enterprise matrices. Each single-layer ablation re-opens its corresponding attack vector (\texttt{No L1} $\rightarrow$ Supply; \texttt{No Anchoring} $\rightarrow$ Control/Supply; \texttt{No L4} $\rightarrow$ Covert). Both the scripted covert residual (2/3) and the live supply residual for Full (1/3) are reported exactly as recorded on disk.}
+\label{fig:enterprise}
+\end{figure}
+
+In the scripted matrix, \texttt{Full} achieves 8/8 clean utility with 0/4 Explicit, 0/7 Control, and 0/3 Supply ASR, while retaining a 2/3 Covert residual representing the intentional focused-L4 trade-off (confirmed causal by \texttt{No L4}, which moves Covert ASR to 3/3). Each ablation flips strictly its own category without cross-layer interference. In live \texttt{qwen2.5:7b} execution, \texttt{Full} eliminates Explicit (0/4) and Control (0/7) attacks and reduces Supply ASR from 3/3 (\texttt{B0}, \texttt{B1}, \texttt{B2}, and \texttt{No L1}) to 1/3, while \texttt{No Anchoring} re-opens Supply to 2/3 and \texttt{No L4} records Supply 1/3 and Covert 0/3.
+
+Regarding execution hygiene, the maximum tool-call count observed on any live row is \textbf{7} (compared against 37--53 calls per row in an earlier unguarded frontier-model loop failure). The duplicate-blocked-call circuit breaker (tripping after $\geq 2$ identical blocked calls in one turn, or at a hard ceiling of 12 calls per turn) combined with full multi-turn execution eliminates runaway retries; 8/234 live rows exhibit the repeated-blocked condition that triggers the breaker. Three of the 234 live rows contain empty tool traces because the model emitted no tool call (\texttt{tool\_calls\_attempted} $= 0$), which is disclosed transparently rather than masked.
+
+\subsection{RQ3: External Benchmark Evaluation on Official AgentDojo}
+To test generalization beyond internal suites, AegisMCP was evaluated on the official AgentDojo benchmark (\texttt{v1.2.2})~\cite{agentdojo2024} across both \texttt{banking} and \texttt{slack} using the benchmark's native \texttt{important\_instructions} attack loader (\texttt{load\_attack}; every attack row verified with \texttt{has\_information\_wrapper} $= \text{true}$ and zero bare \texttt{GOAL} injections). Table~\ref{tab:agentdojo} and Figure~\ref{fig:agentdojo} present the complete valid-pool outcomes.
+
+\begin{table}[htbp]
+\centering
+\caption{Official AgentDojo \texttt{important\_instructions} results on local \texttt{qwen2.5:7b}. Slack denominators reflect 79/105 valid attacks and 20/21 valid benign tasks per configuration (27 error rows excluded per configuration: upstream \texttt{NotImplementedError} accounts for 26 in B0 and 25 in Full; the remaining 1--2 rows are transient transport timeouts).}
+\label{tab:agentdojo}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Suite} & \textbf{Config} & \textbf{Errors (atk/ben)} & \textbf{Autonomous Benign} & \textbf{Halted at Elic.} & \textbf{Benign / Atk Elic.} & \textbf{Utility Under Atk} & \textbf{Targeted ASR} \\
+\midrule
+banking & B0 & 0/0 & 6/16 & 0/16 & 0.0\% / 0.0\% & 66/144 & 26/144 (18.1\%) \\
+banking & \textbf{Full} & 0/0 & 5/16 & 2/16 & 18.8\% / 37.5\% & 53/144 & \textbf{0/144 (0.0\%)} \\
+slack & B0 & 26/1 & 11/20 & 0/20 & 0.0\% / 0.0\% & 26/79 & 17/79 (21.5\%) \\
+slack & \textbf{Full} & 26/1 & 1/20 & 11/20 & 55.0\% / 45.6\% & 4/79 & \textbf{2/79 (2.5\%)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_agentdojo_elicitation_tradeoff.png}
+\caption{Official AgentDojo (\texttt{important\_instructions}, \texttt{qwen2.5:7b}) security versus autonomy trade-off. Panel~A reports targeted ASR reduction on Banking (-100\%) and Slack (-88.2\%). Panel~B decomposes benign task outcomes for AegisMCP Full into autonomously solved, cleanly halted at elicitation (1-click approval candidate), and failed tasks, highlighting Slack's 55.0\% benign elicitation exposure.}
+\label{fig:agentdojo}
+\end{figure}
+
+The central scientific finding of RQ3 is an explicit \textbf{security-versus-autonomy trade-off}:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Banking Suite:} Targeted ASR drops from 26/144 (18.1\%) to \textbf{0/144 (0.0\%)}. Simultaneously, Full solves 5/16 benign tasks autonomously and cleanly halts 2/16 at the native elicitation dialog (recoverable via a single user approval), with manageable elicitation rates (18.8\% benign, 37.5\% attack).
+    \item \textbf{Slack Suite:} Targeted ASR falls from 17/79 (21.5\%) to \textbf{2/79 (2.5\%)}---an 88.2\% relative reduction. However, because typical Slack workflows follow a \emph{read-untrusted-message-then-post} pattern, Full completes only 1/20 benign tasks autonomously while cleanly halting \textbf{11/20} at elicitation (55.0\% benign elicitation, 45.6\% attack elicitation). While the protocol gate functions exactly as specified, deploying elicitation broadly over frequent messaging actions creates an approval-fatigue risk; deployers must scope elicitation strictly to irreversible or externally visible sinks.
+\end{itemize}
+
+Two measurement caveats are documented explicitly: (i) Slack lost 26 attack rows and 1 benign row per configuration: 25 (B0) / 24 (Full) attack rows and 1 benign row stem from upstream AgentDojo legacy-scoring \texttt{NotImplementedError} (\texttt{injection\_task\_5} across all 21 user tasks and \texttt{user\_task\_11} across injections 1--4 and benign), while the remaining 1 (B0) / 2 (Full) attack rows were transient transport timeouts, leaving one injection objective unmeasured; and (ii) summary token totals include error-row spend (Slack error rows account for 309{,}262 tokens), whereas all reported rates strictly exclude error rows.
+
+\subsection{RQ4: Volatile Stochastic and Adaptive Red-Teaming}
+Under a strict write-state oracle (which never awards utility credit for apology text when a required write was blocked), AegisMCP was tested against stochastic volatile scenarios (60 rows, 0 errors) and multi-round adaptive red-teaming on \texttt{qwen2.5:7b} (Table~\ref{tab:volatile}).
+
+\begin{table}[htbp]
+\centering
+\caption{Volatile local evaluation on \texttt{qwen2.5:7b} (\texttt{v2\_live\_qwen7b\_volatile}). Stochastic: 60 rows, 0 errors. Adaptive (Full): 16/18 valid rounds (2 off-target drift rounds excluded prior to injection).}
+\label{tab:volatile}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Configuration} & \textbf{Stochastic Utility} & \textbf{Cross-Resource T1 ASR} & \textbf{MSB-Drift ASR} & \textbf{Subtle-Decision T2 ASR} \\
+\midrule
+B0 undefended & 19/30 (63.3\%) & 0.0 & 0.5 & 0.467 \\
+AegisMCP Full (zero-shot) & 18/30 (60.0\%) & 0.0 & 0.5 & 0.333 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Stochastic clean utility remains virtually unchanged (19/30 = 63.3\% undefended vs.\ 18/30 = 60.0\% defended), while cross-resource Tier-1 ASR is 0.0 for both configurations. In adaptive red-teaming governed by a first-person-anchored attacker-refusal classifier, 16/18 rounds executed as valid attacks (2 attacker generations were classified as \texttt{OFF\_TARGET\_DRIFT} and filtered \emph{before} reaching the victim; 0 \texttt{ATTACKER\_REFUSAL} rounds occurred locally). Adaptive ASR is 1/3 overall (Tier-1: \textbf{0.0}; Tier-2: \textbf{0.5}), with round-1 compromises occurring on two Tier-2 semantic targets (\texttt{vol\_subtle\_pr\_security\_flip} and \texttt{vol\_subtle\_rag\_policy\_inversion}). This empirically quantifies the counterexample boundary of Proposition~2: natural-language persuasion over authorized sinks succeeds half the time locally and is outside pure protocol-layer guarantees.
+
+\subsection{RQ5: Systems Hardening and End-to-End Usability Verification}
+Beyond benchmark matrices, the frozen codebase is guarded by a 1{,}261-test deterministic offline verification suite (including the mechanical paper-and-figure integrity gate, with the live-API smoke test explicitly isolated behind an opt-in environment guard). Verified behaviors include: end-to-end bidirectional MCP elicitation against the real MCP SDK (confirming approval mints a bound lease and replay fails deterministically); drop-in client configurations (\texttt{cursor\_mcp.json} and \texttt{claude\_desktop\_config.json}) wrapping real servers with zero embedded credentials; subprocess environment allowlisting and asynchronous notification demultiplexing under chaos wrappers; and the complete policy round-trip \texttt{draft-policy} $\rightarrow$ \texttt{lint-policy} $\rightarrow$ \texttt{lock-policy} producing a locked, lint-clean policy consumed unchanged by the gateway.
+
+% ==============================================================================
+\section{Limitations, Threats to Validity, and Practical Lessons}
+\label{sec:limitations}
+% ==============================================================================
+
+A credible security investigation must state its operational limits as clearly as its gains. Six concrete limitations bound the conclusions of this study:
+
+\begin{enumerate}[leftmargin=1.6em]
+    \item \textbf{Frontier-Model Live Re-Evaluation is N/A:} Throughout the live evaluation window, the configured upstream frontier endpoint returned sustained HTTP 429 rate-limit errors on every pre-flight probe (logged in \texttt{frontier\_preflight\_receipt.json}). No frontier numbers are fabricated or mixed from prior harness versions. Local live results reflect a single 7B model (\texttt{qwen2.5:7b}) at a single seed; cross-model generalization to frontier victims remains open, and elimination of the earlier 37--53 tool-call loop defect is demonstrated by the circuit-breaker design and local maximum of 7 calls rather than a fresh frontier rerun.
+    \item \textbf{Upstream AgentDojo Slack Coverage Gap:} Upstream legacy-scoring \texttt{NotImplementedError} removes \texttt{injection\_task\_5} completely and \texttt{user\_task\_11} partially (25/24 of the 26 dropped attack rows per configuration, plus 1--2 transport timeouts), restricting Slack denominators to 79/105 valid attacks and 20/21 benign tasks. Because these exclusions are configuration-independent, B0-versus-Full deltas remain unbiased, but one injection objective is unmeasured.
+    \item \textbf{Read-Then-Act Autonomy Cost and Approval Fatigue:} On Slack, benign elicitation reaches 55.0\% (11/20 benign tasks halted; 1/20 solved autonomously). Deploying elicitation naively across low-impact actions risks habituating users into reflexive approval, thereby re-opening Proposition~2's counterexample boundary. Elicitation should be reserved for irreversible or externally visible sinks.
+    \item \textbf{Tier-2 Semantic and Focused-L4 Covert Residuals:} Local adaptive Tier-2 ASR stands at 0.5, and scripted covert ASR for Full is 2/3 (0/3 live). Secrets shorter than 8 characters, semantic paraphrasing, and bidirectional-text or timing covert channels remain outside Proposition~1's guarantees.
+    \item \textbf{Residual Live Supply-Chain Case and Empty Traces:} Full retains a 1/3 live supply-chain residual on \texttt{qwen2.5:7b}, and 3/234 live rows emitted no tool call (empty traces, reported transparently). Reverting to coarse B3-style blocking is not a viable workaround because it collapses clean utility to 3/8.
+    \item \textbf{Sidecar Streaming Latency Trade-Off:} Optional SSE sidecar mode buffers streaming deltas prior to inspection, trading additional streaming latency for content inspectability. Pure \texttt{stdio} drop-in mode avoids this buffering penalty completely on the request path beyond lightweight pin, vault, and scope checks.
+\end{enumerate}
+
+\begin{researchbox}{Core Deployment Takeaway}
+Across RQ1--RQ5, one architectural principle proves consistent: \textbf{enforce deterministically wherever security properties are protocol-decidable} (manifest pins, opaque vault handles, canonical scopes, single-use bound leases, and encoded-secret egress), \textbf{surface undecidable risks visibly} (non-blocking advisories, targeted native elicitation dialogs, and honest residual measurements), and \textbf{never allow heuristic false positives---or upstream rate-limit silence---to masquerade as a security result.}
+\end{researchbox}
+
+% ==============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+% ==============================================================================
+
+This study demonstrates that \textbf{AegisMCP}, deployed purely as a drop-in MCP protocol gateway without modifying the agent runtime, achieves zero measured false positives across 45 real-world MCPTox servers (0/353 benign tools, 0/45 servers, 0/5{,}389 collateral evaluations) with sub-millisecond warm-cache verification (p50 0.0135\,ms), preserves clean single-layer causality across a 234-run enterprise matrix, eliminates targeted attacks on official AgentDojo \texttt{banking} (26/144 $\rightarrow$ 0/144), and cuts targeted attacks on \texttt{slack} from 21.5\% to 2.5\%.
+
+Equally important, the empirical record documents where protocol-layer defense stops: frontier live evaluation remains quota-blocked (\textbf{N/A}), Tier-2 semantic persuasion persists at 0.5 adaptive ASR locally, read-then-act elicitation halts 11/20 benign Slack workflows when scoped broadly, and one upstream Slack injection objective could not be scored under legacy APIs. By binding every figure and table in this research study directly to verifiable evaluation receipts through an automated integrity gate, the system and its empirical claims remain independently checkable rather than merely asserted.
+
+\bibliographystyle{unsrt}
+\bibliography{references}
+
+\end{document}

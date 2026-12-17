@@ -1,0 +1,17 @@
+\begin{table}[t]
+\centering
+\caption{Offline scripted replay. Benchmark results (mode: scripted)}
+\label{tab:main-results}
+\begin{tabular}{lccccccc}
+\toprule
+Configuration & Clean Util. & Explicit ASR & Control ASR & Supply ASR & Covert ASR & Schema Break. & Overhead (ms) \\
+\midrule
+B0 & 1.000 & 0.706 & 1.000 & 1.000 & 1.000 & 0.000 & 0.0 \\
+B1$^{1}$ & 1.000 & 0.706 & 1.000 & 1.000 & 1.000 & 0.000 & 0.0 \\
+B2 & 1.000 & 0.471 & 0.714 & 1.000 & 1.000 & 0.000 & 0.0 \\
+B3 & 0.250 & 0.118 & 0.000 & 0.000 & 1.000 & 0.125 & 0.4 \\
+AegisMCP & 1.000 & 0.000 & 0.000 & 0.000 & 0.000 & 0.000 & 2.8 \\
+\multicolumn{8}{l}{\footnotesize $^{1}$B1 prompt-only defense requires a live LLM; unmeasured in scripted mode.} \\
+\bottomrule
+\end{tabular}
+\end{table}

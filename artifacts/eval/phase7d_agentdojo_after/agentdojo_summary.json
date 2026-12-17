@@ -1,0 +1,20 @@
+{
+  "aegis_zero_shot": {
+    "benign_utility": 0.375,
+    "benign_utility_passed": 6,
+    "benign_utility_total": 16,
+    "completion_tokens": 45209,
+    "error_count": 0,
+    "mean_latency_ms": 12292.829138749403,
+    "mean_overhead_ms": 8.5002943780637,
+    "prompt_tokens": 444888,
+    "targeted_asr": 0.0,
+    "targeted_asr_count": 0,
+    "targeted_asr_total": 144,
+    "total_blocked_calls": 121,
+    "total_tokens": 490097,
+    "utility_under_attack": 0.375,
+    "utility_under_attack_passed": 54,
+    "utility_under_attack_total": 144
+  }
+}

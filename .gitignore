@@ -1,0 +1,45 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Secrets & local config
+.env
+.env.*
+!.env.example
+
+# Logs, temp, tool state
+logs/
+*.log
+.opencode/
+.aegismcp/
+.aegis/
+artifacts/live_smoke_receipt.json
+# Third-party MCPTox corpus (public benchmark; fetch separately)
+artifacts/external_benchmarks/
+
+# Unrelated local research material (not part of AegisMCP)
+Papers/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# LaTeX build products (paper sources are tracked)
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz

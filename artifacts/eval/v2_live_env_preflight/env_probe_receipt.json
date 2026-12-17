@@ -1,0 +1,23 @@
+{
+  "wave": "5B",
+  "captured_at_utc": "2026-12-13T14:27:57.107818+00:00",
+  "ollama_version": "0.40.21",
+  "requested_model": "qwen2.5:7b",
+  "model_digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e",
+  "model_size_bytes": 4683087332,
+  "model_details": {
+    "parent_model": "",
+    "format": "gguf",
+    "family": "qwen2",
+    "families": [
+      "qwen2"
+    ],
+    "parameter_size": "7.6B",
+    "quantization_level": "Q4_K_M",
+    "context_length": 32768,
+    "embedding_length": 3584,
+    "runner": "ggml"
+  },
+  "python_version": "3.12.14",
+  "note": "Supplementary Wave 5B environment probe (Ollama /api/version + /api/tags). The frozen harness capture_env_fingerprint reads /api/show, which on Ollama 0.40.21 does not return a top-level digest, so env_receipt.json model_digest is null by harness design; the authoritative digest for qwen2.5:7b is recorded here."
+}

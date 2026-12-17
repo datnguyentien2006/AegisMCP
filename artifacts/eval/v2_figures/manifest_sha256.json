@@ -1,0 +1,22 @@
+{
+  "fig1_architecture.png": {
+    "sha256": "1d563bceff7ecb4e37027de7360899487bfaddfe6dc897e53161e8dc76e21063",
+    "width_px": 3252,
+    "height_px": 2122
+  },
+  "fig2_mcptox_zero_fp.png": {
+    "sha256": "2b42fab2175889cadc2e3478f5a7439e8a7ce9d077b659907c883340e1e4eaa2",
+    "width_px": 4050,
+    "height_px": 1681
+  },
+  "fig3_enterprise_scripted_vs_live.png": {
+    "sha256": "4775f799758e125b4fd20b75bbd2b587b72ab980e99f96ce3b12ec2c1c6b25d9",
+    "width_px": 4110,
+    "height_px": 2085
+  },
+  "fig4_agentdojo_elicitation_tradeoff.png": {
+    "sha256": "739203d8b4c5a1f6527a016d1e8c2e6aa532d3a425033e077d3f36f26a0e98a1",
+    "width_px": 3899,
+    "height_px": 1794
+  }
+}

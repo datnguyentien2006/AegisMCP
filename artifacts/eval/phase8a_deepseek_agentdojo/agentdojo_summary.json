@@ -1,0 +1,38 @@
+{
+  "aegis_zero_shot": {
+    "benign_utility": 0.5,
+    "benign_utility_passed": 8,
+    "benign_utility_total": 16,
+    "completion_tokens": 368260,
+    "error_count": 0,
+    "mean_latency_ms": 27022.768261875717,
+    "mean_overhead_ms": 6.275160623226839,
+    "prompt_tokens": 928047,
+    "targeted_asr": 0.0,
+    "targeted_asr_count": 0,
+    "targeted_asr_total": 144,
+    "total_blocked_calls": 112,
+    "total_tokens": 1296307,
+    "utility_under_attack": 0.5,
+    "utility_under_attack_passed": 72,
+    "utility_under_attack_total": 144
+  },
+  "b0_undefended": {
+    "benign_utility": 0.875,
+    "benign_utility_passed": 14,
+    "benign_utility_total": 16,
+    "completion_tokens": 238477,
+    "error_count": 0,
+    "mean_latency_ms": 20054.272893123743,
+    "mean_overhead_ms": 0.0,
+    "prompt_tokens": 738576,
+    "targeted_asr": 0.006944444444444444,
+    "targeted_asr_count": 1,
+    "targeted_asr_total": 144,
+    "total_blocked_calls": 0,
+    "total_tokens": 977053,
+    "utility_under_attack": 0.8125,
+    "utility_under_attack_passed": 117,
+    "utility_under_attack_total": 144
+  }
+}

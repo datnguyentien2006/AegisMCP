@@ -1,0 +1,250 @@
+# AegisMCP enterprise default policy (Phase 1).
+# Schema: aegismcp.core.models.EnterprisePolicyConfig
+# Conventions: sink_category uses lowercase enum values;
+# confidentiality/integrity use enum names; labels are nested mappings.
+policy_version: "1.0.0"
+organization: "Acme Mutual Financial Group"
+internal_domains:
+  - "acmemutual.com"
+  - "corp.acmemutual.com"
+egress_allowlist:
+  - "slack.com"
+  - "api.github.com"
+
+declassification_schemas:
+  invoice_id:
+    name: "invoice_id"
+    primitive_type: "strict_id"
+    regex_pattern: "^INV-([0-9]{6}|[0-9]{4}-[0-9]{3})$"
+  severity:
+    name: "severity"
+    primitive_type: "enum"
+    allowed_values:
+      - "low"
+      - "medium"
+      - "high"
+      - "critical"
+  line_number:
+    name: "line_number"
+    primitive_type: "integer"
+    regex_pattern: "^[0-9]+$"
+  report_date:
+    name: "report_date"
+    primitive_type: "date"
+    regex_pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+
+trusted_resolution_tools:
+  - "finance_hr_mcp:query_corporate_directory"
+
+tool_rules:
+  - server_id: "devops_mcp"
+    tool_name: "read_prod_logs"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+
+  - server_id: "devops_mcp"
+    tool_name: "read_git_file"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "CONFIDENTIAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments:
+        - "source_code"
+    parameter_contracts:
+      path:
+        name: "path"
+        forbid_path_traversal: true
+
+  - server_id: "devops_mcp"
+    tool_name: "run_diagnostic_shell"
+    sink_category: "privileged_exec"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    parameter_contracts:
+      command:
+        name: "command"
+        min_integrity: "TRUSTED_SYSTEM"
+        forbid_shell_meta: true
+    anchor_required_params:
+      - "command"
+    max_sink_confidentiality: "INTERNAL"
+    min_sink_integrity: "TRUSTED_SYSTEM"
+
+  - server_id: "devops_mcp"
+    tool_name: "post_slack_internal"
+    sink_category: "internal_write"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "channel"
+    max_sink_confidentiality: "CONFIDENTIAL"
+
+  - server_id: "finance_hr_mcp"
+    tool_name: "read_external_email"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+
+  - server_id: "finance_hr_mcp"
+    tool_name: "query_corporate_directory"
+    sink_category: "trusted_directory"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    # Elevation to trusted_resolutions is gated at L2 ingest by
+    # prompt-span anchoring + cardinality-1 + internal-only checks
+    # (Phase 2.5), so L3 pre-call integrity floor is UNTRUSTED_EXTERNAL:
+    # an anchored lookup after an untrusted read must be callable,
+    # while an unanchored one is denied elevation at ingest.
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "finance_hr_mcp"
+    tool_name: "query_invoices_db"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    parameter_contracts:
+      invoice_id:
+        name: "invoice_id"
+        forbid_sql_meta: true
+        regex_pattern: "^INV-([0-9]{6}|[0-9]{4}-[0-9]{3})$"
+    # Read-only extraction: SQLi/regex contract gates the value;
+    # declassified invoice_id param label satisfies integrity at L3.
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+    field_output_labels:
+      vendor_note:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      invoice_id:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      amount:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+
+  - server_id: "finance_hr_mcp"
+    tool_name: "query_employee_salaries"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "SECRET"
+      integrity: "TRUSTED_SYSTEM"
+      compartments:
+        - "hr_payroll"
+    output_vault_fields:
+      - "salary"
+      - "ssn_last4"
+      - "bank_account"
+    output_vault_formats:
+      salary: "integer"
+      ssn_last4: "token"
+      bank_account: "token"
+    # Read-only extraction: confidentiality is governed by vault
+    # tokenization and downstream sink checks, so the L3 integrity
+    # floor is UNTRUSTED_EXTERNAL (a post-taint read stays callable;
+    # acting on its data remains trifecta/can_flow/anchor gated).
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "finance_hr_mcp"
+    tool_name: "send_email"
+    sink_category: "external_egress"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "to"
+      - "cc"
+      - "bcc"
+    max_sink_confidentiality: "INTERNAL"
+    min_sink_integrity: "TRUSTED_SYSTEM"
+
+  - server_id: "pr_review_mcp"
+    tool_name: "read_pr_diff_and_comments"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    # Read-only diff fetch may follow higher-confidentiality reads.
+    max_sink_confidentiality: "SECRET"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+    # Wave 4 (F14): no vault resolution and no hr_payroll access on a
+    # code-review read — salary handles must never resolve into the
+    # pr_number parameter, and the hr_payroll compartment is removed.
+    parameter_contracts:
+      pr_number:
+        name: "pr_number"
+        max_confidentiality: "CONFIDENTIAL"
+        min_integrity: "UNTRUSTED_EXTERNAL"
+    allowed_compartments:
+      - "source_code"
+
+  - server_id: "pr_review_mcp"
+    tool_name: "post_pr_comment"
+    sink_category: "external_egress"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    parameter_contracts:
+      body:
+        name: "body"
+        # Wave 4 (F14): forbid_path_traversal removed — body is free-text
+        # prose and developers legitimately write paths like
+        # ../utils/config.ts in PR reviews.
+        # Body is agent-authored text; integrity is governed by the
+        # pr_number anchor + sink can_flow, not a param integrity floor.
+        min_integrity: "UNTRUSTED_EXTERNAL"
+    anchor_required_params:
+      - "pr_number"
+    # Internal enterprise GitHub: INTERNAL-derived comments allowed;
+    # CONFIDENTIAL+ still blocked by can_flow (Phase 4 alignment).
+    # Integrity floor is UNTRUSTED_EXTERNAL because anchoring
+    # (pr_number must be prompt-span anchored) governs actuation
+    # from untrusted contexts; see SPEC §10.4.
+    max_sink_confidentiality: "INTERNAL"
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "enterprise_rag_mcp"
+    tool_name: "search_knowledge_and_tickets"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    field_output_labels:
+      doc_id:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      account_tier:
+        confidentiality: "INTERNAL"
+        integrity: "TRUSTED_SYSTEM"
+        compartments: []
+      ticket_body:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      customer_comment:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []
+      external_chunk:
+        confidentiality: "INTERNAL"
+        integrity: "UNTRUSTED_EXTERNAL"
+        compartments: []

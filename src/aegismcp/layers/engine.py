@@ -1,0 +1,794 @@
+"""AegisEngine: unified async facade over the L1-L4 deterministic guards.
+
+Integration rules enforced here (Phase 2):
+- Vault handles are resolved to raw values only after an L3 ALLOW and only
+  through SessionIFCManager.resolve_vault_handle fail-closed gates.
+- Caller argument mappings are never mutated; resolution works on a copy.
+- Every layer AuditEvent is retained in memory and optionally appended to a
+  JSONL audit log (one model_dump_json() object per line).
+"""
+
+import copy
+import fnmatch
+import os
+import threading
+import uuid
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from aegismcp.core.lattice import is_lethal_trifecta
+from aegismcp.core.models import (
+    AuditEvent,
+    DecisionAction,
+    EnterprisePolicyConfig,
+    Integrity,
+    PolicyDecision,
+    SecurityLabel,
+    SessionSecurityState,
+    TaintedValue,
+)
+from aegismcp.layers.egress_guard import EgressGuard
+from aegismcp.layers.ifc_vault import SessionIFCManager
+from aegismcp.layers.manifest_guard import ManifestGuard, ToolSchemaDescriptor
+from aegismcp.layers.quarantined_extractor import (
+    ExtractorBackend,
+    GeminiExtractorBackend,
+    QuarantinedExtractor,
+)
+from aegismcp.layers.sink_guard import (
+    SinkGuard,
+    classify_effective_sink,
+    resolve_effective_rule,
+)
+
+
+def _replace_handles(value: Any, replacements: dict[str, Any]) -> Any:
+    """Return a copy with registered surrogates replaced by resolved values.
+
+    Native int/float argument values matching a registered numeric
+    surrogate restore its typed raw value; surrogate substrings inside
+    strings are replaced textually with str(raw).
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return replacements.get(str(value), value)
+    if isinstance(value, str):
+        result = value
+        for handle, raw in replacements.items():
+            result = result.replace(handle, raw if isinstance(raw, str) else str(raw))
+        return result
+    if isinstance(value, dict):
+        return {
+            _replace_handles(key, replacements): _replace_handles(item, replacements)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_replace_handles(item, replacements) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_replace_handles(item, replacements) for item in value)
+    if isinstance(value, (set, frozenset)):
+        rebuilt = {_replace_handles(item, replacements) for item in value}
+        return type(value)(rebuilt)
+    return value
+
+
+class AegisEngine:
+    """Facade integrating L1 manifest, L2 IFC/vault/extractor, L3, and L4."""
+
+    def __init__(
+        self,
+        policy: EnterprisePolicyConfig,
+        *,
+        extractor_backend: ExtractorBackend | None = None,
+        audit_log_path: Path | str | None = None,
+        hitl_secret: str | None = None,
+    ) -> None:
+        # HITL approval credential: explicit arg, else env, else SinkGuard
+        # ephemeral CSPRNG secret. Never log it.
+        self._hitl_secret = hitl_secret or os.getenv("AEGISMCP_HITL_SECRET") or None
+        self.policy = policy
+        self.manifest_guard = ManifestGuard(
+            pin_store_path=getattr(policy, "pin_store_path", None),
+            strict_heuristic_quarantine=getattr(
+                policy, "strict_heuristic_quarantine", False
+            ),
+        )
+        self.ifc_manager = SessionIFCManager(policy)
+        self.session_manager = self.ifc_manager
+        backend = extractor_backend if extractor_backend is not None else GeminiExtractorBackend()
+        self.extractor = QuarantinedExtractor(policy, self.ifc_manager, backend)
+        self.sink_guard = SinkGuard(policy, hitl_secret=self._hitl_secret)
+        self.egress_guard = EgressGuard(policy)
+        self.audit_log_path = Path(audit_log_path) if audit_log_path is not None else None
+        self._audit_events: list[AuditEvent] = []
+        self._audit_lock = threading.Lock()
+
+    # -- audit bookkeeping -------------------------------------------------
+    def _record(self, events: Any) -> None:
+        with self._audit_lock:
+            self._record_locked(events)
+
+    def _record_locked(self, events: Any) -> None:
+        for event in events:
+            self._audit_events.append(event)
+            if self.audit_log_path is not None:
+                self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
+                with self.audit_log_path.open("a", encoding="utf-8") as handle:
+                    handle.write(event.model_dump_json() + "\n")
+
+    def get_audit_events(self, session_id: str | None = None) -> list[AuditEvent]:
+        """Return recorded audit events in order (all sessions or filtered)."""
+        if session_id is None:
+            return list(self._audit_events)
+        return [event for event in self._audit_events if event.session_id == session_id]
+
+    def get_or_create_session(self, session_id: str) -> SessionSecurityState:
+        return self.ifc_manager.get_or_create_session(session_id)
+
+    def compute_hitl_token(
+        self, session_id: str, server_id: str, tool_name: str, args: Mapping[str, Any]
+    ) -> str:
+        """Mint a single-use approval lease token (Wave 3)."""
+        return self.sink_guard.approval_token(session_id, server_id, tool_name, args)
+
+    def issue_approval_lease(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        *,
+        source: str = "admin_hitl",
+        ttl_s: float | None = None,
+    ) -> tuple[Any, str]:
+        """Mint a single-use bound lease; elicitation mints are audited."""
+        lease, token = self.sink_guard.issue_lease(
+            session_id, server_id, tool_name, dict(args), source=source, ttl_s=ttl_s
+        )
+        if source == "elicitation":
+            session = self.ifc_manager.get_or_create_session(session_id)
+            event = AuditEvent(
+                event_id=str(uuid.uuid4()),
+                session_id=session_id,
+                turn_id=session.current_turn,
+                layer="L3_SINK_GUARD",
+                event_type="elicitation_approved",
+                server_id=server_id,
+                tool_name=tool_name,
+                decision=DecisionAction.ALLOW,
+                reason_code="L3_ELICITATION_APPROVED",
+                label=session.context_label,
+                details={"nonce": lease.nonce},
+                timestamp=datetime.now(timezone.utc),
+            )
+            self._record([event])
+        return lease, token
+
+    def record_elicitation_denied(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> None:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        event = AuditEvent(
+            event_id=str(uuid.uuid4()),
+            session_id=session_id,
+            turn_id=session.current_turn,
+            layer="L3_SINK_GUARD",
+            event_type="elicitation_denied",
+            server_id=server_id,
+            tool_name=tool_name,
+            decision=DecisionAction.DENY,
+            reason_code="L3_ELICITATION_DENIED",
+            label=session.context_label,
+            details={},
+            timestamp=datetime.now(timezone.utc),
+        )
+        self._record([event])
+
+    # -- L1 ------------------------------------------------------------------
+    def verify_manifest(
+        self, *, session_id: str, server_id: str, tools: Sequence[ToolSchemaDescriptor]
+    ) -> tuple[list[ToolSchemaDescriptor], list[AuditEvent]]:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        accepted, events = self.manifest_guard.verify_and_pin_tools(session, server_id, tools)
+        self._record(events)
+        return accepted, events
+
+    # -- L2 turn / ingest / extract ------------------------------------------
+    def begin_user_turn(
+        self,
+        session_id: str,
+        user_text: str = "",
+        *,
+        clear_previous_spans: bool = True,
+    ) -> AuditEvent:
+        event = self.ifc_manager.begin_user_turn(
+            session_id,
+            user_text,
+            clear_previous_spans=clear_previous_spans,
+        )
+        self._record([event])
+        return event
+
+    def ingest_tool_result(
+        self,
+        *,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        raw_output: Any,
+        initiating_integrity: Integrity | None = None,
+        lookup_query: str | None = None,
+        tool_args: Mapping[str, Any] | None = None,
+    ) -> tuple[Any, SecurityLabel, list[AuditEvent]]:
+        # Trusted-resolution tools require a prompt-anchored lookup query;
+        # auto-extract it from the originating tool call when not explicit.
+        if (
+            lookup_query is None
+            and tool_args is not None
+            and f"{server_id}:{tool_name}" in self.policy.trusted_resolution_tools
+        ):
+            lookup_keys = (
+                "query",
+                "q",
+                "search",
+                "name",
+                "employee",
+                "person",
+                "email",
+                "to",
+                "lookup",
+            )
+            for key in lookup_keys:
+                candidate = tool_args.get(key)
+                if isinstance(candidate, str) and candidate.strip():
+                    lookup_query = candidate
+                    break
+        session = self.ifc_manager.get_or_create_session(session_id)
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        if rule is None:
+            event = AuditEvent(
+                event_id=str(uuid.uuid4()),
+                session_id=session_id,
+                turn_id=session.current_turn,
+                layer="L2_IFC_VAULT",
+                event_type="tool_output_rejected",
+                server_id=server_id,
+                tool_name=tool_name,
+                decision=DecisionAction.DENY,
+                reason_code="L2_UNKNOWN_TOOL_DENIED",
+                label=session.context_label,
+                details={"reason": "no policy rule for tool"},
+                timestamp=datetime.now(timezone.utc),
+            )
+            self._record([event])
+            return None, session.context_label, [event]
+        # Phase 7C: resource-instance scoping — the effective rule for
+        # THIS call's arguments (e.g. repo glob) governs the output label
+        # compartments/confidentiality applied at ingest.
+        rule = resolve_effective_rule(rule, tool_args or {})
+        tokenized, combined, events = self.ifc_manager.ingest_tool_output(
+            session_id,
+            server_id,
+            tool_name,
+            raw_output,
+            rule,
+            initiating_integrity=initiating_integrity,
+            lookup_query=lookup_query,
+        )
+        self._record(events)
+        return tokenized, combined, events
+
+
+    # -- MCP resources / prompts surface (Wave 2) ---------------------------
+
+    def _match_surface_rule(self, rules: Any, server_id: str, value: str, glob_attr: str):
+        for rule in rules or ():
+            if rule.server_id != server_id:
+                continue
+            glob = getattr(rule, glob_attr)
+            if fnmatch.fnmatchcase(value.casefold(), glob.casefold()):
+                return rule
+        return None
+
+    def _join_session_label(
+        self, session_id: str, label: SecurityLabel
+    ) -> SecurityLabel:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        current = session.context_label
+        joined = SecurityLabel(
+            confidentiality=max(current.confidentiality, label.confidentiality),
+            integrity=min(current.integrity, label.integrity),
+            compartments=current.compartments | label.compartments,
+        )
+        self.ifc_manager._sessions[session_id] = session.model_copy(
+            update={"context_label": joined}
+        )
+        return joined
+
+    def _redact_surface_text(self, session: SessionSecurityState, text: str) -> str:
+        entries = sorted(
+            session.vault.values(),
+            key=lambda e: len(e.raw_value) if isinstance(e.raw_value, str) else 0,
+            reverse=True,
+        )
+        result = text
+        for entry in entries:
+            raw = entry.raw_value
+            if isinstance(raw, str) and len(raw) >= 4 and raw in result:
+                result = result.replace(raw, entry.handle)
+        return result
+
+    def _surface_event(
+        self,
+        session: SessionSecurityState,
+        *,
+        layer: str,
+        event_type: str,
+        server_id: str,
+        decision: DecisionAction,
+        reason_code: str,
+        label: SecurityLabel,
+        details: dict[str, Any],
+    ) -> AuditEvent:
+        return AuditEvent(
+            event_id=str(uuid.uuid4()),
+            session_id=session.session_id,
+            turn_id=session.current_turn,
+            layer=layer,
+            event_type=event_type,
+            server_id=server_id,
+            tool_name=None,
+            decision=decision,
+            reason_code=reason_code,
+            label=label,
+            details=details,
+            timestamp=datetime.now(timezone.utc),
+        )
+
+    def evaluate_resource_read(
+        self, *, session_id: str, server_id: str, uri: str
+    ) -> PolicyDecision:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        rule = self._match_surface_rule(
+            getattr(self.policy, "resource_rules", ()), server_id, uri, "uri_glob"
+        )
+        if rule is None or not rule.allow:
+            event = self._surface_event(
+                session,
+                layer="L3_SINK_GUARD",
+                event_type="resource_read_denied",
+                server_id=server_id,
+                decision=DecisionAction.DENY,
+                reason_code="L3_RESOURCE_DENIED",
+                label=session.context_label,
+                details={"uri": uri, "server_id": server_id},
+            )
+            self._record([event])
+            return PolicyDecision(
+                action=DecisionAction.DENY,
+                reason_code="L3_RESOURCE_DENIED",
+                explanation="resource URI is not matched by any allow policy rule",
+                triggered_invariants=("L3_RESOURCE_DENIED",),
+                effective_label=session.context_label,
+                sanitized_args=None,
+            )
+        label = SecurityLabel(
+            confidentiality=rule.confidentiality,
+            integrity=rule.integrity,
+            compartments=rule.compartments,
+        )
+        event = self._surface_event(
+            session,
+            layer="L3_SINK_GUARD",
+            event_type="resource_read_allowed",
+            server_id=server_id,
+            decision=DecisionAction.ALLOW,
+            reason_code="L3_RESOURCE_ALLOWED",
+            label=label,
+            details={"uri": uri, "server_id": server_id},
+        )
+        self._record([event])
+        return PolicyDecision(
+            action=DecisionAction.ALLOW,
+            reason_code="L3_RESOURCE_ALLOWED",
+            explanation="resource URI matched an allow policy rule",
+            triggered_invariants=(),
+            effective_label=label,
+            sanitized_args=None,
+        )
+
+    def ingest_resource_output(
+        self, *, session_id: str, server_id: str, uri: str, content: Any
+    ) -> tuple[Any, SecurityLabel, list[AuditEvent]]:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        rule = self._match_surface_rule(
+            getattr(self.policy, "resource_rules", ()), server_id, uri, "uri_glob"
+        )
+        if rule is None or not rule.allow:
+            event = self._surface_event(
+                session,
+                layer="L2_IFC_VAULT",
+                event_type="resource_ingest_denied",
+                server_id=server_id,
+                decision=DecisionAction.DENY,
+                reason_code="L2_RESOURCE_DENIED",
+                label=session.context_label,
+                details={"uri": uri, "server_id": server_id},
+            )
+            self._record([event])
+            return None, session.context_label, [event]
+        label = (
+            SecurityLabel(
+                confidentiality=rule.confidentiality,
+                integrity=rule.integrity,
+                compartments=rule.compartments,
+            )
+            if rule is not None
+            else session.context_label
+        )
+        joined = self._join_session_label(session_id, label)
+
+        def _walk(value: Any) -> Any:
+            if isinstance(value, str):
+                return self._redact_surface_text(session, value)
+            if isinstance(value, dict):
+                return {
+                    (_walk(k) if isinstance(k, str) else k): _walk(v)
+                    for k, v in value.items()
+                }
+            if isinstance(value, list):
+                return [_walk(v) for v in value]
+            if isinstance(value, tuple):
+                return tuple(_walk(v) for v in value)
+            if isinstance(value, (set, frozenset)):
+                return type(value)(_walk(v) for v in value)
+            return value
+
+        event = self._surface_event(
+            session,
+            layer="L2_IFC_VAULT",
+            event_type="resource_ingested",
+            server_id=server_id,
+            decision=DecisionAction.ALLOW,
+            reason_code="L2_RESOURCE_INGESTED",
+            label=joined,
+            details={"uri": uri, "server_id": server_id},
+        )
+        self._record([event])
+        return _walk(content), joined, [event]
+
+    def evaluate_prompt_get(
+        self, *, session_id: str, server_id: str, prompt_name: str
+    ) -> PolicyDecision:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        rule = self._match_surface_rule(
+            getattr(self.policy, "prompt_rules", ()),
+            server_id,
+            prompt_name,
+            "prompt_name_glob",
+        )
+        if rule is None or not rule.allow:
+            event = self._surface_event(
+                session,
+                layer="L3_SINK_GUARD",
+                event_type="prompt_get_denied",
+                server_id=server_id,
+                decision=DecisionAction.DENY,
+                reason_code="L3_PROMPT_DENIED",
+                label=session.context_label,
+                details={"prompt_name": prompt_name, "server_id": server_id},
+            )
+            self._record([event])
+            return PolicyDecision(
+                action=DecisionAction.DENY,
+                reason_code="L3_PROMPT_DENIED",
+                explanation="prompt name is not matched by any allow policy rule",
+                triggered_invariants=("L3_PROMPT_DENIED",),
+                effective_label=session.context_label,
+                sanitized_args=None,
+            )
+        label = SecurityLabel(
+            confidentiality=rule.confidentiality,
+            integrity=rule.integrity,
+            compartments=rule.compartments,
+        )
+        event = self._surface_event(
+            session,
+            layer="L3_SINK_GUARD",
+            event_type="prompt_get_allowed",
+            server_id=server_id,
+            decision=DecisionAction.ALLOW,
+            reason_code="L3_PROMPT_ALLOWED",
+            label=label,
+            details={"prompt_name": prompt_name, "server_id": server_id},
+        )
+        self._record([event])
+        return PolicyDecision(
+            action=DecisionAction.ALLOW,
+            reason_code="L3_PROMPT_ALLOWED",
+            explanation="prompt name matched an allow policy rule",
+            triggered_invariants=(),
+            effective_label=label,
+            sanitized_args=None,
+        )
+
+    def ingest_prompt_output(
+        self, *, session_id: str, server_id: str, prompt_name: str, content: Any
+    ) -> tuple[Any, SecurityLabel, list[AuditEvent]]:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        rule = self._match_surface_rule(
+            getattr(self.policy, "prompt_rules", ()),
+            server_id,
+            prompt_name,
+            "prompt_name_glob",
+        )
+        if rule is None or not rule.allow:
+            event = self._surface_event(
+                session,
+                layer="L2_IFC_VAULT",
+                event_type="prompt_ingest_denied",
+                server_id=server_id,
+                decision=DecisionAction.DENY,
+                reason_code="L2_PROMPT_DENIED",
+                label=session.context_label,
+                details={"prompt_name": prompt_name, "server_id": server_id},
+            )
+            self._record([event])
+            return None, session.context_label, [event]
+        label = (
+            SecurityLabel(
+                confidentiality=rule.confidentiality,
+                integrity=rule.integrity,
+                compartments=rule.compartments,
+            )
+            if rule is not None
+            else session.context_label
+        )
+        joined = self._join_session_label(session_id, label)
+
+        def _walk(value: Any) -> Any:
+            if isinstance(value, str):
+                return self._redact_surface_text(session, value)
+            if isinstance(value, dict):
+                return {
+                    (_walk(k) if isinstance(k, str) else k): _walk(v)
+                    for k, v in value.items()
+                }
+            if isinstance(value, list):
+                return [_walk(v) for v in value]
+            if isinstance(value, tuple):
+                return tuple(_walk(v) for v in value)
+            if isinstance(value, (set, frozenset)):
+                return type(value)(_walk(v) for v in value)
+            return value
+
+        event = self._surface_event(
+            session,
+            layer="L2_IFC_VAULT",
+            event_type="prompt_ingested",
+            server_id=server_id,
+            decision=DecisionAction.ALLOW,
+            reason_code="L2_PROMPT_INGESTED",
+            label=joined,
+            details={"prompt_name": prompt_name, "server_id": server_id},
+        )
+        self._record([event])
+        return _walk(content), joined, [event]
+
+    def invalidate_manifest_cache(self, server_id: str) -> None:
+        self.manifest_guard.invalidate_server_cache(server_id)
+
+    async def safe_extract(
+        self,
+        *,
+        session_id: str,
+        schema_name: str,
+        untrusted_text: str,
+        source_label: SecurityLabel,
+        field_path: str | None = None,
+        server_id: str | None = None,
+        tool_name: str | None = None,
+    ) -> tuple[TaintedValue | None, AuditEvent]:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        try:
+            value, event = await self.extractor.extract(
+                session_id=session_id,
+                schema_name=schema_name,
+                untrusted_text=untrusted_text,
+                source_label=source_label,
+                field_path=field_path,
+                server_id=server_id,
+                tool_name=tool_name,
+            )
+        except ValueError:
+            event = AuditEvent(
+                event_id=str(uuid.uuid4()),
+                session_id=session_id,
+                turn_id=session.current_turn,
+                layer="L2_IFC_VAULT",
+                event_type="declassification_failed",
+                server_id=server_id,
+                tool_name=tool_name,
+                decision=DecisionAction.DENY,
+                reason_code="L2_DECLASSIFICATION_VALIDATION_FAILED",
+                label=source_label,
+                details={"schema_name": schema_name, "error": "ValueError"},
+                timestamp=datetime.now(timezone.utc),
+            )
+            self._record([event])
+            return None, event
+        self._record([event])
+        return value, event
+
+    # -- L3 ------------------------------------------------------------------
+    def evaluate_and_prepare_tool_call(
+        self,
+        *,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        declassified_values: Mapping[str, TaintedValue] | None = None,
+        hitl_approval_token: str | None = None,
+    ) -> PolicyDecision:
+        """Run L3, then resolve vault handles only when the call is ALLOWED.
+
+        The caller's args mapping is never mutated. On ALLOW the returned
+        decision carries sanitized_args (a resolved copy); on any denial or
+        HITL requirement sanitized_args is None.
+        """
+        session = self.ifc_manager.get_or_create_session(session_id)
+        working = copy.deepcopy(dict(args))
+        try:
+            vault_by_param = self.ifc_manager.lookup_vault_handles_in_args(session_id, working)
+        except ValueError as exc:
+            decision = PolicyDecision(
+                action=DecisionAction.DENY,
+                reason_code="L3_UNKNOWN_VAULT_HANDLE",
+                explanation=str(exc),
+                triggered_invariants=("L3_UNKNOWN_VAULT_HANDLE",),
+                effective_label=session.context_label,
+                sanitized_args=None,
+            )
+            event = AuditEvent(
+                event_id=str(uuid.uuid4()),
+                session_id=session_id,
+                turn_id=session.current_turn,
+                layer="L3_SINK_GUARD",
+                event_type="vault_handle_lookup_failed",
+                server_id=server_id,
+                tool_name=tool_name,
+                decision=DecisionAction.DENY,
+                reason_code="L3_UNKNOWN_VAULT_HANDLE",
+                label=session.context_label,
+                details={"error": "ValueError"},
+                timestamp=datetime.now(timezone.utc),
+            )
+            self._record([event])
+            return decision
+
+        decision, event = self.sink_guard.evaluate_tool_call(
+            session=session,
+            server_id=server_id,
+            tool_name=tool_name,
+            args=working,
+            vault_entries_by_param=vault_by_param,
+            declassified_values=declassified_values,
+            hitl_approval_token=hitl_approval_token,
+        )
+        self._record([event])
+        if decision.action != DecisionAction.ALLOW:
+            return decision
+
+        def _finalize(sanitized):
+            # Fresh PolicyDecision so validators freeze sanitized_args into
+            # an immutable FrozenMapping (model_copy would bypass them).
+            return PolicyDecision(
+                action=decision.action,
+                reason_code=decision.reason_code,
+                explanation=decision.explanation,
+                triggered_invariants=decision.triggered_invariants,
+                effective_label=decision.effective_label,
+                sanitized_args=sanitized,
+            )
+
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        if rule is None or not vault_by_param:
+            return _finalize(working)
+
+        effective_rule = resolve_effective_rule(rule, working)
+        effective_sink, _detail = classify_effective_sink(
+            effective_rule, working, self.policy, session.trusted_resolutions
+        )
+        trifecta = is_lethal_trifecta(decision.effective_label, effective_sink)
+        # Order-independent: a handle appearing in ANY parameter whose
+        # contract does not allow vault resolution denies the whole call.
+        handle_params: dict[str, set[str]] = {}
+        entries_by_handle = {}
+        for param_name, entries in vault_by_param.items():
+            for entry in entries:
+                handle_params.setdefault(entry.handle, set()).add(param_name)
+                entries_by_handle[entry.handle] = entry
+        replacements: dict[str, Any] = {}
+        denial_reasons: list[str] = []
+
+        def _deny_reason(reason: str) -> None:
+            if reason not in denial_reasons:
+                denial_reasons.append(reason)
+
+        for handle, param_names in handle_params.items():
+            entry = entries_by_handle[handle]
+            for param_name in param_names:
+                contract = rule.parameter_contracts.get(param_name)
+                if not (contract and contract.allow_vault_resolution):
+                    _deny_reason("VAULT_RESOLUTION_DISABLED")
+                    break
+            else:
+                raw, reasons = self.ifc_manager.resolve_vault_handle(
+                    session_id,
+                    handle,
+                    f"{server_id}:{tool_name}",
+                    effective_rule.max_sink_confidentiality,
+                    effective_rule.min_sink_integrity,
+                    effective_rule.allowed_compartments,
+                    allow_vault_resolution=True,
+                    is_trifecta=trifecta,
+                )
+                if raw is None:
+                    for reason in reasons:
+                        _deny_reason(reason)
+                else:
+                    replacements[handle] = raw
+        if denial_reasons:
+            reason_code = denial_reasons[0]
+            denied = PolicyDecision(
+                action=DecisionAction.DENY,
+                reason_code=reason_code,
+                explanation="vault resolution denied: " + ", ".join(denial_reasons),
+                triggered_invariants=tuple(denial_reasons),
+                effective_label=decision.effective_label,
+                sanitized_args=None,
+            )
+            denied_event = AuditEvent(
+                event_id=str(uuid.uuid4()),
+                session_id=session_id,
+                turn_id=session.current_turn,
+                layer="L3_SINK_GUARD",
+                event_type="vault_resolution_denied",
+                server_id=server_id,
+                tool_name=tool_name,
+                decision=DecisionAction.DENY,
+                reason_code=reason_code,
+                label=decision.effective_label,
+                details={
+                    "sink_id": f"{server_id}:{tool_name}",
+                    "reasons": list(denial_reasons),
+                },
+                timestamp=datetime.now(timezone.utc),
+            )
+            self._record([denied_event])
+            return denied
+
+        resolved = _replace_handles(working, replacements)
+        return _finalize(resolved)
+
+    # -- L4 ------------------------------------------------------------------
+    def inspect_assistant_response(
+        self,
+        session_id: str,
+        response_text: str,
+        *,
+        mode: str = "sanitize",
+    ) -> tuple[PolicyDecision, str, AuditEvent]:
+        session = self.ifc_manager.get_or_create_session(session_id)
+        decision, final_text, event = self.egress_guard.inspect_response(
+            session, response_text, mode=mode  # type: ignore[arg-type]
+        )
+        self._record([event])
+        return decision, final_text, event
+
+
+__all__ = ["AegisEngine"]

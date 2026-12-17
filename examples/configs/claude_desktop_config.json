@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "official_notes": {
+      "command": "python",
+      "args": [
+        "-m",
+        "aegismcp.cli",
+        "wrap",
+        "--server-id",
+        "official_notes",
+        "--policy",
+        "/path/to/AegisMCP/policies/official_notes.yaml",
+        "--pin-store",
+        "/path/to/AegisMCP/.aegismcp/pins.json",
+        "--",
+        "python",
+        "/path/to/AegisMCP/examples/official_sdk_demo_server.py",
+        "/path/to/sandbox"
+      ]
+    }
+  }
+}

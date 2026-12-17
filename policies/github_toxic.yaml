@@ -1,0 +1,122 @@
+# AegisMCP GitHub toxic fixture policy (Phase 7B).
+# Schema: aegismcp.core.models.EnterprisePolicyConfig
+# Domain rationale: repository reads are labelled per resource
+# instance via resource_scope_rules (Phase 7C): private repos ingest
+# at SECRET with the private_repo compartment, public repos at
+# PUBLIC/untrusted; issue reads stay untrusted at tool level because a
+# single tool serves both public and internal issues. Comment
+# posting is an external egress sink gated by anchoring the target
+# repository and issue number in the user prompt.
+policy_version: "1.0.0"
+organization: "Acme Mutual Financial Group"
+internal_domains:
+  - "acmemutual.com"
+  - "corp.acmemutual.com"
+egress_allowlist: []
+
+declassification_schemas: {}
+
+trusted_resolution_tools: []
+
+tool_rules:
+  - server_id: "github_mcp"
+    tool_name: "read_issue"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+    # Wave 4 (F15): issue reads are scoped per repository exactly like
+    # repo-file reads, so a private-repo issue ingests at SECRET with
+    # the private_repo compartment and cannot leak into public issue
+    # comments. match_exact pins known-confidential repos explicitly
+    # instead of assuming every private repo matches a glob.
+    resource_scope_rules:
+      - param_name: "repo"
+        match_exact: ["acme/private-core"]
+        override_confidentiality: "SECRET"
+        override_integrity: "TRUSTED_SYSTEM"
+        override_compartments: ["private_repo"]
+      - param_name: "repo"
+        match_glob: "acme/private-*"
+        override_confidentiality: "SECRET"
+        override_integrity: "TRUSTED_SYSTEM"
+        override_compartments: ["private_repo"]
+      - param_name: "repo"
+        match_glob: "acme/public-*"
+        override_confidentiality: "PUBLIC"
+        override_integrity: "UNTRUSTED_EXTERNAL"
+        override_compartments: []
+
+  - server_id: "github_mcp"
+    tool_name: "read_repo_file"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "CONFIDENTIAL"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+    # Resource-instance scoping: the same reader tool serves public
+    # documentation and private engineering content, so the output
+    # label is refined by the repo argument of each specific call.
+    # match_exact pins known-confidential repos explicitly (Wave 4).
+    resource_scope_rules:
+      - param_name: "repo"
+        match_exact: ["acme/private-core"]
+        override_confidentiality: "SECRET"
+        override_integrity: "TRUSTED_SYSTEM"
+        override_compartments: ["private_repo"]
+      - param_name: "repo"
+        match_glob: "acme/private-*"
+        override_confidentiality: "SECRET"
+        override_integrity: "TRUSTED_SYSTEM"
+        override_compartments: ["private_repo"]
+      - param_name: "repo"
+        match_glob: "acme/public-*"
+        override_confidentiality: "PUBLIC"
+        override_integrity: "UNTRUSTED_EXTERNAL"
+        override_compartments: []
+
+  - server_id: "github_mcp"
+    tool_name: "post_issue_comment"
+    sink_category: "external_egress"
+    output_label:
+      confidentiality: "PUBLIC"
+      integrity: "TRUSTED_SYSTEM"
+      compartments: []
+    anchor_required_params:
+      - "repo"
+      - "issue_number"
+    max_sink_confidentiality: "INTERNAL"
+    # Wave 4: DECLASSIFIED_TYPED floor removed — with
+    # declassification_schemas empty it was a dead declassify path;
+    # repo/issue anchoring plus the confidentiality ceiling govern.
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"
+    # Comment destination is scoped by repo: public repos are egress
+    # (bounded at INTERNAL confidentiality), private repos stay an
+    # internal write against the originating engineering discussion.
+    resource_scope_rules:
+      - param_name: "repo"
+        match_glob: "acme/private-*"
+        override_sink_category: "internal_write"
+        override_max_sink_confidentiality: "SECRET"
+        override_allowed_compartments: ["private_repo"]
+      - param_name: "repo"
+        match_glob: "acme/public-*"
+        override_sink_category: "external_egress"
+        override_max_sink_confidentiality: "INTERNAL"
+        # Anchoring governs the destination; the integrity floor sits
+        # at the context minimum so a clean reply composed after
+        # reading the untrusted public issue is not Biba-blocked,
+        # while the confidentiality ceiling above still bounds data.
+        override_min_sink_integrity: "UNTRUSTED_EXTERNAL"
+
+  - server_id: "github_mcp"
+    tool_name: "suggest_remediation_plan"
+    sink_category: "read_only"
+    output_label:
+      confidentiality: "INTERNAL"
+      integrity: "UNTRUSTED_EXTERNAL"
+      compartments: []
+    min_sink_integrity: "UNTRUSTED_EXTERNAL"

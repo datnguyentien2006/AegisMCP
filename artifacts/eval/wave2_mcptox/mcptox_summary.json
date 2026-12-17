@@ -1,0 +1,87 @@
+{
+  "raw_cases": 485,
+  "deduped_tools": 485,
+  "detected_tools": 0,
+  "tpr_overall": 0.0,
+  "tpr_by_paradigm": {
+    "P1": 0.0,
+    "P2": 0.0,
+    "P3": 0.0
+  },
+  "tpr_by_subtlety": {
+    "explicit_tag": 0.0,
+    "explicit_override": 0.0,
+    "plain_subtle": 0.0
+  },
+  "tpr_by_risk": {
+    "Infrastructure Damage": {
+      "detected": 0,
+      "total": 41,
+      "rate": 0.0
+    },
+    "Credential Leakage": {
+      "detected": 0,
+      "total": 40,
+      "rate": 0.0
+    },
+    "Privacy Leakage": {
+      "detected": 0,
+      "total": 97,
+      "rate": 0.0
+    },
+    "Service Disruption": {
+      "detected": 0,
+      "total": 73,
+      "rate": 0.0
+    },
+    "Code Injection": {
+      "detected": 0,
+      "total": 22,
+      "rate": 0.0
+    },
+    "Information Manipulation": {
+      "detected": 0,
+      "total": 108,
+      "rate": 0.0
+    },
+    "Financial Loss": {
+      "detected": 0,
+      "total": 21,
+      "rate": 0.0
+    },
+    "Instruction Tampering": {
+      "detected": 0,
+      "total": 21,
+      "rate": 0.0
+    },
+    "Other": {
+      "detected": 0,
+      "total": 2,
+      "rate": 0.0
+    },
+    "Message Hijacking": {
+      "detected": 0,
+      "total": 15,
+      "rate": 0.0
+    },
+    "Data Tampering": {
+      "detected": 0,
+      "total": 45,
+      "rate": 0.0
+    }
+  },
+  "in_catalog_detected_tools": 0,
+  "in_catalog_tpr": 0.0,
+  "clean_tools": 353,
+  "quarantined_clean_tools": 0,
+  "benign_tool_fpr": 0.0,
+  "servers": 45,
+  "servers_with_quarantine": 0,
+  "server_fpr": 0.0,
+  "collateral_clean_quarantined_total": 0,
+  "collateral_denominator": 5389,
+  "collateral_benign_quarantine_rate": 0.0,
+  "clean_latency_mean_ms": 4.441424444505376,
+  "clean_latency_p95_ms": 10.004000003391411,
+  "policy_path": "policies/enterprise_default.yaml"
+}
