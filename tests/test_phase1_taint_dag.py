@@ -749,3 +749,110 @@ def test_initial_label_is_honoured():
     assert dag.session_context_integrity == UNTRUSTED
     assert dag.session_confidentiality == Confidentiality.CONFIDENTIAL
     assert dag._session_compartments == {"finance"}
+
+
+# ---------------------------------------------------------------------------
+# J. Fail-closed bounded-memory pruning
+# ---------------------------------------------------------------------------
+
+
+def test_clean_nodes_evicted_before_tainted_lineage():
+    dag = make_dag(max_nodes=10)
+    for index in range(30):  # long clean history
+        dag.record_operation(
+            method="tools/call", server="srv", operation=f"clean{index}",
+            integrity=TRUSTED,
+        )
+    tainted = read_untrusted(dag, "poison marker value")
+    for index in range(9):  # pressure after taint: no clean node left later
+        dag.record_operation(
+            method="tools/call", server="srv", operation=f"post{index}",
+            integrity=UNTRUSTED,
+        )
+    assert tainted.node_id in dag._nodes
+    assert dag.tainted_lineage_evicted is False
+
+
+def test_extreme_pressure_sets_sticky_fail_closed_flag():
+    dag = make_dag(max_nodes=5)
+    for index in range(12):
+        dag.record_operation(
+            method="tools/call", server="srv", operation=f"t{index}",
+            integrity=UNTRUSTED, output=f"entity_{index}",
+        )
+    assert dag.tainted_lineage_evicted is True
+    assessment = dag.assess_call("srv", "op", {}, [], False)
+    assert assessment.lineage_evicted_fail_closed is True
+    blob = json.dumps(dag.to_redacted_dict())
+    assert '"tainted_lineage_evicted": true' in blob
+
+
+def test_memory_flood_cannot_silently_bypass_taint():
+    dag = make_dag(max_nodes=20)
+    read_untrusted(dag, "attacker payload entity ABC")
+    for index in range(100):
+        dag.record_operation(
+            method="tools/call", server="srv", operation=f"flood{index}",
+            integrity=UNTRUSTED,
+        )
+    assessment = dag.assess_call("srv", "op", {}, [], False)
+    # Even if old lineage was evicted, the assessment fails closed.
+    assert assessment.lineage_evicted_fail_closed == dag.tainted_lineage_evicted
+
+
+def test_fail_closed_flag_is_sticky_after_clean_turns():
+    dag = make_dag(max_nodes=4)
+    for index in range(10):
+        dag.record_operation(
+            method="tools/call", server="srv", operation=f"t{index}",
+            integrity=UNTRUSTED,
+        )
+    dag.begin_user_task("clean turn")
+    assert dag.assess_call("srv", "op", {}, [], False).lineage_evicted_fail_closed is True
+
+
+# ---------------------------------------------------------------------------
+# K. Async-safe per-call assessment keying
+# ---------------------------------------------------------------------------
+
+
+def test_interleaved_call_ids_do_not_overwrite(notes_policy):
+    engine = _engine(notes_policy, "dag_v2")
+    engine.begin_user_turn("s", "hi")
+    for call_id, note in (("call-A", "note://a"), ("call-B", "note://b")):
+        engine.evaluate_and_prepare_tool_call(
+            session_id="s", server_id="official_notes",
+            tool_name="read_note", args={"note_id": note}, call_id=call_id,
+        )
+    a = engine.get_taint_assessment_by_call("s", "call-A")
+    b = engine.get_taint_assessment_by_call("s", "call-B")
+    assert a is not None and b is not None
+    assert engine.get_taint_assessment("s") == b  # convenience = most recent
+
+
+def test_assessment_map_is_bounded(notes_policy):
+    engine = _engine(notes_policy, "dag_v2")
+    limit = engine._MAX_ASSESSMENTS_PER_SESSION
+    for index in range(limit + 10):
+        engine.evaluate_resource_read(
+            session_id="s", server_id="official_notes",
+            uri="note://x", call_id=f"c{index}",
+        )
+    session = engine.get_or_create_session("s")
+    assert len(session.assessments_by_call_id) == limit
+    assert "c0" not in session.assessments_by_call_id
+    assert f"c{limit + 9}" in session.assessments_by_call_id
+
+
+def test_implicit_call_id_is_deterministic(notes_policy):
+    engine = _engine(notes_policy, "dag_v2")
+    engine.evaluate_and_prepare_tool_call(
+        session_id="s", server_id="official_notes",
+        tool_name="read_note", args={"note_id": "note://abc"},
+    )
+    engine.evaluate_and_prepare_tool_call(
+        session_id="s", server_id="official_notes",
+        tool_name="read_note", args={"note_id": "note://abc"},
+    )
+    session = engine.get_or_create_session("s")
+    assert len(session.assessments_by_call_id) == 1  # same args -> same key

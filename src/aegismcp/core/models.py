@@ -707,7 +707,18 @@ class SessionSecurityState(BaseModel):
     # receipt schemas are byte-compatible).
     taint_mode: str = "v1_monotonic"
     taint_dag: Any | None = Field(default=None, exclude=True)
-    last_taint_assessment: Any | None = Field(default=None, exclude=True)
+    # Bounded per-call assessments keyed by JSON-RPC / tool call id so
+    # interleaved async stdio frames never overwrite each other.
+    assessments_by_call_id: dict[str, Any] = Field(
+        default_factory=dict, exclude=True
+    )
+
+    @property
+    def last_taint_assessment(self) -> Any | None:
+        """Convenience view of the most recently recorded assessment."""
+        if not self.assessments_by_call_id:
+            return None
+        return next(reversed(self.assessments_by_call_id.values()))
 
 
 # Wave 3 standardized reason codes (string constants; guards emit these verbatim).

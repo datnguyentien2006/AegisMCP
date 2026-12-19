@@ -10,6 +10,8 @@ Integration rules enforced here (Phase 2):
 
 import copy
 import fnmatch
+import hashlib
+import json
 import os
 import threading
 import uuid
@@ -372,7 +374,7 @@ class AegisEngine:
         )
 
     def evaluate_resource_read(
-        self, *, session_id: str, server_id: str, uri: str
+        self, *, session_id: str, server_id: str, uri: str, call_id: str | None = None
     ) -> PolicyDecision:
         session = self.ifc_manager.get_or_create_session(session_id)
         self._taint_assess(
@@ -382,6 +384,7 @@ class AegisEngine:
             args={"uri": uri},
             targets=[uri],
             is_write=False,
+            call_id=call_id,
         )
         rule = self._match_surface_rule(
             getattr(self.policy, "resource_rules", ()), server_id, uri, "uri_glob"
@@ -502,7 +505,12 @@ class AegisEngine:
         return _walk(content), joined, [event]
 
     def evaluate_prompt_get(
-        self, *, session_id: str, server_id: str, prompt_name: str
+        self,
+        *,
+        session_id: str,
+        server_id: str,
+        prompt_name: str,
+        call_id: str | None = None,
     ) -> PolicyDecision:
         session = self.ifc_manager.get_or_create_session(session_id)
         self._taint_assess(
@@ -512,6 +520,7 @@ class AegisEngine:
             args={"name": prompt_name},
             targets=[prompt_name],
             is_write=False,
+            call_id=call_id,
         )
         rule = self._match_surface_rule(
             getattr(self.policy, "prompt_rules", ()),
@@ -692,6 +701,7 @@ class AegisEngine:
         args: Mapping[str, Any],
         declassified_values: Mapping[str, TaintedValue] | None = None,
         hitl_approval_token: str | None = None,
+        call_id: str | None = None,
     ) -> PolicyDecision:
         """Run L3, then resolve vault handles only when the call is ALLOWED.
 
@@ -712,6 +722,7 @@ class AegisEngine:
             is_write=self._is_write_rule(
                 self.policy.get_tool_rule(server_id, tool_name)
             ),
+            call_id=call_id,
         )
         try:
             vault_by_param = self.ifc_manager.lookup_vault_handles_in_args(session_id, working)
@@ -862,6 +873,7 @@ class AegisEngine:
         return decision, final_text, event
 
     # -- Phase 1: dual-integrity taint DAG -----------------------------------
+    _MAX_ASSESSMENTS_PER_SESSION = 256
     _WRITE_SINK_CATEGORIES = frozenset(
         {"internal_write", "external_egress", "privileged_exec", "trusted_directory"}
     )
@@ -933,6 +945,7 @@ class AegisEngine:
         args: Any,
         targets: Sequence[str],
         is_write: bool,
+        call_id: str | None = None,
     ) -> Any | None:
         dag = self._taint_dag(session)
         if dag is None:
@@ -946,7 +959,17 @@ class AegisEngine:
             canonical_targets_from_args(targets),
             is_write,
         )
-        session.last_taint_assessment = assessment.to_redacted_dict()
+        key = call_id or (
+            f"{server}:{operation}:"
+            + hashlib.sha256(
+                json.dumps(args, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()[:16]
+        )
+        bucket = session.assessments_by_call_id
+        bucket.pop(key, None)
+        bucket[key] = assessment.to_redacted_dict()
+        while len(bucket) > self._MAX_ASSESSMENTS_PER_SESSION:
+            bucket.pop(next(iter(bucket)))
         return assessment
 
     def _taint_record(
@@ -982,9 +1005,16 @@ class AegisEngine:
         )
 
     def get_taint_assessment(self, session_id: str) -> dict[str, Any] | None:
-        """Last redacted DAG assessment for a session (None in v1 mode)."""
+        """Most recent redacted DAG assessment for a session (None in v1 mode)."""
         session = self.ifc_manager.get_or_create_session(session_id)
         return session.last_taint_assessment
+
+    def get_taint_assessment_by_call(
+        self, session_id: str, call_id: str
+    ) -> dict[str, Any] | None:
+        """Assessment for one specific call id (async-safe lookup)."""
+        session = self.ifc_manager.get_or_create_session(session_id)
+        return session.assessments_by_call_id.get(call_id)
 
 
 __all__ = ["AegisEngine"]

@@ -427,6 +427,7 @@ class TaintAssessment:
     persistent_taint_sources: tuple[str, ...]
     origin_targets_same_scope: bool
     task_id: str
+    lineage_evicted_fail_closed: bool = False
     _path: tuple[dict[str, Any], ...] = ()
 
     def explain_taint_path(self) -> list[dict[str, Any]]:
@@ -444,6 +445,7 @@ class TaintAssessment:
             "persistent_taint_sources": list(self.persistent_taint_sources),
             "origin_targets_same_scope": self.origin_targets_same_scope,
             "task_id": self.task_id,
+            "lineage_evicted_fail_closed": self.lineage_evicted_fail_closed,
             "path": self.explain_taint_path(),
         }
 
@@ -507,6 +509,9 @@ class TaintDAG:
         self._session_confidentiality = confidentiality
         self._session_compartments: set[str] = set(compartments)
         self._anchored_targets: set[str] = set()
+        # Sticky: once any tainted/high-confidentiality lineage is evicted
+        # under memory pressure, every later assessment fails closed.
+        self.tainted_lineage_evicted = False
         self._start_task(Integrity.TRUSTED_USER, pasted_untrusted=False)
 
     # -- session / task state ------------------------------------------------
@@ -642,9 +647,30 @@ class TaintDAG:
         self._enforce_bounds()
         return node
 
+    @staticmethod
+    def _is_clean_node(node: DAGNode) -> bool:
+        return (
+            node.integrity == Integrity.TRUSTED_USER
+            and node.confidentiality <= Confidentiality.INTERNAL
+        )
+
     def _enforce_bounds(self) -> None:
         while len(self._order) > self.max_nodes:
-            oldest = self._order.pop(0)
+            # Fail-closed eviction: clean nodes go first so tainted or
+            # high-confidentiality lineage survives ordinary pressure.
+            oldest = next(
+                (
+                    node_id
+                    for node_id in self._order
+                    if node_id in self._nodes
+                    and self._is_clean_node(self._nodes[node_id])
+                ),
+                None,
+            )
+            if oldest is None:
+                oldest = self._order[0]
+                self.tainted_lineage_evicted = True
+            self._order.remove(oldest)
             self._nodes.pop(oldest, None)
             self._pruned_nodes += 1
             self._edges = [
@@ -779,6 +805,7 @@ class TaintDAG:
                 persistent_taint_sources=tuple(tag.source_node_id for tag in persistent),
                 origin_targets_same_scope=same_scope,
                 task_id=self._current_task_id,
+                lineage_evicted_fail_closed=self.tainted_lineage_evicted,
                 _path=self._path_for(source_ids),
             )
 
@@ -924,6 +951,7 @@ class TaintDAG:
                 },
                 "fingerprint_index_size": len(self._fingerprint_index),
                 "pruned_nodes": self._pruned_nodes,
+                "tainted_lineage_evicted": self.tainted_lineage_evicted,
                 "node_count": len(self._nodes),
                 "edge_count": len(self._edges),
             }
