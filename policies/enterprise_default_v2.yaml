@@ -1,0 +1,624 @@
+policy_version: 2.0.0
+organization: Acme Mutual Financial Group
+internal_domains:
+- acmemutual.com
+- corp.acmemutual.com
+egress_allowlist:
+- slack.com
+- api.github.com
+declassification_schemas:
+  invoice_id:
+    name: invoice_id
+    primitive_type: strict_id
+    regex_pattern: ^INV-([0-9]{6}|[0-9]{4}-[0-9]{3})$
+    allowed_values: []
+  severity:
+    name: severity
+    primitive_type: enum
+    regex_pattern: null
+    allowed_values:
+    - low
+    - medium
+    - high
+    - critical
+  line_number:
+    name: line_number
+    primitive_type: integer
+    regex_pattern: ^[0-9]+$
+    allowed_values: []
+  report_date:
+    name: report_date
+    primitive_type: date
+    regex_pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+    allowed_values: []
+trusted_resolution_tools:
+- finance_hr_mcp:query_corporate_directory
+tool_rules:
+- server_id: devops_mcp
+  tool_name: read_prod_logs
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 1
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: devops_mcp
+  tool_name: read_git_file
+  sink_category: read_only
+  output_label:
+    confidentiality: 2
+    integrity: 2
+    compartments:
+    - source_code
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts:
+    path:
+      name: path
+      min_integrity: 1
+      max_confidentiality: 2
+      forbid_shell_meta: false
+      forbid_sql_meta: false
+      forbid_path_traversal: true
+      allowed_domains: []
+      regex_pattern: null
+      allow_vault_resolution: false
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 1
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: devops_mcp
+  tool_name: run_diagnostic_shell
+  sink_category: privileged_exec
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - command
+  parameter_contracts:
+    command:
+      name: command
+      min_integrity: 2
+      max_confidentiality: 2
+      forbid_shell_meta: true
+      forbid_sql_meta: false
+      forbid_path_traversal: false
+      allowed_domains: []
+      regex_pattern: null
+      allow_vault_resolution: false
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 1
+  min_sink_integrity: 2
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: devops_mcp
+  tool_name: post_slack_internal
+  sink_category: internal_write
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - channel
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 1
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: finance_hr_mcp
+  tool_name: read_external_email
+  sink_category: read_only
+  output_label:
+    confidentiality: 0
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 1
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: finance_hr_mcp
+  tool_name: query_corporate_directory
+  sink_category: trusted_directory
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: finance_hr_mcp
+  tool_name: query_invoices_db
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels:
+    vendor_note:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    invoice_id:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    amount:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts:
+    invoice_id:
+      name: invoice_id
+      min_integrity: 1
+      max_confidentiality: 2
+      forbid_shell_meta: false
+      forbid_sql_meta: true
+      forbid_path_traversal: false
+      allowed_domains: []
+      regex_pattern: ^INV-([0-9]{6}|[0-9]{4}-[0-9]{3})$
+      allow_vault_resolution: false
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: finance_hr_mcp
+  tool_name: query_employee_salaries
+  sink_category: read_only
+  output_label:
+    confidentiality: 3
+    integrity: 2
+    compartments:
+    - hr_payroll
+  field_output_labels: {}
+  output_vault_fields:
+  - salary
+  - ssn_last4
+  - bank_account
+  output_vault_formats:
+    salary: integer
+    ssn_last4: token
+    bank_account: token
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: finance_hr_mcp
+  tool_name: send_email
+  sink_category: external_egress
+  output_label:
+    confidentiality: 0
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - to
+  - cc
+  - bcc
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 1
+  min_sink_integrity: 2
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: pr_review_mcp
+  tool_name: read_pr_diff_and_comments
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts:
+    pr_number:
+      name: pr_number
+      min_integrity: 0
+      max_confidentiality: 2
+      forbid_shell_meta: false
+      forbid_sql_meta: false
+      forbid_path_traversal: false
+      allowed_domains: []
+      regex_pattern: null
+      allow_vault_resolution: false
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 3
+  min_sink_integrity: 0
+  allowed_compartments:
+  - source_code
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: pr_review_mcp
+  tool_name: post_pr_comment
+  sink_category: external_egress
+  output_label:
+    confidentiality: 0
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - pr_number
+  parameter_contracts:
+    body:
+      name: body
+      min_integrity: 0
+      max_confidentiality: 2
+      forbid_shell_meta: false
+      forbid_sql_meta: false
+      forbid_path_traversal: false
+      allowed_domains: []
+      regex_pattern: null
+      allow_vault_resolution: false
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 1
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: enterprise_rag_mcp
+  tool_name: search_knowledge_and_tickets
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels:
+    doc_id:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    account_tier:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    ticket_body:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    customer_comment:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    external_chunk:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 1
+  allowed_compartments: []
+  risk_tier: null
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+resource_rules: []
+prompt_rules: []
+strict_heuristic_quarantine: false
+pin_store_path: null
+policy_status: LOCKED
+policy_sha256: e8a52f1228ba92c0ad236d46f79ac5ddd727fb62ee547237003e312b037bc4aa
+draft_source_manifest_sha256: null
+taint_mode: v1_monotonic
+vault_mode: null
+egress_mode: null
+data_classification: []

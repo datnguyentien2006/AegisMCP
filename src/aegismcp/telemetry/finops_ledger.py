@@ -435,6 +435,7 @@ class SessionFinOpsSummary(BaseModel):
     error_row_totals: TokenTotals
     prefix_stability_rate: float | None = None
     prefix_turns_compared: int = 0
+    vault_tokens_saved: int = 0
     schema_id: str = "aegismcp.finops.session.v1"
 
     def to_redacted_dict(self) -> dict[str, Any]:
@@ -480,7 +481,13 @@ class FinOpsLedger:
     def __init__(self) -> None:
         self._rows: list[TurnTelemetry] = []
         self._last_prefix: str | None = None
+        self._vault_tokens_saved = 0
         self._lock = threading.Lock()
+
+    def record_vault_tokens_saved(self, saved: int) -> None:
+        """Accumulate tokens saved by L2 handle/surrogate substitution."""
+        with self._lock:
+            self._vault_tokens_saved += max(0, int(saved))
 
     def record_turn(
         self,
@@ -529,4 +536,5 @@ class FinOpsLedger:
             error_row_totals=_totals(errored),
             prefix_stability_rate=rate,
             prefix_turns_compared=len(compared),
+            vault_tokens_saved=self._vault_tokens_saved,
         )

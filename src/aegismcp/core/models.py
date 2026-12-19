@@ -657,6 +657,8 @@ class EnterprisePolicyConfig(BaseModel):
     policy_sha256: str | None = None
     draft_source_manifest_sha256: str | None = None
     taint_mode: Literal["v1_monotonic", "dag_v2"] | None = None
+    vault_mode: Literal["v1_opaque", "v2_hybrid"] | None = None
+    egress_mode: Literal["v1_focused", "v2_stateful"] | None = None
     data_classification: tuple[DataClassificationRule, ...] = ()
 
     @property
@@ -665,6 +667,20 @@ class EnterprisePolicyConfig(BaseModel):
         if self.taint_mode is not None:
             return self.taint_mode
         return "dag_v2" if str(self.policy_version).startswith("2") else "v1_monotonic"
+
+    @property
+    def effective_vault_mode(self) -> Literal["v1_opaque", "v2_hybrid"]:
+        """Hybrid L2 vault only for v2 policies (or an explicit override)."""
+        if self.vault_mode is not None:
+            return self.vault_mode
+        return "v2_hybrid" if str(self.policy_version).startswith("2") else "v1_opaque"
+
+    @property
+    def effective_egress_mode(self) -> Literal["v1_focused", "v2_stateful"]:
+        """Stateful L4 guard only for v2 policies (or an explicit override)."""
+        if self.egress_mode is not None:
+            return self.egress_mode
+        return "v2_stateful" if str(self.policy_version).startswith("2") else "v1_focused"
 
     @field_validator("declassification_schemas", mode="after")
     @classmethod

@@ -290,7 +290,7 @@ class AegisEngine:
             session_id,
             server_id,
             tool_name,
-            raw_output,
+            self._hybrid_ingest(session, raw_output, server_id, tool_name),
             rule,
             initiating_integrity=initiating_integrity,
             lookup_query=lookup_query,
@@ -467,6 +467,7 @@ class AegisEngine:
             else session.context_label
         )
         joined = self._join_session_label(session_id, label)
+        content = self._hybrid_ingest(session, content, server_id, uri)
 
         def _walk(value: Any) -> Any:
             if isinstance(value, str):
@@ -609,6 +610,7 @@ class AegisEngine:
             else session.context_label
         )
         joined = self._join_session_label(session_id, label)
+        content = self._hybrid_ingest(session, content, server_id, prompt_name)
 
         def _walk(value: Any) -> Any:
             if isinstance(value, str):
@@ -714,6 +716,14 @@ class AegisEngine:
         """
         session = self.ifc_manager.get_or_create_session(session_id)
         working = copy.deepcopy(dict(args))
+        if self.policy.effective_vault_mode == "v2_hybrid":
+            from aegismcp.layers.l2_hybrid_vault import HybridVault
+
+            working = dict(
+                HybridVault(self.policy).restore(
+                    session, working, server_id=server_id, tool_name=tool_name
+                )
+            )
         assessment = self._taint_assess(
             session,
             server=server_id,
@@ -806,6 +816,31 @@ class AegisEngine:
                             "triggered_invariants": (progressive.reason_code,),
                         }
                     )
+        if (
+            self.policy.effective_egress_mode == "v2_stateful"
+            and decision.action
+            in (DecisionAction.ALLOW, DecisionAction.SANITIZE_AND_ALLOW)
+        ):
+            _rule = self.policy.get_tool_rule(server_id, tool_name)
+            _external = _rule is None or str(
+                getattr(_rule.sink_category, "value", _rule.sink_category)
+            ) in {"external_egress", "privileged_exec"}
+            stateful_out = self.inspect_stateful_egress(
+                session_id,
+                json.dumps(working, default=str),
+                destination_key=f"{server_id}:{tool_name}",
+                is_external_sink=_external,
+                authorized_sink=f"{server_id}:{tool_name}",
+            )
+            if stateful_out is not None and stateful_out.blocked:
+                return PolicyDecision(
+                    action=DecisionAction.DENY,
+                    reason_code=stateful_out.reason_codes[0],
+                    explanation="stateful egress guard blocked the outbound call",
+                    triggered_invariants=tuple(stateful_out.reason_codes),
+                    effective_label=decision.effective_label,
+                    sanitized_args=None,
+                )
         if decision.action != DecisionAction.ALLOW:
             return decision
 
@@ -914,6 +949,40 @@ class AegisEngine:
             session, response_text, mode=mode  # type: ignore[arg-type]
         )
         self._record([event])
+        if (
+            self.policy.effective_egress_mode == "v2_stateful"
+            and decision.action == DecisionAction.ALLOW
+        ):
+            stateful = self.inspect_stateful_egress(
+                session_id, final_text, destination_key="assistant_output"
+            )
+            if stateful is not None and stateful.blocked:
+                reason = stateful.reason_codes[0]
+                decision = PolicyDecision(
+                    action=DecisionAction.DENY,
+                    reason_code=reason,
+                    explanation="stateful egress guard blocked the response",
+                    triggered_invariants=tuple(stateful.reason_codes),
+                    effective_label=session.context_label,
+                    sanitized_args=None,
+                )
+                final_text = "[blocked by stateful egress guard]"
+                self._record(
+                    [
+                        AuditEvent(
+                            event_id=str(uuid.uuid4()),
+                            session_id=session_id,
+                            turn_id=session.current_turn,
+                            layer="L4_EGRESS_GUARD",
+                            event_type="stateful_egress_blocked",
+                            decision=DecisionAction.DENY,
+                            reason_code=reason,
+                            label=session.context_label,
+                            details=stateful.to_redacted_dict(),
+                            timestamp=datetime.now(timezone.utc),
+                        )
+                    ]
+                )
         return decision, final_text, event
 
     def inspect_stateful_egress(
@@ -925,14 +994,28 @@ class AegisEngine:
         is_external_sink: bool = True,
         tainted: bool | None = None,
         confidential: bool | None = None,
+        authorized_sink: str | None = None,
     ) -> Any | None:
-        """Run the Phase 3 stateful L4 guard over one outbound text."""
+        """Run the Phase 3 stateful L4 guard over one outbound text.
+
+        Secrets legally bound to ``authorized_sink`` are exempt from the
+        check (they are the point of the call); every other vaulted secret
+        and every unauthorised beacon still applies.
+        """
         from aegismcp.layers.l2_hybrid_vault import (
             long_secret_values,
             short_secret_values,
         )
 
         session = self.ifc_manager.get_or_create_session(session_id)
+        vault_secrets = long_secret_values(session)
+        if authorized_sink:
+            authorized = {
+                entry.raw_value
+                for entry in session.vault.values()
+                if authorized_sink in entry.allowed_sinks
+            }
+            vault_secrets = [s for s in vault_secrets if s not in authorized]
         if tainted is None:
             tainted = (
                 session.context_label.integrity == Integrity.UNTRUSTED_EXTERNAL
@@ -946,7 +1029,7 @@ class AegisEngine:
             session_id=session_id,
             destination_key=destination_key,
             text=text,
-            vault_secrets=long_secret_values(session),
+            vault_secrets=vault_secrets,
             short_secrets=short_secret_values(session),
             allowed_domains=tuple(self.policy.internal_domains),
             is_external_sink=is_external_sink,
@@ -1087,6 +1170,25 @@ class AegisEngine:
             args=args,
             output=output,
         )
+
+    def _hybrid_ingest(
+        self, session: SessionSecurityState, payload: Any, server_id: str, operation: str
+    ) -> Any:
+        """Field-guided L2 surrogates on ingest (v2_hybrid policies only)."""
+        if self.policy.effective_vault_mode != "v2_hybrid":
+            return payload
+        from aegismcp.layers.l2_hybrid_vault import HybridVault
+
+        result = HybridVault(self.policy).apply(
+            session, payload, server_id=server_id, tool_name=operation
+        )
+        if result.tokens_saved and self.finops_ledger is not None:
+            recorder = getattr(
+                self.finops_ledger, "record_vault_tokens_saved", None
+            )
+            if callable(recorder):
+                recorder(result.tokens_saved)
+        return result.payload
 
     def _progressive_assess(
         self,

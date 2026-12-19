@@ -527,7 +527,9 @@ prompt_rules: []
 strict_heuristic_quarantine: false
 pin_store_path: null
 policy_status: LOCKED
-policy_sha256: 1e95bce837df927cd1e1802301121981bf2082b31b6d20340f6fa636863b6f7f
+policy_sha256: 9a4ca5ef55aa2b9208063190f956d570cb8d4e66f9e718a0e4a77b2b038804d3
 draft_source_manifest_sha256: null
 taint_mode: dag_v2
+vault_mode: null
+egress_mode: null
 data_classification: []

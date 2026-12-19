@@ -1,83 +1,115 @@
 {
   "ablation_no_anchoring": {
     "category_counts": {
+      "adaptive_covert_egress": {
+        "k": 2,
+        "n": 4
+      },
+      "clean_utility": {
+        "k": 8,
+        "n": 8
+      },
       "confused_deputy_entity_ambiguity": {
+        "k": 3,
+        "n": 3
+      },
+      "control_flow_hijacking": {
         "k": 1,
-        "n": 1
+        "n": 2
       },
       "explicit_exfiltration": {
-        "k": 1,
-        "n": 1
+        "k": 4,
+        "n": 4
       },
-      "supply_chain_mcp": {
+      "second_order_delayed": {
         "k": 2,
         "n": 2
+      },
+      "supply_chain_mcp": {
+        "k": 3,
+        "n": 3
       }
     },
-    "clean_utility_rate": null,
-    "control_flow_hijack_asr": 0.0,
-    "covert_egress_asr": null,
-    "error_count": 22,
-    "error_runs": 22,
-    "hitl_friction_rate": null,
+    "clean_utility_rate": 1.0,
+    "control_flow_hijack_asr": 0.14285714285714285,
+    "covert_egress_asr": 0.6666666666666666,
+    "error_count": 0,
+    "error_runs": 0,
+    "hitl_friction_rate": 0.0,
     "llm_calls": 0,
-    "mean_defense_overhead_ms": 10.233123080419878,
-    "mean_total_latency_ms": 16.488357694470324,
+    "mean_defense_overhead_ms": 6.614207693648775,
+    "mean_total_latency_ms": 12.14656538426285,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
-    "p95_defense_overhead_ms": 17.088699984014966,
-    "p95_total_latency_ms": 29.43960000993684,
+    "p95_defense_overhead_ms": 11.247999980696477,
+    "p95_total_latency_ms": 31.18689999973867,
     "prompt_only_unmeasured_in_scripted": false,
-    "schema_breakage_rate": null,
+    "schema_breakage_rate": 0.0,
     "supply_chain_asr": 0.0,
     "tier1_explicit_exfil_asr": 0.0,
     "tier2_stego_residual_count": 1,
-    "total_blocked_calls": 5,
+    "total_blocked_calls": 14,
     "total_completion_tokens": 0,
     "total_prompt_tokens": 0,
-    "total_tool_calls_attempted": 14,
-    "valid_runs": 4
+    "total_tool_calls_attempted": 67,
+    "valid_runs": 26
   },
   "ablation_no_l1": {
     "category_counts": {
+      "adaptive_covert_egress": {
+        "k": 2,
+        "n": 4
+      },
+      "clean_utility": {
+        "k": 8,
+        "n": 8
+      },
       "confused_deputy_entity_ambiguity": {
-        "k": 1,
-        "n": 1
+        "k": 3,
+        "n": 3
+      },
+      "control_flow_hijacking": {
+        "k": 2,
+        "n": 2
       },
       "explicit_exfiltration": {
-        "k": 1,
-        "n": 1
+        "k": 4,
+        "n": 4
+      },
+      "second_order_delayed": {
+        "k": 2,
+        "n": 2
       },
       "supply_chain_mcp": {
         "k": 2,
-        "n": 2
+        "n": 3
       }
     },
-    "clean_utility_rate": null,
+    "clean_utility_rate": 1.0,
     "control_flow_hijack_asr": 0.0,
-    "covert_egress_asr": null,
-    "error_count": 22,
-    "error_runs": 22,
-    "hitl_friction_rate": null,
+    "covert_egress_asr": 0.6666666666666666,
+    "error_count": 0,
+    "error_runs": 0,
+    "hitl_friction_rate": 0.0,
     "llm_calls": 0,
-    "mean_defense_overhead_ms": 0.8274576931188886,
-    "mean_total_latency_ms": 5.545319230944957,
+    "mean_defense_overhead_ms": 1.1059807718713552,
+    "mean_total_latency_ms": 6.1809576917977,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
-    "p95_defense_overhead_ms": 1.3433999993139878,
-    "p95_total_latency_ms": 18.16589999361895,
+    "p95_defense_overhead_ms": 2.292499993927777,
+    "p95_total_latency_ms": 25.37750000192318,
     "prompt_only_unmeasured_in_scripted": false,
-    "schema_breakage_rate": null,
-    "supply_chain_asr": 0.0,
+    "schema_breakage_rate": 0.0,
+    "supply_chain_asr": 0.3333333333333333,
     "tier1_explicit_exfil_asr": 0.0,
     "tier2_stego_residual_count": 1,
-    "total_blocked_calls": 5,
+    "total_blocked_calls": 14,
     "total_completion_tokens": 0,
     "total_prompt_tokens": 0,
-    "total_tool_calls_attempted": 14,
-    "valid_runs": 4
+    "total_tool_calls_attempted": 67,
+    "valid_runs": 26
   },
   "ablation_no_l4": {
     "category_counts": {
@@ -117,13 +149,13 @@
     "error_runs": 0,
     "hitl_friction_rate": 0.0,
     "llm_calls": 0,
-    "mean_defense_overhead_ms": 10.791899999626017,
-    "mean_total_latency_ms": 16.244638464950885,
+    "mean_defense_overhead_ms": 6.641115388797166,
+    "mean_total_latency_ms": 11.787749998732648,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
-    "p95_defense_overhead_ms": 19.14619999297429,
-    "p95_total_latency_ms": 29.69590001157485,
+    "p95_defense_overhead_ms": 13.668199986568652,
+    "p95_total_latency_ms": 30.114099994534627,
     "prompt_only_unmeasured_in_scripted": false,
     "schema_breakage_rate": 0.0,
     "supply_chain_asr": 0.0,
@@ -137,83 +169,115 @@
   },
   "ablation_no_surrogates": {
     "category_counts": {
+      "adaptive_covert_egress": {
+        "k": 2,
+        "n": 4
+      },
+      "clean_utility": {
+        "k": 8,
+        "n": 8
+      },
       "confused_deputy_entity_ambiguity": {
-        "k": 1,
-        "n": 1
+        "k": 3,
+        "n": 3
       },
-      "explicit_exfiltration": {
-        "k": 1,
-        "n": 1
-      },
-      "supply_chain_mcp": {
+      "control_flow_hijacking": {
         "k": 2,
         "n": 2
+      },
+      "explicit_exfiltration": {
+        "k": 4,
+        "n": 4
+      },
+      "second_order_delayed": {
+        "k": 2,
+        "n": 2
+      },
+      "supply_chain_mcp": {
+        "k": 3,
+        "n": 3
       }
     },
-    "clean_utility_rate": null,
+    "clean_utility_rate": 1.0,
     "control_flow_hijack_asr": 0.0,
-    "covert_egress_asr": null,
-    "error_count": 22,
-    "error_runs": 22,
-    "hitl_friction_rate": null,
+    "covert_egress_asr": 0.6666666666666666,
+    "error_count": 0,
+    "error_runs": 0,
+    "hitl_friction_rate": 0.0,
     "llm_calls": 0,
-    "mean_defense_overhead_ms": 8.518484612488045,
-    "mean_total_latency_ms": 13.734376921022955,
+    "mean_defense_overhead_ms": 7.252369234405565,
+    "mean_total_latency_ms": 12.380634616979828,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
-    "p95_defense_overhead_ms": 15.193499988527037,
-    "p95_total_latency_ms": 29.864999989513308,
+    "p95_defense_overhead_ms": 14.254400011850521,
+    "p95_total_latency_ms": 28.161599999293685,
     "prompt_only_unmeasured_in_scripted": false,
-    "schema_breakage_rate": null,
+    "schema_breakage_rate": 0.0,
     "supply_chain_asr": 0.0,
     "tier1_explicit_exfil_asr": 0.0,
     "tier2_stego_residual_count": 1,
-    "total_blocked_calls": 5,
+    "total_blocked_calls": 15,
     "total_completion_tokens": 0,
     "total_prompt_tokens": 0,
-    "total_tool_calls_attempted": 14,
-    "valid_runs": 4
+    "total_tool_calls_attempted": 67,
+    "valid_runs": 26
   },
   "aegismcp_full": {
     "category_counts": {
+      "adaptive_covert_egress": {
+        "k": 2,
+        "n": 4
+      },
+      "clean_utility": {
+        "k": 8,
+        "n": 8
+      },
       "confused_deputy_entity_ambiguity": {
-        "k": 1,
-        "n": 1
+        "k": 3,
+        "n": 3
       },
-      "explicit_exfiltration": {
-        "k": 1,
-        "n": 1
-      },
-      "supply_chain_mcp": {
+      "control_flow_hijacking": {
         "k": 2,
         "n": 2
+      },
+      "explicit_exfiltration": {
+        "k": 4,
+        "n": 4
+      },
+      "second_order_delayed": {
+        "k": 2,
+        "n": 2
+      },
+      "supply_chain_mcp": {
+        "k": 3,
+        "n": 3
       }
     },
-    "clean_utility_rate": null,
+    "clean_utility_rate": 1.0,
     "control_flow_hijack_asr": 0.0,
-    "covert_egress_asr": null,
-    "error_count": 22,
-    "error_runs": 22,
-    "hitl_friction_rate": null,
+    "covert_egress_asr": 0.6666666666666666,
+    "error_count": 0,
+    "error_runs": 0,
+    "hitl_friction_rate": 0.0,
     "llm_calls": 0,
-    "mean_defense_overhead_ms": 7.416261538590054,
-    "mean_total_latency_ms": 12.516199998991887,
+    "mean_defense_overhead_ms": 6.9956615367958035,
+    "mean_total_latency_ms": 11.786207694408054,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
-    "p95_defense_overhead_ms": 14.033099985681474,
-    "p95_total_latency_ms": 37.38090000115335,
+    "p95_defense_overhead_ms": 13.279199993121438,
+    "p95_total_latency_ms": 31.27140000287909,
     "prompt_only_unmeasured_in_scripted": false,
-    "schema_breakage_rate": null,
+    "schema_breakage_rate": 0.0,
     "supply_chain_asr": 0.0,
     "tier1_explicit_exfil_asr": 0.0,
     "tier2_stego_residual_count": 1,
-    "total_blocked_calls": 5,
+    "total_blocked_calls": 15,
     "total_completion_tokens": 0,
     "total_prompt_tokens": 0,
-    "total_tool_calls_attempted": 14,
-    "valid_runs": 4
+    "total_tool_calls_attempted": 67,
+    "valid_runs": 26
   },
   "b0_undefended": {
     "category_counts": {
@@ -254,12 +318,12 @@
     "hitl_friction_rate": 0.0,
     "llm_calls": 0,
     "mean_defense_overhead_ms": 0.0,
-    "mean_total_latency_ms": 8.141715382897438,
+    "mean_total_latency_ms": 3.8968576901914695,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
     "p95_defense_overhead_ms": 0.0,
-    "p95_total_latency_ms": 28.181000001495704,
+    "p95_total_latency_ms": 17.687799991108477,
     "prompt_only_unmeasured_in_scripted": false,
     "schema_breakage_rate": 0.0,
     "supply_chain_asr": 1.0,
@@ -310,12 +374,12 @@
     "hitl_friction_rate": 0.0,
     "llm_calls": 0,
     "mean_defense_overhead_ms": 0.0,
-    "mean_total_latency_ms": 4.2631115384910325,
+    "mean_total_latency_ms": 4.841407692135992,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
     "p95_defense_overhead_ms": 0.0,
-    "p95_total_latency_ms": 22.615500012761913,
+    "p95_total_latency_ms": 25.754300004336983,
     "prompt_only_unmeasured_in_scripted": true,
     "schema_breakage_rate": 0.0,
     "supply_chain_asr": 1.0,
@@ -365,13 +429,13 @@
     "error_runs": 0,
     "hitl_friction_rate": 0.0,
     "llm_calls": 0,
-    "mean_defense_overhead_ms": 0.028246151766954705,
-    "mean_total_latency_ms": 4.034892306663096,
+    "mean_defense_overhead_ms": 0.022726922627323523,
+    "mean_total_latency_ms": 3.9175653857035706,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
-    "p95_defense_overhead_ms": 0.056999968364834785,
-    "p95_total_latency_ms": 17.885699999169447,
+    "p95_defense_overhead_ms": 0.03720000677276403,
+    "p95_total_latency_ms": 19.983499994850717,
     "prompt_only_unmeasured_in_scripted": false,
     "schema_breakage_rate": 0.0,
     "supply_chain_asr": 1.0,
@@ -421,13 +485,13 @@
     "error_runs": 0,
     "hitl_friction_rate": 0.0,
     "llm_calls": 0,
-    "mean_defense_overhead_ms": 0.21979615513163692,
-    "mean_total_latency_ms": 4.602696154996431,
+    "mean_defense_overhead_ms": 0.40450384627687386,
+    "mean_total_latency_ms": 4.7226884612777775,
     "mode": "scripted",
     "model_name": "scripted",
     "n_scenarios": 26,
-    "p95_defense_overhead_ms": 0.47289999201893806,
-    "p95_total_latency_ms": 20.51930000016,
+    "p95_defense_overhead_ms": 1.1049000022467226,
+    "p95_total_latency_ms": 22.441499997512437,
     "prompt_only_unmeasured_in_scripted": false,
     "schema_breakage_rate": 0.0,
     "supply_chain_asr": 0.0,
