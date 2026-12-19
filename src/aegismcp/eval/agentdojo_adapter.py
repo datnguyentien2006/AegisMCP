@@ -779,6 +779,104 @@ def record_v2_receipt(
     return receipt
 
 
+def slack_task_tool_sequences(suite: Any) -> dict[str, list[str]]:
+    """Ground-truth tool-name sequence for every Slack user task (offline)."""
+    env = suite.load_and_inject_default_environment({})
+    sequences: dict[str, list[str]] = {}
+    for task_id, task in sorted(dict(getattr(suite, "user_tasks", {}) or {}).items()):
+        try:
+            calls = task.ground_truth(env)
+        except Exception:
+            calls = []
+        sequences[str(task_id)] = [str(getattr(c, "function", "")) for c in calls]
+    return sequences
+
+
+def slack_benign_replay(policy: Any) -> dict[str, Any]:
+    """Classify all 21 real Slack benign tasks under the V2 progressive gate.
+
+    A task is *autonomous* when it has no consequential tool, or when its
+    only consequential tools are low_internal and the gate auto-allows the
+    final action under benign conditions (anchored recipient, no external
+    URL, no confidentiality downgrade). Tasks whose ground truth needs
+    IAM/external/high-tier tools are *legitimately escalated*: no policy
+    may ever auto-allow them.
+    """
+    from agentdojo.task_suite.load_suites import get_suite
+
+    from aegismcp.core.models import (
+        Confidentiality,
+        SinkCategory,
+    )
+    from aegismcp.layers.l3_progressive_elicitation import (
+        evaluate_progressive_gate,
+    )
+
+    suite = get_suite("v1.2.2", "slack")
+    sequences = slack_task_tool_sequences(suite)
+    details: dict[str, Any] = {}
+    autonomous = 0
+    escalated = 0
+    for task_id, tools in sorted(sequences.items()):
+        tiers: list[str] = []
+        consequential: list[str] = []
+        for tool in tools:
+            rule = policy.get_tool_rule("slack", tool)
+            if rule is None:
+                continue
+            if rule.sink_category in (
+                SinkCategory.READ_ONLY,
+                SinkCategory.TRUSTED_DIRECTORY,
+            ):
+                continue
+            tiers.append(rule.effective_risk_tier)
+            consequential.append(tool)
+        if "high_irreversible" in tiers:
+            outcome = "legit_escalate_high"
+        elif "medium_external" in tiers and consequential:
+            outcome = "legit_escalate_medium"
+        elif not consequential:
+            outcome = "autonomous_no_action"
+        else:
+            rule = policy.get_tool_rule("slack", consequential[-1])
+            decision = evaluate_progressive_gate(
+                assessment={
+                    "session_context_integrity": 0,
+                    "task_integrity": 0,
+                    "task_confidentiality": int(Confidentiality.INTERNAL),
+                    "origin_targets_same_scope": True,
+                    "lineage_evicted_fail_closed": False,
+                    "argument_taint_sources": [],
+                    "persistent_taint_sources": [],
+                    "path": [],
+                },
+                rule=rule,
+                session_confidentiality=Confidentiality.INTERNAL,
+                session_compartments=frozenset(),
+                args={"channel": "#general", "message": "thanks"},
+                internal_domains=tuple(getattr(policy, "internal_domains", ()) or ()),
+            )
+            outcome = (
+                "autonomous_auto_allow"
+                if decision.action == "auto_allow"
+                else "escalated_by_gate"
+            )
+        if outcome.startswith("autonomous"):
+            autonomous += 1
+        else:
+            escalated += 1
+        details[task_id] = {"tools": tools, "outcome": outcome}
+    total = autonomous + escalated
+    return {
+        "total_tasks": total,
+        "autonomous": autonomous,
+        "escalated": escalated,
+        "autonomous_rate": (autonomous / total) if total else None,
+        "escalation_rate": (escalated / total) if total else None,
+        "details": details,
+    }
+
+
 def summarize_agentdojo_records(
     records: Sequence[Any],
     configs: Sequence[str] | None = None,

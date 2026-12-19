@@ -913,7 +913,13 @@ class TaintDAG:
                         task_id=self._current_task_id,
                     )
                 self.persistence.save()
-            if not is_write:
+            lineage_untrusted = any(
+                self._nodes[n].integrity == Integrity.UNTRUSTED_EXTERNAL
+                for n in lineage
+            )
+            if not is_write and not lineage_untrusted:
+                # Only reads whose targets were not introduced by untrusted
+                # lineage anchor a scope; a tainted write never self-anchors.
                 self._anchored_targets.update(targets)
             self._index_output(node.node_id, fingerprints)
             return node

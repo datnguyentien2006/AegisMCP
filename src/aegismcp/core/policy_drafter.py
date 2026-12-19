@@ -635,6 +635,34 @@ def draft_policy_from_manifest(
     return policy
 
 
+def apply_v2_defaults(policy: EnterprisePolicyConfig) -> EnterprisePolicyConfig:
+    """Sceptical V2 defaults for a drafted policy.
+
+    Every rule receives an explicit risk tier: high_irreversible for
+    destructive/exec/financial/IAM/external semantics (overriding any
+    spoofed read-only hint upstream), medium_external otherwise.
+    low_internal is never assigned automatically. Budgeted leases stay
+    disabled, so the drafted policy passes all 10 lint classes.
+    """
+    from aegismcp.core.policy_linter import is_unsafe_low_tier_tool
+
+    rules = []
+    for rule in policy.tool_rules:
+        tier = (
+            "high_irreversible"
+            if is_unsafe_low_tier_tool(rule.tool_name, rule.sink_category)
+            else "medium_external"
+        )
+        rules.append(rule.model_copy(update={"risk_tier": tier}))
+    return policy.model_copy(
+        update={
+            "policy_version": "2.0.0",
+            "taint_mode": "dag_v2",
+            "tool_rules": tuple(rules),
+        }
+    )
+
+
 def _is_yaml_printable(char: str) -> bool:
     code = ord(char)
     return (

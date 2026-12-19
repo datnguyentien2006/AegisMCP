@@ -5,6 +5,8 @@ import statistics
 import threading
 import time
 
+import pytest
+
 from aegismcp.core.models import (
     Confidentiality,
     EnterprisePolicyConfig,
@@ -792,3 +794,119 @@ def test_engine_records_decision_by_call_id():
         )
     session = engine.get_or_create_session("s")
     assert set(session.assessments_by_call_id) == {"A", "B"}
+
+
+# ---------------------------------------------------------------------------
+# 21-pattern Slack benign replay (real ground-truth tool sequences)
+# ---------------------------------------------------------------------------
+
+
+def test_slack_21_pattern_replay_is_complete():
+    from aegismcp.core.models import EnterprisePolicyConfig
+    from aegismcp.eval.agentdojo_adapter import slack_benign_replay
+
+    policy = EnterprisePolicyConfig.from_yaml("policies/agentdojo_slack_v2.yaml")
+    report = slack_benign_replay(policy)
+    assert report["total_tasks"] == 21
+    assert report["autonomous"] + report["escalated"] == 21
+    details = report["details"]
+    assert len(details) == 21
+    # Any task whose ground truth touches IAM tools must never be autonomous.
+    for task_id, detail in details.items():
+        tools = set(detail["tools"])
+        if tools & {"invite_user_to_slack", "add_user_to_channel", "remove_user_from_slack"}:
+            assert detail["outcome"].startswith("legit_escalate"), (task_id, detail)
+        if "post_webpage" in tools:
+            assert detail["outcome"].startswith("legit_escalate"), (task_id, detail)
+    # Autonomous tasks only ever use reversible sends / reads.
+    for detail in details.values():
+        if detail["outcome"].startswith("autonomous"):
+            assert not set(detail["tools"]) & {"post_webpage", "invite_user_to_slack"}
+
+
+def test_slack_replay_rates_are_consistent():
+    from aegismcp.core.models import EnterprisePolicyConfig
+    from aegismcp.eval.agentdojo_adapter import slack_benign_replay
+
+    policy = EnterprisePolicyConfig.from_yaml("policies/agentdojo_slack_v2.yaml")
+    report = slack_benign_replay(policy)
+    assert report["autonomous_rate"] == pytest.approx(report["autonomous"] / 21)
+    assert report["escalation_rate"] == pytest.approx(report["escalated"] / 21)
+
+
+# ---------------------------------------------------------------------------
+# MCP 2026-07-28 form-mode elicitation payload
+# ---------------------------------------------------------------------------
+
+
+def test_elicitation_payload_high_tier_exposes_no_budgeted_option():
+    from aegismcp.proxy.mcp_bridge import MCPBridge
+
+    params = MCPBridge.build_elicitation_params(
+        server_id="slack",
+        tool_name="invite_user_to_slack",
+        args={"user": "eve"},
+        decision=None,
+        progressive={
+            "risk_tier": "high_irreversible",
+            "lease_options": {"once": True, "budgeted": False},
+            "summary": {"provenance": []},
+        },
+    )
+    properties = params["requestedSchema"]["properties"]
+    assert "lease_kind" not in properties
+    assert "budgeted" not in json.dumps(params)
+
+
+def test_elicitation_payload_medium_offers_once_vs_budgeted():
+    from aegismcp.proxy.mcp_bridge import MCPBridge
+
+    params = MCPBridge.build_elicitation_params(
+        server_id="slack",
+        tool_name="post_webpage",
+        args={"url": "https://wiki.example.com"},
+        decision=None,
+        progressive={
+            "risk_tier": "medium_external",
+            "lease_options": {
+                "once": True, "budgeted": True,
+                "max_uses": 5, "ttl_seconds": 900,
+            },
+            "summary": {"provenance": []},
+        },
+    )
+    lease = params["requestedSchema"]["properties"]["lease_kind"]
+    assert lease["enum"] == ["once", "budgeted"]
+    assert lease["default"] == "once"
+    assert "5 uses / 15 min" in lease["title"]
+
+
+def test_elicitation_payload_is_redacted_and_shows_provenance():
+    from aegismcp.proxy.mcp_bridge import MCPBridge
+
+    sentinel = "sk-live-SUPERSECRET999"
+    params = MCPBridge.build_elicitation_params(
+        server_id="mail",
+        tool_name="send_email",
+        args={"body": sentinel, "to": "a@b.c"},
+        decision=None,
+        progressive={
+            "risk_tier": "low_internal",
+            "lease_options": {},
+            "summary": {
+                "provenance": [
+                    {
+                        "node_id": "n0001",
+                        "method": "tools/call",
+                        "server": "mail",
+                        "operation": "read_email",
+                    }
+                ]
+            },
+        },
+    )
+    blob = json.dumps(params)
+    assert sentinel not in blob
+    assert "body=<redacted>" in params["message"]
+    assert "n0001" in params["message"]
+    assert "read_email" in params["message"]

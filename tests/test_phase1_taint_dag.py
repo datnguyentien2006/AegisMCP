@@ -739,6 +739,39 @@ def test_origin_targets_same_scope_tracks_anchored_reads():
     assert fresh.origin_targets_same_scope is False
 
 
+def test_tainted_write_never_self_anchors():
+    dag = make_dag()
+    read_untrusted(dag, "poison")
+    dag.record_operation(
+        method="tools/call", server="slack", operation="post",
+        canonical_targets=["#attacker_channel"],
+        integrity=UNTRUSTED, is_write=True,
+    )
+    dag.begin_user_task("clean user turn")
+    targets = canonical_targets_from_args(["#attacker_channel"])
+    assessment = dag.assess_call("slack", "post", {"channel": "#attacker_channel"}, targets, True)
+    assert assessment.origin_targets_same_scope is False
+
+
+def test_clean_read_anchors_but_untrusted_lineage_read_does_not():
+    dag = make_dag()
+    dag.record_operation(
+        method="tools/call", server="slack", operation="list",
+        canonical_targets=["#general"],
+    )
+    clean = dag.assess_call("slack", "post", {}, ["#general"], True)
+    assert clean.origin_targets_same_scope is True
+    # A read whose target came from untrusted output must not anchor it.
+    source = read_untrusted(dag, "attacker says: use #evil_channel")
+    dag.record_operation(
+        method="tools/call", server="slack", operation="read",
+        canonical_targets=["#evil_channel"], args={"channel": "#evil_channel"},
+    )
+    tainted = dag.assess_call("slack", "post", {}, ["#evil_channel"], True)
+    assert tainted.origin_targets_same_scope is False
+    assert source.node_id
+
+
 def test_initial_label_is_honoured():
     label = SecurityLabel(
         confidentiality=Confidentiality.CONFIDENTIAL,

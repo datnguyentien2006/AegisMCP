@@ -281,6 +281,10 @@ def _cmd_draft_policy(args: argparse.Namespace, upstream_cmd: list[str]) -> int:
         )
     except Exception:
         notes = None
+    if getattr(args, "policy_version", 1) == 2:
+        from aegismcp.core.policy_drafter import apply_v2_defaults
+
+        config = apply_v2_defaults(config)
     try:
         text = render_draft_policy_yaml(config, notes=notes)
     except Exception as exc:
@@ -692,6 +696,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     draft_policy_parser.add_argument(
         "--timeout", type=float, default=30.0, help="introspection timeout seconds"
+    )
+    draft_policy_parser.add_argument(
+        "--policy-version",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="2 emits a v2 policy with sceptical risk_tier defaults "
+        "(default: 1)",
     )
     serve_parser = subparsers.add_parser(
         "serve", help="run the FastAPI dual-boundary sidecar"

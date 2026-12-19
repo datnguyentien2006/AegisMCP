@@ -203,6 +203,20 @@ def _finding(
     )
 
 
+def is_unsafe_low_tier_tool(tool_name: str, sink_category: Any) -> bool:
+    """True when a tool's semantics forbid the low_internal risk tier.
+
+    Destructive, execution, financial, credential, IAM/membership and
+    external-publish tools can never be auto-allowed under taint.
+    """
+    name_tokens = {tok for tok in re.split(r"[^a-z0-9]+", str(tool_name).lower()) if tok}
+    if name_tokens & _UNSAFE_LOW_TIER_TOKENS:
+        return True
+    if any(all(tok in name_tokens for tok in phrase) for phrase in _UNSAFE_LOW_TIER_PHRASES):
+        return True
+    return sink_category in (SinkCategory.EXTERNAL_EGRESS, SinkCategory.PRIVILEGED_EXEC)
+
+
 def lint_policy(policy: EnterprisePolicyConfig) -> tuple[LintFinding, ...]:
     """Lint a policy and return findings sorted by (code, target, severity)."""
     findings: list[LintFinding] = []
@@ -471,15 +485,7 @@ def lint_policy(policy: EnterprisePolicyConfig) -> tuple[LintFinding, ...]:
     # (h) v2 Class 8: unsafe low-tier sink (destructive/exec/financial/
     # credential/IAM/external-publish semantics can never be low_internal).
     if rule.effective_risk_tier == "low_internal":
-        name_tokens = {tok for tok in re.split(r"[^a-z0-9]+", rule.tool_name.lower()) if tok}
-        dangerous = bool(name_tokens & _UNSAFE_LOW_TIER_TOKENS) or any(
-            all(tok in name_tokens for tok in phrase)
-            for phrase in _UNSAFE_LOW_TIER_PHRASES
-        )
-        if dangerous or rule.sink_category in (
-            SinkCategory.EXTERNAL_EGRESS,
-            SinkCategory.PRIVILEGED_EXEC,
-        ):
+        if is_unsafe_low_tier_tool(rule.tool_name, rule.sink_category):
             findings.append(
                 _finding(
                     "ERROR",

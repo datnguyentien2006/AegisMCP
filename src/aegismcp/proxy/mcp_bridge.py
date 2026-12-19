@@ -29,7 +29,7 @@ import hashlib
 import inspect
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from http import HTTPStatus
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -776,6 +776,70 @@ class MCPBridge:
             return content.get("approve") is True
         return current.get("approve") is True
 
+    @staticmethod
+    def build_elicitation_params(
+        *,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        decision: Any,
+        progressive: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
+        """MCP 2026-07-28 form-mode elicitation payload (strictly redacted).
+
+        Carries the risk tier, a metadata-only provenance summary, and --
+        only for medium_external when the locked policy allows it -- an
+        explicit once-vs-budgeted choice. High-tier calls never expose a
+        budgeted option, and no raw secret or untrusted prose is included.
+        """
+        arg_keys = sorted(str(k) for k in args.keys()) if isinstance(args, Mapping) else []
+        summary = (
+            ", ".join(f"{k}=<redacted>" for k in arg_keys)
+            if arg_keys
+            else "arguments: none"
+        )
+        if arg_keys:
+            summary = f"arguments: {summary}"
+        tier = str((progressive or {}).get("risk_tier") or "")
+        message = f"Human approval required for {server_id}:{tool_name} with {summary}"
+        if tier:
+            message += f" [risk tier: {tier}]"
+        provenance = ((progressive or {}).get("summary") or {}).get("provenance") or []
+        path_bits = [
+            f"{item.get('node_id')}({item.get('method')} "
+            f"{item.get('server')}:{item.get('operation')})"
+            for item in provenance[:4]
+            if isinstance(item, Mapping)
+        ]
+        if path_bits:
+            message += " | provenance: " + " -> ".join(path_bits)
+        explanation = str(getattr(decision, "explanation", "") or "")[:200]
+        if explanation:
+            message += f" ({explanation})"
+        properties: dict[str, Any] = {
+            "approve": {"type": "boolean", "default": False}
+        }
+        lease_options = (progressive or {}).get("lease_options") or {}
+        if tier == "medium_external" and lease_options.get("budgeted"):
+            minutes = max(1, int(lease_options.get("ttl_seconds", 900)) // 60)
+            properties["lease_kind"] = {
+                "type": "string",
+                "enum": ["once", "budgeted"],
+                "default": "once",
+                "title": (
+                    "Approve once or for this scope "
+                    f"(up to {lease_options.get('max_uses')} uses / {minutes} min)"
+                ),
+            }
+        return {
+            "message": message,
+            "requestedSchema": {
+                "type": "object",
+                "properties": properties,
+                "required": ["approve"],
+            },
+        }
+
     async def _handle_elicitation_hitl(
         self, decision: Any, tool_name: str, args: dict, req_id: Any
     ) -> tuple[str, Any]:
@@ -793,25 +857,20 @@ class MCPBridge:
         requester = self._get_client_requester()
         if requester is None:
             return ("blocked", _denied_response())
-        arg_keys = sorted(str(k) for k in args.keys()) if isinstance(args, dict) else []
-        summary = ", ".join(f"{k}=<redacted>" for k in arg_keys) if arg_keys else "arguments: none"
-        if arg_keys:
-            summary = f"arguments: {summary}"
-        message = (
-            f"Human approval required for {self.server_id}:{tool_name} "
-            f"with {summary}"
+        progressive = None
+        getter = getattr(self.backend, "get_progressive_decision", None)
+        if callable(getter):
+            try:
+                progressive = getter(self.session_id)
+            except Exception:
+                progressive = None
+        params = self.build_elicitation_params(
+            server_id=self.server_id,
+            tool_name=tool_name,
+            args=args,
+            decision=decision,
+            progressive=progressive,
         )
-        explanation = str(getattr(decision, "explanation", "") or "")[:200]
-        if explanation:
-            message = f"{message} ({explanation})"
-        params = {
-            "message": message,
-            "requestedSchema": {
-                "type": "object",
-                "properties": {"approve": {"type": "boolean", "default": False}},
-                "required": ["approve"],
-            },
-        }
         try:
             accepts_two = True
             try:

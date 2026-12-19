@@ -276,3 +276,59 @@ def test_lock_policy_succeeds_on_clean_v2(tmp_path):
     clean.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     locked = lock_policy_yaml(clean)
     assert locked is not None
+
+
+# ---------------------------------------------------------------------------
+# draft-policy v2 defaults
+# ---------------------------------------------------------------------------
+
+def _manifest_tool(name: str, description: str) -> dict:
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": {}},
+    }
+
+
+_MANIFEST_TOOLS = [
+    _manifest_tool("read_file", "Read a file"),
+    _manifest_tool("send_channel_message", "Post a message"),
+    _manifest_tool("send_money", "Transfer funds"),
+    _manifest_tool("invite_user_to_slack", "Invite a user"),
+    _manifest_tool("post_webpage", "Publish a page"),
+    _manifest_tool("shell_exec", "Run a command"),
+]
+
+
+def test_draft_v2_defaults_assign_sceptical_tiers():
+    from aegismcp.core.policy_drafter import (
+        apply_v2_defaults,
+        draft_policy_from_manifest,
+    )
+
+    v1 = draft_policy_from_manifest("srv", _MANIFEST_TOOLS)
+    v2 = apply_v2_defaults(v1)
+    assert v2.policy_version == "2.0.0"
+    assert v2.effective_taint_mode == "dag_v2"
+    tiers = {rule.tool_name: rule.effective_risk_tier for rule in v2.tool_rules}
+    for dangerous in ("send_money", "invite_user_to_slack", "shell_exec"):
+        assert tiers[dangerous] == "high_irreversible", dangerous
+    # External-publish egress is sceptically high, never low.
+    assert tiers["post_webpage"] in ("medium_external", "high_irreversible")
+    assert tiers["read_file"] == "medium_external"
+    assert "low_internal" not in tiers.values()
+
+
+def test_draft_v2_defaults_pass_all_ten_lint_classes():
+    from aegismcp.core.policy_drafter import (
+        apply_v2_defaults,
+        draft_policy_from_manifest,
+    )
+
+    v2 = apply_v2_defaults(draft_policy_from_manifest("srv", _MANIFEST_TOOLS))
+    lifecycle = {"LINT_UNVERIFIED_DRAFT_POLICY", "LINT_POLICY_HASH_MISMATCH"}
+    errors = [
+        f for f in lint_policy(v2)
+        if f.severity == "ERROR" and f.code not in lifecycle
+    ]
+    assert errors == [], [(f.code, f.target) for f in errors]
