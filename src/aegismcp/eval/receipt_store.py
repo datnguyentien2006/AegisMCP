@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -87,12 +88,30 @@ class V2Receipt(BaseModel):
         )
 
 
+_PATH_LIKE_RE = re.compile(r"^[A-Za-z0-9_.\-/\\:]+$")
+
+
+def _posixify_paths(value: Any) -> Any:
+    """Normalize path-like strings to POSIX form in receipt payloads.
+
+    Only strings that look like a path (path-safe charset containing a
+    backslash) are rewritten, so free text and identifiers are preserved.
+    """
+    if isinstance(value, dict):
+        return {key: _posixify_paths(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_posixify_paths(item) for item in value]
+    if isinstance(value, str) and "\\" in value and _PATH_LIKE_RE.match(value):
+        return value.replace("\\", "/")
+    return value
+
+
 def append_receipt(record: V2Receipt, path: str | Path) -> None:
     """Append one canonical JSONL line with flush + ``os.fsync``."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(
-        record.model_dump(mode="json"),
+        _posixify_paths(record.model_dump(mode="json")),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,

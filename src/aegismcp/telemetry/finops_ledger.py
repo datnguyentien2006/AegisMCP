@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
@@ -45,28 +46,53 @@ _HEX_RE = frozenset("0123456789abcdef")
 # Token estimation (provider counts are never guessed)
 # --------------------------------------------------------------------------
 
-_CHAR_WEIGHTS = {"ascii": 1.0, "cjk": 1.6, "other": 1.3}
+_PIECE_RE = re.compile(r" ?[A-Za-z]+| ?\d+(?:\.\d+)?| ?[^\sA-Za-z\d]+|\s+")
+
+# Structure-aware weights calibrated against cl100k_base on a mixed corpus of
+# JSON documents, English prose, log lines and code. Each pretokenizer piece is
+# costed by its kind (word, digit run, decimal literal, punctuation run, quote,
+# newline) instead of a flat characters/4 ratio, and non-ASCII bytes carry an
+# explicit UTF-8 surcharge.
+_FALLBACK_WEIGHTS = {
+    "words": 0.95,
+    "digits": 1.1,
+    "extra_digit_chars": 0.5,
+    "decimals": 1.8,
+    "punct_runs": 0.45,
+    "punct_chars": 0.18,
+    "quotes": 0.15,
+    "newlines": 1.0,
+    "non_ascii": 0.6,
+}
 
 
 def _fallback_estimate(text: str) -> int:
-    """Calibrated character fallback (~4 ASCII chars per token).
+    """Calibrated, structure-aware fallback used only when tiktoken is absent.
 
-    Used only when ``tiktoken`` is not installed; the estimator kind is
-    recorded alongside every count so a fallback number is never
-    mistaken for an exact tokenizer count.
+    The estimator_kind recorded alongside every count marks fallback numbers
+    as approximate; they are never presented as exact tokenizer counts.
     """
     if not text:
         return 0
+    weights = _FALLBACK_WEIGHTS
     total = 0.0
-    for ch in text:
-        code = ord(ch)
-        if code < 128:
-            total += _CHAR_WEIGHTS["ascii"]
-        elif 0x4E00 <= code <= 0x9FFF:
-            total += _CHAR_WEIGHTS["cjk"]
+    for match in _PIECE_RE.finditer(text):
+        piece = match.group(0)
+        if piece.isspace():
+            total += weights["newlines"] * piece.count("\n")
+            continue
+        core = piece.lstrip(" ")
+        if core[0].isdigit():
+            total += weights["digits"] + weights["extra_digit_chars"] * max(0, len(core) - 1)
+            if "." in core:
+                total += weights["decimals"]
+        elif core.isalpha() and core.isascii():
+            total += weights["words"]
         else:
-            total += _CHAR_WEIGHTS["other"]
-    return max(1, int(round(total / 4.0)))
+            total += weights["punct_runs"] + weights["punct_chars"] * len(core)
+            total += weights["quotes"] * core.count('"')
+    total += weights["non_ascii"] * sum(1 for ch in text if ord(ch) > 127)
+    return max(1, int(round(total)))
 
 
 def _tiktoken_encoder() -> tuple[Any, str] | None:

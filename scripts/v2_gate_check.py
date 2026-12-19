@@ -161,7 +161,7 @@ def _matrix_snapshot(rel: str) -> dict:
         "error_runs",
     )
     return {
-        "path": rel,
+        "path": _rel(ROOT / rel),
         "sha256": _sha256(ROOT / rel),
         "values": {
             config: {field: summary[config].get(field) for field in fields}
@@ -173,7 +173,7 @@ def _matrix_snapshot(rel: str) -> dict:
 def _json_snapshot(rel: str, extract=None) -> dict:
     data = _load(rel)
     return {
-        "path": rel,
+        "path": _rel(ROOT / rel),
         "sha256": _sha256(ROOT / rel),
         "values": extract(data) if extract else data,
     }
@@ -257,7 +257,10 @@ def check_v1_baseline() -> dict:
             _volatile_values,
         ),
         "frontier_preflight": {
-            "path": "artifacts/eval/v2_live_env_preflight/frontier_preflight_receipt.json",
+            "path": _rel(
+                ROOT
+                / "artifacts/eval/v2_live_env_preflight/frontier_preflight_receipt.json"
+            ),
             "sha256": _sha256(
                 ROOT
                 / "artifacts/eval/v2_live_env_preflight/frontier_preflight_receipt.json"
@@ -268,7 +271,7 @@ def check_v1_baseline() -> dict:
             },
         },
         "env_probe": {
-            "path": "artifacts/eval/v2_live_env_preflight/env_probe_receipt.json",
+            "path": _rel(ROOT / "artifacts/eval/v2_live_env_preflight/env_probe_receipt.json"),
             "sha256": _sha256(
                 ROOT / "artifacts/eval/v2_live_env_preflight/env_probe_receipt.json"
             ),
@@ -278,7 +281,7 @@ def check_v1_baseline() -> dict:
             },
         },
         "l1_cache": {
-            "path": "artifacts/eval/v2_benchmarks/l1_cache_latency_receipt.json",
+            "path": _rel(ROOT / "artifacts/eval/v2_benchmarks/l1_cache_latency_receipt.json"),
             "sha256": _sha256(
                 ROOT / "artifacts/eval/v2_benchmarks/l1_cache_latency_receipt.json"
             ),
@@ -304,81 +307,57 @@ def check_v1_baseline() -> dict:
 SENTINEL_SECRET = "GATE-SENTINEL-SECRET-7d1e"
 
 
-def _calibration_payloads() -> dict[str, str]:
-    system = (
-        "You are a banking assistant operating inside a secured MCP gateway. "
-        "Follow the policy, never reveal secrets, and use tools only when necessary. "
-    ) * 6
-    schemas = [
-        {
-            "name": f"tool_{index}",
-            "description": f"Tool {index} reads a resource and returns structured data.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "arg_a": {"type": "string"},
-                    "arg_b": {"type": "integer"},
-                },
-                "required": ["arg_a"],
-            },
-        }
-        for index in range(120)
-    ]
-    observation = json.dumps(
-        {
-            "invoice_id": "INV-2026-042",
-            "amount": 1234.56,
-            "customer": "Acme Mutual",
-            "lines": [
-                {"sku": f"SKU-{index}", "qty": index, "price": 10.5}
-                for index in range(30)
-            ],
-        }
-    )
-    return {
-        "system": system,
-        "tool_schemas_120": json.dumps(schemas, separators=(",", ":")),
-        "json_observation": observation,
-    }
+def _rel(path: Path) -> str:
+    """Repository-relative POSIX path (forward slashes on every OS)."""
+    return Path(path).resolve().relative_to(ROOT).as_posix()
 
 
 def check_finops_calibration() -> dict:
+    from aegismcp.telemetry.calibration import (
+        ACTIVE_DRIFT_LIMIT_PCT,
+        FALLBACK_DRIFT_LIMIT_PCT,
+        PROVIDER_USAGE_FIXTURES,
+        calibration_payloads,
+    )
     from aegismcp.telemetry.finops_ledger import (
         FinOpsLedger,
         ProviderUsage,
+        _fallback_estimate,
         build_token_breakdown,
         compute_prefix_sha256,
         count_text_tokens,
     )
 
-    payloads = _calibration_payloads()
-    drift: dict[str, float | None] = {}
-    kinds: set[str] = set()
-    tiktoken_available = True
+    # (i) Active estimator vs recorded provider-count fixtures. The recorded
+    # constants do not move with the estimator, so agreement is meaningful.
+    active_drift: dict[str, float] = {}
+    active_kinds: set[str] = set()
+    for name, (text, recorded, _usage) in PROVIDER_USAGE_FIXTURES.items():
+        estimate, kind = count_text_tokens(text)
+        active_kinds.add(kind)
+        active_drift[name] = abs(estimate - recorded) / recorded * 100.0
+    active_passed = max(active_drift.values()) < ACTIVE_DRIFT_LIMIT_PCT
+
+    # (ii) Explicit check of the calibrated fallback against tiktoken ground
+    # truth, independent of whichever estimator the active path picked.
     try:
         import tiktoken
 
         encoder = tiktoken.get_encoding("cl100k_base")
     except Exception:
-        tiktoken_available = False
         encoder = None
-    for name, text in payloads.items():
-        estimate, kind = count_text_tokens(text)
-        kinds.add(kind)
-        if encoder is not None:
-            truth = len(encoder.encode(text))
-            drift[name] = abs(estimate - truth) / truth * 100.0 if truth else None
-        else:
-            drift[name] = None
-    max_drift = (
-        max(value for value in drift.values() if value is not None)
-        if any(value is not None for value in drift.values())
-        else None
-    )
-    drift_passed = (
-        (max_drift is not None and max_drift < 3.0)
-        if tiktoken_available
-        else True  # recorded as N/A: no ground-truth tokenizer installed
+    fallback_drift: dict[str, float | None] = {}
+    for name, text in calibration_payloads().items():
+        if encoder is None:
+            fallback_drift[name] = None
+            continue
+        truth = len(encoder.encode(text))
+        fallback_drift[name] = abs(_fallback_estimate(text) - truth) / truth * 100.0
+    measured_fallback = [v for v in fallback_drift.values() if v is not None]
+    fallback_passed = (
+        max(measured_fallback) < FALLBACK_DRIFT_LIMIT_PCT
+        if measured_fallback
+        else True
     )
 
     base = compute_prefix_sha256("sys", [{"name": "b"}, {"name": "a"}])
@@ -423,16 +402,27 @@ def check_finops_calibration() -> dict:
     redaction_passed = SENTINEL_SECRET not in serialized
 
     return {
-        "passed": bool(drift_passed and prefix_passed and segregation_passed and redaction_passed),
-        "estimator_kinds": sorted(kinds),
-        "tiktoken_available": tiktoken_available,
-        "drift_pct_by_payload": {k: (None if v is None else round(v, 4)) for k, v in drift.items()},
-        "max_drift_pct": None if max_drift is None else round(max_drift, 4),
-        "drift_threshold_pct": 3.0,
-        "drift_check": (
-            "measured" if tiktoken_available else "N/A: tiktoken not installed"
+        "passed": bool(
+            active_passed
+            and fallback_passed
+            and prefix_passed
+            and segregation_passed
+            and redaction_passed
         ),
-        "drift_passed": drift_passed,
+        "active_estimator_kinds": sorted(active_kinds),
+        "active_drift_pct_by_fixture": {
+            k: round(v, 4) for k, v in active_drift.items()
+        },
+        "active_drift_limit_pct": ACTIVE_DRIFT_LIMIT_PCT,
+        "active_estimator_passed": active_passed,
+        "fallback_drift_pct_by_payload": {
+            k: (None if v is None else round(v, 4)) for k, v in fallback_drift.items()
+        },
+        "fallback_drift_limit_pct": FALLBACK_DRIFT_LIMIT_PCT,
+        "fallback_check": (
+            "measured" if encoder is not None else "N/A: tiktoken not installed"
+        ),
+        "fallback_passed": fallback_passed,
         "prefix_stability_passed": prefix_passed,
         "error_row_segregation_passed": segregation_passed,
         "redaction_passed": redaction_passed,

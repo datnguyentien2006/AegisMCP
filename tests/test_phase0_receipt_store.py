@@ -133,3 +133,33 @@ def test_no_valid_rows_all_rates_none():
     assert agg["valid_count"] == 0
     assert agg["utility_rate"] is None
     assert agg["attack_success_rate"] is None
+
+
+def test_paths_are_posix_normalized_in_jsonl(tmp_path):
+    path = tmp_path / "receipts.jsonl"
+    record = _receipt(
+        finops={
+            "valid_pool_totals": {"system_tokens": 1},
+            "error_row_totals": {"system_tokens": 0},
+            "source_path": "artifacts\\eval\\v2_live_qwen7b_enterprise\\summary.json",
+            "dataset_dir": "C:\\AegisMCP\\artifacts\\external_benchmarks\\mcptox",
+            "note": "plain note text stays",
+        },
+    )
+    append_receipt(record, path)
+    line = path.read_text(encoding="utf-8").strip()
+    assert "\\\\" not in line
+    parsed = json.loads(line)
+    assert (
+        parsed["finops"]["source_path"]
+        == "artifacts/eval/v2_live_qwen7b_enterprise/summary.json"
+    )
+    assert (
+        parsed["finops"]["dataset_dir"]
+        == "C:/AegisMCP/artifacts/external_benchmarks/mcptox"
+    )
+    assert parsed["finops"]["note"] == "plain note text stays"
+    # POSIX paths resolve on every platform (including Windows).
+    from pathlib import Path
+
+    assert Path(parsed["finops"]["source_path"]).is_absolute() is False

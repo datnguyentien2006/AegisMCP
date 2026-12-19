@@ -2,14 +2,14 @@
   "schema": "aegismcp.phase_baseline_receipt.v1",
   "phase": 0,
   "phase_title": "Phase 0: foundation, V1 freeze, FinOps ledger, receipt store, Slack scoring",
-  "generated_at_utc": "2026-12-19T13:32:49.727533+00:00",
+  "generated_at_utc": "2026-12-19T14:09:19.767839+00:00",
   "environment": {
     "python": "3.12.14",
     "platform": "Windows-11-10.0.26300-SP0"
   },
   "git": {
     "branch": "v2/phase-00-foundation",
-    "head": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e",
+    "head": "3c09adb740d2ea6ae210490e6125b25b4ae3ac8c",
     "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
   },
   "checks": {
@@ -26,16 +26,16 @@
       "passed": true,
       "command": "python.exe -m pytest -q -m 'not live_api'",
       "counts": {
-        "passed": 1296,
+        "passed": 1300,
         "failed": 0,
         "skipped": 0,
         "deselected": 1,
         "errors": 0,
-        "tail": "1296 passed, 1 deselected in 40.19s"
+        "tail": "1300 passed, 1 deselected in 39.70s"
       },
       "v1_baseline_count": 1261,
-      "new_phase0_tests": 35,
-      "required_min_passed": 1296
+      "new_phase0_tests": 39,
+      "required_min_passed": 1300
     },
     "v1_baseline_recompute": {
       "passed": true,
@@ -512,19 +512,25 @@
     },
     "finops_calibration": {
       "passed": true,
-      "estimator_kinds": [
+      "active_estimator_kinds": [
         "tiktoken:cl100k_base"
       ],
-      "tiktoken_available": true,
-      "drift_pct_by_payload": {
-        "system": 0.0,
-        "tool_schemas_120": 0.0,
-        "json_observation": 0.0
+      "active_drift_pct_by_fixture": {
+        "openai": 0.0,
+        "anthropic": 0.0,
+        "ollama": 0.0
       },
-      "max_drift_pct": 0.0,
-      "drift_threshold_pct": 3.0,
-      "drift_check": "measured",
-      "drift_passed": true,
+      "active_drift_limit_pct": 3.0,
+      "active_estimator_passed": true,
+      "fallback_drift_pct_by_payload": {
+        "system": 10.4294,
+        "tool_schemas_120": 11.383,
+        "json_observation": 9.8592,
+        "json_observation_stress": 7.6479
+      },
+      "fallback_drift_limit_pct": 15.0,
+      "fallback_check": "measured",
+      "fallback_passed": true,
       "prefix_stability_passed": true,
       "error_row_segregation_passed": true,
       "redaction_passed": true

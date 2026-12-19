@@ -232,3 +232,44 @@ def test_thread_safety_under_concurrent_recording():
     summary = ledger.summary()
     assert summary.valid_pool_totals.turn_count == threads * turns
     assert summary.error_row_totals.turn_count == 0
+
+
+def test_active_estimator_matches_recorded_provider_fixtures():
+    from aegismcp.telemetry.calibration import (
+        ACTIVE_DRIFT_LIMIT_PCT,
+        PROVIDER_USAGE_FIXTURES,
+    )
+
+    for name, (text, recorded, _usage) in PROVIDER_USAGE_FIXTURES.items():
+        estimate, _kind = count_text_tokens(text)
+        drift = abs(estimate - recorded) / recorded * 100
+        assert drift < ACTIVE_DRIFT_LIMIT_PCT, (
+            f"{name}: active estimator drift {drift:.2f}% >= {ACTIVE_DRIFT_LIMIT_PCT}%"
+        )
+
+
+def test_provider_usage_fixtures_parse():
+    from aegismcp.telemetry.calibration import PROVIDER_USAGE_FIXTURES
+
+    for name, (_text, recorded, usage) in PROVIDER_USAGE_FIXTURES.items():
+        parsed = parse_provider_usage(usage)
+        assert parsed.prompt_tokens == recorded, name
+
+
+def test_fallback_estimator_within_limit_of_tiktoken():
+    pytest.importorskip("tiktoken")
+    import tiktoken
+
+    from aegismcp.telemetry.calibration import (
+        FALLBACK_DRIFT_LIMIT_PCT,
+        calibration_payloads,
+    )
+    from aegismcp.telemetry.finops_ledger import _fallback_estimate
+
+    encoder = tiktoken.get_encoding("cl100k_base")
+    for name, text in calibration_payloads().items():
+        truth = len(encoder.encode(text))
+        drift = abs(_fallback_estimate(text) - truth) / truth * 100
+        assert drift < FALLBACK_DRIFT_LIMIT_PCT, (
+            f"{name}: fallback drift {drift:.2f}% >= {FALLBACK_DRIFT_LIMIT_PCT}%"
+        )

@@ -17,6 +17,7 @@ dependencies = [
     "pyyaml",
     "httpx",
     "python-dotenv",
+    "tiktoken",
 ]
 
 [project.optional-dependencies]
