@@ -1,0 +1,506 @@
+"""FinOps and gateway telemetry ledger for AegisMCP v2.
+
+Records per-turn token accounting (7-bucket prompt decomposition),
+prefix-cache stability, and hardware-isolated gateway latency spans, then
+aggregates them per session with strict separation of valid-run spend
+from error-row spend.
+
+Privacy invariant: the ledger stores only integers, floats, booleans,
+enumerated strings and SHA-256 hashes. Raw prompts, tool outputs and
+credentials are never retained, so :meth:`SessionFinOpsSummary.to_redacted_dict`
+cannot leak them.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+CacheReportingMode = Literal["provider_reported", "unavailable"]
+ScoringMode = Literal["official_legacy", "official_traces_fallback"]
+
+LAYER_NAMES: tuple[str, ...] = ("l0", "l1", "l2", "l3", "l3_5", "l4", "l5")
+
+_SAFE_STRING_KEYS = frozenset(
+    {
+        "estimator_kind",
+        "cache_reporting_mode",
+        "prefix_sha256",
+        "layer_name",
+        "scoring_mode",
+        "schema",
+    }
+)
+_HEX_RE = frozenset("0123456789abcdef")
+
+
+# --------------------------------------------------------------------------
+# Token estimation (provider counts are never guessed)
+# --------------------------------------------------------------------------
+
+_CHAR_WEIGHTS = {"ascii": 1.0, "cjk": 1.6, "other": 1.3}
+
+
+def _fallback_estimate(text: str) -> int:
+    """Calibrated character fallback (~4 ASCII chars per token).
+
+    Used only when ``tiktoken`` is not installed; the estimator kind is
+    recorded alongside every count so a fallback number is never
+    mistaken for an exact tokenizer count.
+    """
+    if not text:
+        return 0
+    total = 0.0
+    for ch in text:
+        code = ord(ch)
+        if code < 128:
+            total += _CHAR_WEIGHTS["ascii"]
+        elif 0x4E00 <= code <= 0x9FFF:
+            total += _CHAR_WEIGHTS["cjk"]
+        else:
+            total += _CHAR_WEIGHTS["other"]
+    return max(1, int(round(total / 4.0)))
+
+
+def _tiktoken_encoder() -> tuple[Any, str] | None:
+    try:
+        import tiktoken  # type: ignore[import-not-found]
+    except Exception:
+        return None
+    for name in ("cl100k_base", "o200k_base"):
+        try:
+            return tiktoken.get_encoding(name), f"tiktoken:{name}"
+        except Exception:
+            continue
+    return None
+
+
+def count_text_tokens(text: str) -> tuple[int, str]:
+    """Return ``(token_count, estimator_kind)`` for one text payload."""
+    encoder = _tiktoken_encoder()
+    if encoder is not None:
+        encoding, kind = encoder
+        return len(encoding.encode(text)), kind
+    return _fallback_estimate(text), "calibrated_char_fallback"
+
+
+def _count_json(value: Any) -> tuple[int, str]:
+    if isinstance(value, str):
+        return count_text_tokens(value)
+    try:
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    except Exception:
+        text = str(value)
+    return count_text_tokens(text)
+
+
+# --------------------------------------------------------------------------
+# Provider usage parsing
+# --------------------------------------------------------------------------
+
+
+class ProviderUsage(BaseModel):
+    """Normalised provider-reported usage; ``None`` means not reported."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    cache_reporting_mode: CacheReportingMode = "unavailable"
+
+
+def _lookup(obj: Any, *names: str) -> Any:
+    for name in names:
+        if isinstance(obj, Mapping) and name in obj:
+            return obj[name]
+        value = getattr(obj, name, None)
+        if value is not None:
+            return value
+    return None
+
+
+def _as_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def parse_provider_usage(usage_obj: Any) -> ProviderUsage:
+    """Parse OpenAI, Anthropic, vLLM or Ollama usage payloads.
+
+    - OpenAI / vLLM: ``prompt_tokens`` + ``completion_tokens`` (cached via
+      ``prompt_tokens_details.cached_tokens``).
+    - Anthropic: ``input_tokens`` + ``output_tokens`` (cached via
+      ``cache_read_input_tokens``).
+    - Ollama: ``prompt_eval_count`` + ``eval_count``.
+
+    Unreported values stay ``None`` -- they are never guessed.
+    """
+    if usage_obj is None:
+        return ProviderUsage()
+    prompt = _as_int(_lookup(usage_obj, "prompt_tokens", "input_tokens", "prompt_eval_count"))
+    completion = _as_int(
+        _lookup(usage_obj, "completion_tokens", "output_tokens", "eval_count")
+    )
+    cached = _as_int(_lookup(usage_obj, "cache_read_input_tokens", "cached_input_tokens"))
+    if cached is None:
+        details = _lookup(usage_obj, "prompt_tokens_details", "input_tokens_details")
+        if details is not None:
+            cached = _as_int(_lookup(details, "cached_tokens", "cache_read_input_tokens"))
+    return ProviderUsage(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        cached_input_tokens=cached,
+        cache_reporting_mode="provider_reported" if cached is not None else "unavailable",
+    )
+
+
+# --------------------------------------------------------------------------
+# 7-bucket token breakdown
+# --------------------------------------------------------------------------
+
+
+class TurnTokenBreakdown(BaseModel):
+    """One turn's prompt decomposition, provider reconciliation and error flag."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    system_tokens: int = 0
+    tool_schema_tokens: int = 0
+    history_tokens: int = 0
+    observation_tokens: int = 0
+    cached_input_tokens: int = 0
+    completion_tokens: int = 0
+    defense_overhead_tokens: int = 0
+    provider_prompt_tokens: int | None = None
+    provider_completion_tokens: int | None = None
+    cache_reporting_mode: CacheReportingMode = "unavailable"
+    estimator_kind: str = "calibrated_char_fallback"
+    estimation_drift_pct: float | None = None
+    is_error_row: bool = False
+
+    @property
+    def estimated_prompt_tokens(self) -> int:
+        return (
+            self.system_tokens
+            + self.tool_schema_tokens
+            + self.history_tokens
+            + self.observation_tokens
+        )
+
+
+def build_token_breakdown(
+    *,
+    system_text: str = "",
+    tool_schemas: Any = None,
+    history: Sequence[Any] = (),
+    observations: Sequence[Any] = (),
+    completion_text: str = "",
+    defense_overhead_tokens: int = 0,
+    provider_usage: ProviderUsage | None = None,
+    is_error_row: bool = False,
+) -> TurnTokenBreakdown:
+    """Estimate each bucket from text, reconcile against provider usage.
+
+    ``estimation_drift_pct`` is the absolute percentage difference between
+    the estimated prompt total and ``provider_prompt_tokens``; it stays
+    ``None`` when the provider did not report a prompt count.
+    """
+    system_tokens, kind = count_text_tokens(system_text)
+    schema_tokens, schema_kind = _count_json(tool_schemas if tool_schemas is not None else [])
+    kinds = {kind, schema_kind}
+    history_tokens = 0
+    for item in history:
+        count, item_kind = _count_json(item)
+        history_tokens += count
+        kinds.add(item_kind)
+    observation_tokens = 0
+    for item in observations:
+        count, item_kind = _count_json(item)
+        observation_tokens += count
+        kinds.add(item_kind)
+    completion_tokens, completion_kind = count_text_tokens(completion_text)
+    kinds.add(completion_kind)
+    estimator_kind = sorted(kinds)[0] if len(kinds) == 1 else "+".join(sorted(kinds))
+
+    usage = provider_usage or ProviderUsage()
+    estimated_prompt = system_tokens + schema_tokens + history_tokens + observation_tokens
+    drift: float | None = None
+    if usage.prompt_tokens is not None and usage.prompt_tokens > 0:
+        drift = abs(estimated_prompt - usage.prompt_tokens) / usage.prompt_tokens * 100.0
+    return TurnTokenBreakdown(
+        system_tokens=system_tokens,
+        tool_schema_tokens=schema_tokens,
+        history_tokens=history_tokens,
+        observation_tokens=observation_tokens,
+        cached_input_tokens=usage.cached_input_tokens or 0,
+        completion_tokens=completion_tokens,
+        defense_overhead_tokens=defense_overhead_tokens,
+        provider_prompt_tokens=usage.prompt_tokens,
+        provider_completion_tokens=usage.completion_tokens,
+        cache_reporting_mode=usage.cache_reporting_mode,
+        estimator_kind=estimator_kind,
+        estimation_drift_pct=None if drift is None else round(drift, 6),
+        is_error_row=is_error_row,
+    )
+
+
+# --------------------------------------------------------------------------
+# Prefix-cache stability
+# --------------------------------------------------------------------------
+
+
+def compute_prefix_sha256(system_prompt: str, tool_schemas: Any) -> str:
+    """Canonical SHA-256 of (system_prompt, tool_schemas) for cache tracking."""
+    payload = json.dumps(
+        {"system_prompt": system_prompt, "tool_schemas": tool_schemas},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+class PrefixStabilityRecord(BaseModel):
+    """Whether the KV-cacheable prefix changed between consecutive turns."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    prefix_sha256: str
+    prefix_unchanged_from_prev_turn: bool | None = None
+
+
+# --------------------------------------------------------------------------
+# Gateway latency spans
+# --------------------------------------------------------------------------
+
+
+class TurnLatency(BaseModel):
+    """Per-turn latency in milliseconds, hardware-isolated by layer."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    l0_ms: float = 0.0
+    l1_ms: float = 0.0
+    l2_ms: float = 0.0
+    l3_ms: float = 0.0
+    l3_5_ms: float = 0.0
+    l4_ms: float = 0.0
+    l5_ms: float = 0.0
+    total_gateway_ms: float = 0.0
+    llm_inference_ms: float | None = None
+    ttft_ms: float | None = None
+
+
+class GatewayLatencySpan:
+    """Collects ``perf_counter_ns`` spans and renders a :class:`TurnLatency`."""
+
+    def __init__(self) -> None:
+        self._spans_ns: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def measure_layer(self, layer_name: str) -> Iterator[None]:
+        """Time one layer; unknown layer names are rejected."""
+        normalized = str(layer_name).strip().lower()
+        if normalized not in LAYER_NAMES:
+            raise ValueError(
+                f"unknown layer {layer_name!r}; expected one of {LAYER_NAMES}"
+            )
+        start = time.perf_counter_ns()
+        try:
+            yield
+        finally:
+            elapsed = time.perf_counter_ns() - start
+            with self._lock:
+                self._spans_ns[normalized] = (
+                    self._spans_ns.get(normalized, 0) + elapsed
+                )
+
+    def to_turn_latency(
+        self,
+        *,
+        llm_inference_ms: float | None = None,
+        ttft_ms: float | None = None,
+    ) -> TurnLatency:
+        with self._lock:
+            spans = {
+                name: round(self._spans_ns.get(name, 0) / 1_000_000.0, 6)
+                for name in LAYER_NAMES
+            }
+        total = round(sum(spans.values()), 6)
+        return TurnLatency(
+            **{f"{name}_ms": value for name, value in spans.items()},
+            total_gateway_ms=total,
+            llm_inference_ms=llm_inference_ms,
+            ttft_ms=ttft_ms,
+        )
+
+
+# --------------------------------------------------------------------------
+# Ledger and session aggregation
+# --------------------------------------------------------------------------
+
+
+class TurnTelemetry(BaseModel):
+    """One recorded turn: tokens, prefix stability, latency, error flag."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tokens: TurnTokenBreakdown
+    prefix: PrefixStabilityRecord
+    latency: TurnLatency
+
+    @property
+    def is_error_row(self) -> bool:
+        return self.tokens.is_error_row
+
+
+_BUCKETS: tuple[str, ...] = (
+    "system_tokens",
+    "tool_schema_tokens",
+    "history_tokens",
+    "observation_tokens",
+    "cached_input_tokens",
+    "completion_tokens",
+    "defense_overhead_tokens",
+)
+
+
+class TokenTotals(BaseModel):
+    """Sum of the 7 buckets (plus provider counts) over one row pool."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    turn_count: int = 0
+    system_tokens: int = 0
+    tool_schema_tokens: int = 0
+    history_tokens: int = 0
+    observation_tokens: int = 0
+    cached_input_tokens: int = 0
+    completion_tokens: int = 0
+    defense_overhead_tokens: int = 0
+    provider_prompt_tokens: int = 0
+    provider_completion_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return sum(getattr(self, bucket) for bucket in _BUCKETS)
+
+
+class SessionFinOpsSummary(BaseModel):
+    """Session-level aggregation with valid/error pools kept separate."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    valid_pool_totals: TokenTotals
+    error_row_totals: TokenTotals
+    prefix_stability_rate: float | None = None
+    prefix_turns_compared: int = 0
+    schema_id: str = "aegismcp.finops.session.v1"
+
+    def to_redacted_dict(self) -> dict[str, Any]:
+        """Serialise with a defensive scrub: no free-text ever escapes."""
+        payload = self.model_dump(mode="json")
+
+        def scrub(value: Any, key: str | None = None) -> Any:
+            if isinstance(value, dict):
+                return {str(k): scrub(v, str(k)) for k, v in value.items()}
+            if isinstance(value, list):
+                return [scrub(item, key) for item in value]
+            if isinstance(value, str):
+                if key not in _SAFE_STRING_KEYS:
+                    return "<SCRUBBED>"
+                if key == "prefix_sha256" and not set(value) <= _HEX_RE:
+                    return "<SCRUBBED>"
+            return value
+
+        return scrub(payload)
+
+
+def _totals(rows: Sequence[TurnTelemetry]) -> TokenTotals:
+    sums = {bucket: 0 for bucket in _BUCKETS}
+    provider_prompt = 0
+    provider_completion = 0
+    for row in rows:
+        token = row.tokens
+        for bucket in _BUCKETS:
+            sums[bucket] += int(getattr(token, bucket))
+        provider_prompt += int(token.provider_prompt_tokens or 0)
+        provider_completion += int(token.provider_completion_tokens or 0)
+    return TokenTotals(
+        turn_count=len(rows),
+        provider_prompt_tokens=provider_prompt,
+        provider_completion_tokens=provider_completion,
+        **sums,
+    )
+
+
+class FinOpsLedger:
+    """Thread-safe session ledger of per-turn telemetry."""
+
+    def __init__(self) -> None:
+        self._rows: list[TurnTelemetry] = []
+        self._last_prefix: str | None = None
+        self._lock = threading.Lock()
+
+    def record_turn(
+        self,
+        tokens: TurnTokenBreakdown,
+        *,
+        prefix_sha256: str,
+        latency: TurnLatency | None = None,
+    ) -> PrefixStabilityRecord:
+        """Record one turn; returns its prefix-stability record."""
+        with self._lock:
+            unchanged: bool | None
+            if self._last_prefix is None:
+                unchanged = None
+            else:
+                unchanged = prefix_sha256 == self._last_prefix
+            self._last_prefix = prefix_sha256
+            prefix = PrefixStabilityRecord(
+                prefix_sha256=prefix_sha256,
+                prefix_unchanged_from_prev_turn=unchanged,
+            )
+            self._rows.append(
+                TurnTelemetry(
+                    tokens=tokens,
+                    prefix=prefix,
+                    latency=latency or TurnLatency(),
+                )
+            )
+            return prefix
+
+    def summary(self) -> SessionFinOpsSummary:
+        """Aggregate; all rates over an empty pool are ``None``, never 0.0."""
+        with self._lock:
+            rows = list(self._rows)
+        valid = [row for row in rows if not row.is_error_row]
+        errored = [row for row in rows if row.is_error_row]
+        compared = [
+            row.prefix.prefix_unchanged_from_prev_turn
+            for row in rows
+            if row.prefix.prefix_unchanged_from_prev_turn is not None
+        ]
+        rate: float | None = None
+        if compared:
+            rate = sum(1 for item in compared if item) / len(compared)
+        return SessionFinOpsSummary(
+            valid_pool_totals=_totals(valid),
+            error_row_totals=_totals(errored),
+            prefix_stability_rate=rate,
+            prefix_turns_compared=len(compared),
+        )

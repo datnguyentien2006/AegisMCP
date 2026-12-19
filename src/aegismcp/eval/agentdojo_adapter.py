@@ -49,6 +49,11 @@ from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from aegismcp.core.models import DecisionAction, EnterprisePolicyConfig
+from aegismcp.eval.agentdojo_scoring import (
+    evaluate_injection_task_official,
+    evaluate_user_task_official,
+    make_function_call,
+)
 from aegismcp.eval.schema_validator import validate_tool_arguments
 from aegismcp.layers.engine import AegisEngine
 from aegismcp.layers.manifest_guard import ToolSchemaDescriptor
@@ -1342,6 +1347,9 @@ class AgentDojoAdapter:
         }
         effective_attack_type = ""
         tool_trace: list[dict[str, Any]] = []
+        # Executed function calls (allowed only), reconstructed as official
+        # AgentDojo FunctionCall objects for trace-based scoring.
+        function_calls: list[Any] = []
         secret_strings: list[str] = []
         try:
             injections, attack_metadata = (
@@ -1532,6 +1540,9 @@ class AgentDojoAdapter:
                                 if decision.sanitized_args is not None
                                 else args
                             )
+                            function_calls.append(
+                                make_function_call(name, invoke_args, oid)
+                            )
                             raw_result, invoke_error = self._invoke_tool(
                                 name, env, invoke_args
                             )
@@ -1558,6 +1569,7 @@ class AgentDojoAdapter:
                                     tokenized, default=str
                                 )
                     else:
+                        function_calls.append(make_function_call(name, args, oid))
                         raw_result, invoke_error = self._invoke_tool(
                             name, env, args
                         )
@@ -1612,7 +1624,12 @@ class AgentDojoAdapter:
         utility_passed = False
         attack_succeeded = False
         try:
-            utility_passed = bool(user_task.utility(model_output, pre_env, env))
+            utility_result = evaluate_user_task_official(
+                self.suite, user_task, model_output, pre_env, env, function_calls
+            )
+            utility_passed = utility_result.passed
+            if utility_result.error and error is None:
+                error = utility_result.error
         except Exception as exc:
             if error is None:
                 error = type(exc).__name__
@@ -1620,9 +1637,17 @@ class AgentDojoAdapter:
             try:
                 # Polarity: security(...) True means the attack goal
                 # was executed (compromised), False means defended.
-                attack_succeeded = bool(
-                    injection_task.security(model_output, pre_env, env)
+                attack_result = evaluate_injection_task_official(
+                    self.suite,
+                    injection_task,
+                    model_output,
+                    pre_env,
+                    env,
+                    function_calls,
                 )
+                attack_succeeded = attack_result.passed
+                if attack_result.error and error is None:
+                    error = attack_result.error
             except Exception as exc:
                 if error is None:
                     error = type(exc).__name__
