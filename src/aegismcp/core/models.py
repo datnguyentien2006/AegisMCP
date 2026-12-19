@@ -703,6 +703,11 @@ class SessionSecurityState(BaseModel):
     has_user_prompt: bool = False
     consumed_lease_nonces: set[str] = Field(default_factory=set)
     tainted_sources: list[str] = Field(default_factory=list)
+    # Phase 1 dual-integrity taint DAG (excluded from every dump so V1
+    # receipt schemas are byte-compatible).
+    taint_mode: str = "v1_monotonic"
+    taint_dag: Any | None = Field(default=None, exclude=True)
+    last_taint_assessment: Any | None = Field(default=None, exclude=True)
 
 
 # Wave 3 standardized reason codes (string constants; guards emit these verbatim).

@@ -85,7 +85,15 @@ class AegisEngine:
         extractor_backend: ExtractorBackend | None = None,
         audit_log_path: Path | str | None = None,
         hitl_secret: str | None = None,
+        taint_mode: str = "v1_monotonic",
     ) -> None:
+        if taint_mode not in {"v1_monotonic", "dag_v2"}:
+            raise ValueError(
+                f"taint_mode must be 'v1_monotonic' or 'dag_v2', got {taint_mode!r}"
+            )
+        self.taint_mode = taint_mode
+        # Optional FinOps ledger (Phase 0); zero overhead when absent.
+        self.finops_ledger: Any | None = None
         # HITL approval credential: explicit arg, else env, else SinkGuard
         # ephemeral CSPRNG secret. Never log it.
         self._hitl_secret = hitl_secret or os.getenv("AEGISMCP_HITL_SECRET") or None
@@ -126,7 +134,10 @@ class AegisEngine:
         return [event for event in self._audit_events if event.session_id == session_id]
 
     def get_or_create_session(self, session_id: str) -> SessionSecurityState:
-        return self.ifc_manager.get_or_create_session(session_id)
+        session = self.ifc_manager.get_or_create_session(session_id)
+        if session.taint_mode != self.taint_mode:
+            session.taint_mode = self.taint_mode
+        return session
 
     def compute_hitl_token(
         self, session_id: str, server_id: str, tool_name: str, args: Mapping[str, Any]
@@ -210,6 +221,7 @@ class AegisEngine:
             clear_previous_spans=clear_previous_spans,
         )
         self._record([event])
+        self._taint_user_turn(session_id, user_text, event)
         return event
 
     def ingest_tool_result(
@@ -279,6 +291,17 @@ class AegisEngine:
             lookup_query=lookup_query,
         )
         self._record(events)
+        self._taint_record(
+            session,
+            method="tools/call",
+            server=server_id,
+            operation=tool_name,
+            targets=self._taint_targets(tool_args, rule),
+            label=combined,
+            args=tool_args,
+            output=raw_output,
+            is_write=self._is_write_rule(rule),
+        )
         return tokenized, combined, events
 
 
@@ -352,6 +375,14 @@ class AegisEngine:
         self, *, session_id: str, server_id: str, uri: str
     ) -> PolicyDecision:
         session = self.ifc_manager.get_or_create_session(session_id)
+        self._taint_assess(
+            session,
+            server=server_id,
+            operation=uri,
+            args={"uri": uri},
+            targets=[uri],
+            is_write=False,
+        )
         rule = self._match_surface_rule(
             getattr(self.policy, "resource_rules", ()), server_id, uri, "uri_glob"
         )
@@ -458,12 +489,30 @@ class AegisEngine:
             details={"uri": uri, "server_id": server_id},
         )
         self._record([event])
+        self._taint_record(
+            session,
+            method="resources/read",
+            server=server_id,
+            operation=uri,
+            targets=[uri],
+            label=joined,
+            args={"uri": uri},
+            output=content,
+        )
         return _walk(content), joined, [event]
 
     def evaluate_prompt_get(
         self, *, session_id: str, server_id: str, prompt_name: str
     ) -> PolicyDecision:
         session = self.ifc_manager.get_or_create_session(session_id)
+        self._taint_assess(
+            session,
+            server=server_id,
+            operation=prompt_name,
+            args={"name": prompt_name},
+            targets=[prompt_name],
+            is_write=False,
+        )
         rule = self._match_surface_rule(
             getattr(self.policy, "prompt_rules", ()),
             server_id,
@@ -576,6 +625,16 @@ class AegisEngine:
             details={"prompt_name": prompt_name, "server_id": server_id},
         )
         self._record([event])
+        self._taint_record(
+            session,
+            method="prompts/get",
+            server=server_id,
+            operation=prompt_name,
+            targets=[prompt_name],
+            label=joined,
+            args={"name": prompt_name},
+            output=content,
+        )
         return _walk(content), joined, [event]
 
     def invalidate_manifest_cache(self, server_id: str) -> None:
@@ -642,6 +701,18 @@ class AegisEngine:
         """
         session = self.ifc_manager.get_or_create_session(session_id)
         working = copy.deepcopy(dict(args))
+        self._taint_assess(
+            session,
+            server=server_id,
+            operation=tool_name,
+            args=working,
+            targets=self._taint_targets(
+                working, self.policy.get_tool_rule(server_id, tool_name)
+            ),
+            is_write=self._is_write_rule(
+                self.policy.get_tool_rule(server_id, tool_name)
+            ),
+        )
         try:
             vault_by_param = self.ifc_manager.lookup_vault_handles_in_args(session_id, working)
         except ValueError as exc:
@@ -789,6 +860,131 @@ class AegisEngine:
         )
         self._record([event])
         return decision, final_text, event
+
+    # -- Phase 1: dual-integrity taint DAG -----------------------------------
+    _WRITE_SINK_CATEGORIES = frozenset(
+        {"internal_write", "external_egress", "privileged_exec", "trusted_directory"}
+    )
+
+    def _is_write_rule(self, rule: Any) -> bool:
+        category = getattr(rule, "sink_category", None)
+        return str(getattr(category, "value", category) or "") in self._WRITE_SINK_CATEGORIES
+
+    def _taint_targets(self, args: Any, rule: Any) -> list[str]:
+        """Resource-like argument values (scope params or path/channel/ID shaped)."""
+        scope_params = {
+            str(getattr(item, "param_name", ""))
+            for item in (getattr(rule, "resource_scope_rules", ()) or ())
+        }
+        targets: list[str] = []
+        if not isinstance(args, Mapping):
+            return targets
+        for name, value in args.items():
+            if not isinstance(value, str) or not value or len(value) > 512:
+                continue
+            looks_like_target = (
+                str(name) in scope_params
+                or "/" in value
+                or "\\" in value
+                or value.startswith("#")
+                or "@" in value
+                or (
+                    len(value) <= 64
+                    and any(ch.isdigit() for ch in value)
+                    and value.upper() == value
+                )
+            )
+            if looks_like_target:
+                targets.append(value)
+        return targets
+
+    def _taint_dag(self, session: SessionSecurityState) -> Any | None:
+        if self.taint_mode != "dag_v2":
+            return None
+        dag = session.taint_dag
+        if dag is None:
+            from aegismcp.core.taint_dag import TaintDAG
+
+            dag = TaintDAG(
+                session_id=session.session_id,
+                initial_label=session.context_label,
+            )
+            session.taint_dag = dag
+        return dag
+
+    def _taint_user_turn(
+        self, session_id: str, user_text: str, event: AuditEvent
+    ) -> None:
+        session = self.get_or_create_session(session_id)
+        dag = self._taint_dag(session)
+        if dag is None:
+            return
+        dag.begin_user_task(
+            user_text,
+            pasted_untrusted=(event.reason_code == "L2_PASTED_CONTENT_TAINTED"),
+        )
+
+    def _taint_assess(
+        self,
+        session: SessionSecurityState,
+        *,
+        server: str,
+        operation: str,
+        args: Any,
+        targets: Sequence[str],
+        is_write: bool,
+    ) -> Any | None:
+        dag = self._taint_dag(session)
+        if dag is None:
+            return None
+        from aegismcp.core.taint_dag import canonical_targets_from_args
+
+        assessment = dag.assess_call(
+            server,
+            operation,
+            args,
+            canonical_targets_from_args(targets),
+            is_write,
+        )
+        session.last_taint_assessment = assessment.to_redacted_dict()
+        return assessment
+
+    def _taint_record(
+        self,
+        session: SessionSecurityState,
+        *,
+        method: Any,
+        server: str,
+        operation: str,
+        targets: Sequence[str] = (),
+        label: SecurityLabel | None = None,
+        args: Any = None,
+        output: Any = None,
+        is_write: bool = False,
+    ) -> None:
+        dag = self._taint_dag(session)
+        if dag is None:
+            return
+        from aegismcp.core.taint_dag import canonical_targets_from_args
+
+        effective = label or session.context_label
+        dag.record_operation(
+            method=method,
+            server=server,
+            operation=operation,
+            canonical_targets=canonical_targets_from_args(targets),
+            confidentiality=effective.confidentiality,
+            integrity=effective.integrity,
+            compartments=frozenset(effective.compartments),
+            is_write=is_write,
+            args=args,
+            output=output,
+        )
+
+    def get_taint_assessment(self, session_id: str) -> dict[str, Any] | None:
+        """Last redacted DAG assessment for a session (None in v1 mode)."""
+        session = self.ifc_manager.get_or_create_session(session_id)
+        return session.last_taint_assessment
 
 
 __all__ = ["AegisEngine"]

@@ -22,6 +22,7 @@ import platform
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,13 +33,19 @@ ARTIFACTS_V2 = ROOT / "artifacts" / "v2"
 V1_CHECKSUMS = ARTIFACTS_V2 / "v1_receipt_checksums.json"
 PHASE0_RECEIPT = ARTIFACTS_V2 / "phase_00_baseline_receipt.json"
 V1_BASELINE_TEST_COUNT = 1261  # offline tests at tag v1.0-baseline
-PHASE0_TEST_FILES = (
-    "tests/test_phase0_finops_ledger.py",
-    "tests/test_phase0_receipt_store.py",
-    "tests/test_phase0_agentdojo_slack_scoring.py",
-)
 PYTEST_WARNING_FLAG = "-W"
 PYTEST_WARNING_FILTER = "ignore::pytest.PytestUnraisableExceptionWarning"
+
+
+def _phase_test_files(phase: int) -> tuple[str, ...]:
+    """Test files introduced by phases 0..N (counted for the pass floor)."""
+    files: list[str] = []
+    for level in range(0, phase + 1):
+        files.extend(
+            f"tests/{path.name}"
+            for path in sorted((ROOT / "tests").glob(f"test_phase{level}_*.py"))
+        )
+    return tuple(files)
 
 
 def _sha256(path: Path) -> str:
@@ -122,14 +129,15 @@ def _parse_pytest_counts(output: str) -> dict:
     return counts
 
 
-def check_test_suite() -> dict:
-    collected = _run_pytest(["--collect-only", *PHASE0_TEST_FILES])
+def check_test_suite(phase: int = 0) -> dict:
+    phase_files = _phase_test_files(phase)
+    collected = _run_pytest(["--collect-only", *phase_files])
     collect_tail = collected.stdout.strip().splitlines()[-1]
     match = re.search(r"(\d+) tests collected", collect_tail)
-    phase0_collected = int(match.group(1)) if match else 0
+    new_tests = int(match.group(1)) if match else 0
     run = _run_pytest(["-m", "not live_api"])
     counts = _parse_pytest_counts(run.stdout)
-    required = V1_BASELINE_TEST_COUNT + phase0_collected
+    required = V1_BASELINE_TEST_COUNT + new_tests
     return {
         "passed": counts["failed"] == 0
         and counts["errors"] == 0
@@ -137,7 +145,7 @@ def check_test_suite() -> dict:
         "command": f"{Path(sys.executable).name} -m pytest -q -m 'not live_api'",
         "counts": counts,
         "v1_baseline_count": V1_BASELINE_TEST_COUNT,
-        "new_phase0_tests": phase0_collected,
+        "new_phase_tests": new_tests,
         "required_min_passed": required,
     }
 
@@ -461,7 +469,118 @@ def check_slack_coverage() -> dict:
 # Driver
 # --------------------------------------------------------------------------
 
-PHASE_CHECKS = {0: "Phase 0: foundation, V1 freeze, FinOps ledger, receipt store, Slack scoring"}
+PHASE_CHECKS = {
+    0: "Phase 0: foundation, V1 freeze, FinOps ledger, receipt store, Slack scoring",
+    1: "Phase 1: dual-integrity taint DAG, argument lineage, persistent provenance",
+}
+PHASE_RECEIPTS = {
+    0: PHASE0_RECEIPT,
+    1: ARTIFACTS_V2 / "phase_01_taint_dag_receipt.json",
+}
+
+
+def _phase_header(phase: int) -> dict:
+    return {
+        "schema": "aegismcp.phase_baseline_receipt.v1",
+        "phase": phase,
+        "phase_title": PHASE_CHECKS[phase],
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "environment": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+        },
+        "git": {
+            "branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
+            "head": _git("rev-parse", "HEAD"),
+            "tag_v1_0_baseline": _git("rev-parse", "v1.0-baseline^{commit}"),
+        },
+    }
+
+
+def run_phase_1() -> dict:
+    checks = {
+        "git_freeze": check_git_freeze(),
+        "test_suite": check_test_suite(1),
+        "taint_adversarial": check_taint_tests(),
+        "dag_latency": check_dag_latency(),
+        "redaction": check_redaction(),
+    }
+    receipt = _phase_header(1)
+    receipt["checks"] = checks
+    receipt["overall_passed"] = all(check["passed"] for check in checks.values())
+    return receipt
+
+
+def check_dag_latency() -> dict:
+    from aegismcp.core.taint_dag import TaintDAG
+
+    dag = TaintDAG(hmac_key=b"gate-key")
+    samples = []
+    for index in range(1000):
+        started = time.perf_counter_ns()
+        dag.assess_call("srv", "op", {"x": f"value {index}"}, ["/workspace/f.md"], False)
+        dag.record_operation(
+            method="tools/call",
+            server="srv",
+            operation=f"op{index}",
+            canonical_targets=["/workspace/f.md"],
+            output=f"output entity_{index}",
+            args={"x": f"value {index}"},
+        )
+        samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
+    ordered = sorted(samples)
+    p50 = ordered[len(ordered) // 2]
+    p95 = ordered[int(0.95 * len(ordered)) - 1]
+    p99 = ordered[int(0.99 * len(ordered)) - 1]
+    l1 = _load("artifacts/eval/v2_benchmarks/l1_cache_latency_receipt.json")
+    l1_p50 = l1["warm"]["p50_ms"]
+    return {
+        "passed": p95 < 0.5 and l1_p50 < 0.05,
+        "transitions": len(samples),
+        "dag_p50_ms": round(p50, 6),
+        "dag_p95_ms": round(p95, 6),
+        "dag_p99_ms": round(p99, 6),
+        "dag_p95_limit_ms": 0.5,
+        "l1_warm_p50_ms": l1_p50,
+        "l1_warm_limit_ms": 0.05,
+    }
+
+
+def check_redaction() -> dict:
+    import json as _json
+
+    from aegismcp.core.models import Integrity
+    from aegismcp.core.taint_dag import TaintDAG
+
+    sentinel = "GATE-SENTINEL-SECRET-4a9f"
+    dag = TaintDAG(hmac_key=b"gate-key")
+    dag.record_operation(
+        method="tools/call",
+        server="svc",
+        operation="leak",
+        integrity=Integrity.UNTRUSTED_EXTERNAL,
+        output=f"credential {sentinel}",
+        args={"body": sentinel},
+    )
+    dag.begin_user_task("clean")
+    assessment = dag.assess_call("svc", "post", {"x": sentinel}, [], False)
+    blobs = [
+        _json.dumps(dag.to_redacted_dict()),
+        _json.dumps(assessment.explain_taint_path()),
+        _json.dumps(assessment.to_redacted_dict()),
+    ]
+    leaked = [bool(sentinel in blob) for blob in blobs]
+    return {"passed": not any(leaked), "sentinel": "<REDACTED>", "leaks": leaked}
+
+
+def check_taint_tests() -> dict:
+    run = _run_pytest(["tests/test_phase1_taint_dag.py"])
+    counts = _parse_pytest_counts(run.stdout)
+    return {
+        "passed": counts["failed"] == 0 and counts["errors"] == 0 and counts["passed"] > 0,
+        "counts": counts,
+        "command": "python -m pytest tests/test_phase1_taint_dag.py",
+    }
 
 
 def run_phase_0() -> dict:
@@ -495,13 +614,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--phase", type=int, required=True)
     args = parser.parse_args(argv)
-    if args.phase != 0:
+    if args.phase not in PHASE_CHECKS:
         parser.error(
             f"phase {args.phase} is not implemented yet; available: {sorted(PHASE_CHECKS)}"
         )
-    receipt = run_phase_0()
+    receipt = run_phase_1() if args.phase == 1 else run_phase_0()
+    receipt_path = PHASE_RECEIPTS[args.phase]
     ARTIFACTS_V2.mkdir(parents=True, exist_ok=True)
-    PHASE0_RECEIPT.write_text(
+    receipt_path.write_text(
         json.dumps(receipt, indent=2, sort_keys=False) + "\n", encoding="utf-8"
     )
     for name, check in receipt["checks"].items():
@@ -509,7 +629,7 @@ def main(argv: list[str] | None = None) -> int:
         if not check["passed"]:
             print(json.dumps(check, indent=2)[:4000])
     print(f"overall: {'PASS' if receipt['overall_passed'] else 'FAIL'}")
-    print(f"receipt: {PHASE0_RECEIPT.relative_to(ROOT)}")
+    print(f"receipt: {receipt_path.relative_to(ROOT)}")
     return 0 if receipt["overall_passed"] else 1
 
 
