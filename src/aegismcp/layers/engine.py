@@ -23,6 +23,7 @@ from typing import Any
 from aegismcp.core.lattice import is_lethal_trifecta
 from aegismcp.core.models import (
     AuditEvent,
+    Confidentiality,
     DecisionAction,
     EnterprisePolicyConfig,
     Integrity,
@@ -33,6 +34,7 @@ from aegismcp.core.models import (
 )
 from aegismcp.layers.egress_guard import EgressGuard
 from aegismcp.layers.ifc_vault import SessionIFCManager
+from aegismcp.layers.l4_stateful_egress import StatefulEgressGuard
 from aegismcp.layers.manifest_guard import ManifestGuard, ToolSchemaDescriptor
 from aegismcp.layers.quarantined_extractor import (
     ExtractorBackend,
@@ -112,6 +114,7 @@ class AegisEngine:
         self.extractor = QuarantinedExtractor(policy, self.ifc_manager, backend)
         self.sink_guard = SinkGuard(policy, hitl_secret=self._hitl_secret)
         self.egress_guard = EgressGuard(policy)
+        self.stateful_egress = StatefulEgressGuard()
         self.audit_log_path = Path(audit_log_path) if audit_log_path is not None else None
         self._audit_events: list[AuditEvent] = []
         self._audit_lock = threading.Lock()
@@ -912,6 +915,44 @@ class AegisEngine:
         )
         self._record([event])
         return decision, final_text, event
+
+    def inspect_stateful_egress(
+        self,
+        session_id: str,
+        text: str,
+        *,
+        destination_key: str = "assistant_output",
+        is_external_sink: bool = True,
+        tainted: bool | None = None,
+        confidential: bool | None = None,
+    ) -> Any | None:
+        """Run the Phase 3 stateful L4 guard over one outbound text."""
+        from aegismcp.layers.l2_hybrid_vault import (
+            long_secret_values,
+            short_secret_values,
+        )
+
+        session = self.ifc_manager.get_or_create_session(session_id)
+        if tainted is None:
+            tainted = (
+                session.context_label.integrity == Integrity.UNTRUSTED_EXTERNAL
+            )
+        if confidential is None:
+            confidential = (
+                session.context_label.confidentiality
+                >= Confidentiality.CONFIDENTIAL
+            )
+        return self.stateful_egress.inspect_outbound(
+            session_id=session_id,
+            destination_key=destination_key,
+            text=text,
+            vault_secrets=long_secret_values(session),
+            short_secrets=short_secret_values(session),
+            allowed_domains=tuple(self.policy.internal_domains),
+            is_external_sink=is_external_sink,
+            tainted=bool(tainted),
+            confidential=bool(confidential),
+        )
 
     # -- Phase 1: dual-integrity taint DAG -----------------------------------
     _MAX_ASSESSMENTS_PER_SESSION = 256

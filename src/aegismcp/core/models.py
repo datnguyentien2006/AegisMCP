@@ -419,6 +419,27 @@ class BudgetedLeasePolicy(BaseModel):
     scope_bind_fields: tuple[str, ...] = ()
 
 
+class DataClassificationRule(BaseModel):
+    """Field-guided classification for hybrid (short-secret/PII) vaulting.
+
+    Only explicitly classified field names are touched, so ordinary business
+    integers (invoice numbers, years, amounts) are never surrogate-replaced.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    field_pattern: str
+    mode: Literal[
+        "short_secret_numeric",
+        "pii_email",
+        "pii_identifier",
+        "pii_numeric_int",
+        "pii_numeric_float",
+    ]
+    server_id: str = "*"
+    tool_name: str = "*"
+
+
 class ToolPolicyRule(BaseModel):
     """Policy rule governing one tool's outputs and sink constraints."""
 
@@ -636,6 +657,7 @@ class EnterprisePolicyConfig(BaseModel):
     policy_sha256: str | None = None
     draft_source_manifest_sha256: str | None = None
     taint_mode: Literal["v1_monotonic", "dag_v2"] | None = None
+    data_classification: tuple[DataClassificationRule, ...] = ()
 
     @property
     def effective_taint_mode(self) -> Literal["v1_monotonic", "dag_v2"]:
