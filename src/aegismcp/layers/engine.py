@@ -711,7 +711,7 @@ class AegisEngine:
         """
         session = self.ifc_manager.get_or_create_session(session_id)
         working = copy.deepcopy(dict(args))
-        self._taint_assess(
+        assessment = self._taint_assess(
             session,
             server=server_id,
             operation=tool_name,
@@ -723,6 +723,13 @@ class AegisEngine:
                 self.policy.get_tool_rule(server_id, tool_name)
             ),
             call_id=call_id,
+        )
+        progressive = self._progressive_assess(
+            session,
+            server_id=server_id,
+            tool_name=tool_name,
+            args=working,
+            assessment=assessment,
         )
         try:
             vault_by_param = self.ifc_manager.lookup_vault_handles_in_args(session_id, working)
@@ -760,8 +767,42 @@ class AegisEngine:
             vault_entries_by_param=vault_by_param,
             declassified_values=declassified_values,
             hitl_approval_token=hitl_approval_token,
+            suppress_taint_hitl=bool(
+                progressive is not None and progressive.action == "auto_allow"
+            ),
         )
         self._record([event])
+        if progressive is not None:
+            if progressive.action == "block":
+                return PolicyDecision(
+                    action=DecisionAction.DENY,
+                    reason_code=progressive.reason_code,
+                    explanation="progressive risk-tier gate blocked the call",
+                    triggered_invariants=(progressive.reason_code,),
+                    effective_label=decision.effective_label,
+                    sanitized_args=None,
+                )
+            if progressive.action == "escalate":
+                if decision.action == DecisionAction.ALLOW:
+                    return PolicyDecision(
+                        action=DecisionAction.REQUIRE_HITL,
+                        reason_code=progressive.reason_code,
+                        explanation="progressive risk-tier gate requires elicitation",
+                        triggered_invariants=(progressive.reason_code,),
+                        effective_label=decision.effective_label,
+                        sanitized_args=None,
+                    )
+                if (
+                    decision.action == DecisionAction.REQUIRE_HITL
+                    and decision.reason_code == "L3_TAINTED_DECISION_HITL_REQUIRED"
+                ):
+                    # Same outcome (elicitation), more specific reason.
+                    return decision.model_copy(
+                        update={
+                            "reason_code": progressive.reason_code,
+                            "triggered_invariants": (progressive.reason_code,),
+                        }
+                    )
         if decision.action != DecisionAction.ALLOW:
             return decision
 
@@ -935,6 +976,8 @@ class AegisEngine:
             user_text,
             pasted_untrusted=(event.reason_code == "L2_PASTED_CONTENT_TAINTED"),
         )
+        # Per-task auto-allow budget restarts at every authenticated turn.
+        session.progressive_auto_allows = 0
 
     def _taint_assess(
         self,
@@ -1003,6 +1046,44 @@ class AegisEngine:
             args=args,
             output=output,
         )
+
+    def _progressive_assess(
+        self,
+        session: SessionSecurityState,
+        *,
+        server_id: str,
+        tool_name: str,
+        args: Any,
+        assessment: Any,
+    ) -> Any | None:
+        """Risk-tiered gate decision (dag_v2 only; None in v1 mode)."""
+        if self.taint_mode != "dag_v2" or assessment is None:
+            return None
+        from aegismcp.layers.l3_progressive_elicitation import (
+            evaluate_progressive_gate,
+        )
+
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        if rule is None:
+            return None
+        decision = evaluate_progressive_gate(
+            assessment=assessment.to_redacted_dict(),
+            rule=rule,
+            session_confidentiality=session.context_label.confidentiality,
+            session_compartments=frozenset(session.context_label.compartments),
+            auto_allows_used=session.progressive_auto_allows,
+            args=args,
+            internal_domains=tuple(self.policy.internal_domains),
+        )
+        session.last_progressive_decision = decision.to_redacted_dict()
+        if decision.action == "auto_allow":
+            session.progressive_auto_allows += 1
+        return decision
+
+    def get_progressive_decision(self, session_id: str) -> dict[str, Any] | None:
+        """Last redacted progressive-gate decision (None in v1 mode)."""
+        session = self.ifc_manager.get_or_create_session(session_id)
+        return session.last_progressive_decision
 
     def get_taint_assessment(self, session_id: str) -> dict[str, Any] | None:
         """Most recent redacted DAG assessment for a session (None in v1 mode)."""

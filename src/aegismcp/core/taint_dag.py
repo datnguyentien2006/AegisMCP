@@ -791,8 +791,6 @@ class TaintDAG:
                 compartments |= set(tag.compartments)
             same_scope = all(
                 key in self._anchored_targets for key in canonical_targets if key
-            ) and not (
-                task_integrity == Integrity.UNTRUSTED_EXTERNAL and is_write
             )
             source_ids = tuple(lineage) + tuple(tag.source_node_id for tag in persistent)
             return TaintAssessment(

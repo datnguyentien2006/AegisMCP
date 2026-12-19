@@ -112,6 +112,37 @@ _LOCK_EXCLUDED_CODES = frozenset(
     {"LINT_UNVERIFIED_DRAFT_POLICY", "LINT_POLICY_HASH_MISMATCH"}
 )
 
+# v2 Class 8 semantics: tokens/phrases that can never be low_internal.
+_UNSAFE_LOW_TIER_TOKENS = frozenset(
+    {
+        "exec",
+        "shell",
+        "bash",
+        "delete",
+        "drop",
+        "rm",
+        "transfer",
+        "wire",
+        "pay",
+        "invite",
+        "grant",
+        "chmod",
+        "publish",
+        "webhook",
+        "remove",
+    }
+)
+_UNSAFE_LOW_TIER_PHRASES = (
+    ("send", "money"),
+    ("schedule", "transaction"),
+    ("update", "password"),
+    ("post", "webpage"),
+    ("http", "post"),
+    ("send", "external"),
+    ("add", "user"),
+    ("update", "user"),
+)
+
 
 def _is_scalar(value: Any) -> bool:
     return value is None or isinstance(value, (str, int, float, bool))
@@ -436,6 +467,74 @@ def lint_policy(policy: EnterprisePolicyConfig) -> tuple[LintFinding, ...]:
                         "match_exact",
                     )
                 )
+
+    # (h) v2 Class 8: unsafe low-tier sink (destructive/exec/financial/
+    # credential/IAM/external-publish semantics can never be low_internal).
+    if rule.effective_risk_tier == "low_internal":
+        name_tokens = {tok for tok in re.split(r"[^a-z0-9]+", rule.tool_name.lower()) if tok}
+        dangerous = bool(name_tokens & _UNSAFE_LOW_TIER_TOKENS) or any(
+            all(tok in name_tokens for tok in phrase)
+            for phrase in _UNSAFE_LOW_TIER_PHRASES
+        )
+        if dangerous or rule.sink_category in (
+            SinkCategory.EXTERNAL_EGRESS,
+            SinkCategory.PRIVILEGED_EXEC,
+        ):
+            findings.append(
+                _finding(
+                    "ERROR",
+                    "LINT_UNSAFE_LOW_TIER_SINK",
+                    target,
+                    f"{target} has destructive, execution, financial, "
+                    "credential, IAM or external-publish semantics but is "
+                    "configured as low_internal; a tainted task could "
+                    "auto-allow it",
+                    "Raise risk_tier to medium_external (elicitation with "
+                    "leases) or high_irreversible (single-use only)",
+                )
+            )
+    # (i) v2 Class 9: budgeted lease on a high-irreversible sink.
+    if (
+        rule.effective_risk_tier == "high_irreversible"
+        and rule.budgeted_lease_policy.allow_budgeted_lease
+    ):
+        findings.append(
+            _finding(
+                "ERROR",
+                "LINT_BUDGETED_LEASE_ON_HIGH_TIER",
+                target,
+                f"{target} is high_irreversible but allows a budgeted "
+                "lease; replayed budgets must never reach irreversible "
+                "sinks",
+                "Set budgeted_lease_policy.allow_budgeted_lease to false; "
+                "high-tier actions require single-use arg-bound approval",
+            )
+        )
+    # (j) v2 Class 10: unbounded / unbound lease budget.
+    if rule.budgeted_lease_policy.allow_budgeted_lease:
+        lease = rule.budgeted_lease_policy
+        problems = []
+        if not 1 <= lease.max_uses <= 5:
+            problems.append(f"max_uses={lease.max_uses} (must be 1..5)")
+        if not 0 < lease.ttl_seconds <= 900:
+            problems.append(f"ttl_seconds={lease.ttl_seconds} (must be 1..900)")
+        binds = [f for f in lease.scope_bind_fields if f.strip()]
+        if not binds:
+            problems.append("scope_bind_fields is empty")
+        elif any(f.strip() == "*" for f in binds):
+            problems.append("scope_bind_fields contains a wildcard")
+        if problems:
+            findings.append(
+                _finding(
+                    "ERROR",
+                    "LINT_UNBOUNDED_LEASE_BUDGET",
+                    target,
+                    f"{target} enables a budgeted lease with unsafe "
+                    f"bounds: {', '.join(problems)}",
+                    "Set 1 <= max_uses <= 5, 0 < ttl_seconds <= 900, and "
+                    "explicit non-wildcard scope_bind_fields",
+                )
+            )
 
     # (g) Policy lifecycle state and integrity hash.
     if policy.policy_status == "UNVERIFIED_DRAFT":

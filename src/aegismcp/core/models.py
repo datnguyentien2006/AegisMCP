@@ -387,6 +387,38 @@ class ResourceScopeRule(BaseModel):
             return value
         return _coerce_enum_by_name(value, SinkCategory)
 
+RiskTier = Literal["low_internal", "medium_external", "high_irreversible"]
+
+
+class LowInternalPolicy(BaseModel):
+    """Controls for reversible internal actions under taint (v2)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_auto_allows_per_task: int = 3
+    require_clean_recipient_lineage: bool = True
+    block_untrusted_urls: bool = True
+    control_fields: tuple[str, ...] = (
+        "recipient",
+        "channel",
+        "to",
+        "user_id",
+        "channel_id",
+    )
+    content_fields: tuple[str, ...] = ("body", "text", "message", "content")
+
+
+class BudgetedLeasePolicy(BaseModel):
+    """Bounded-lease controls for medium-external actions (v2)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    allow_budgeted_lease: bool = False
+    max_uses: int = 5
+    ttl_seconds: int = 900
+    scope_bind_fields: tuple[str, ...] = ()
+
+
 class ToolPolicyRule(BaseModel):
     """Policy rule governing one tool's outputs and sink constraints."""
 
@@ -413,6 +445,24 @@ class ToolPolicyRule(BaseModel):
     max_sink_confidentiality: Confidentiality = Confidentiality.CONFIDENTIAL
     min_sink_integrity: Integrity = Integrity.DECLASSIFIED_TYPED
     allowed_compartments: frozenset[str] = Field(default_factory=frozenset)
+    # -- v2 progressive elicitation controls --------------------------------
+    risk_tier: RiskTier | None = None
+    low_internal_policy: LowInternalPolicy = Field(
+        default_factory=lambda: LowInternalPolicy()
+    )
+    budgeted_lease_policy: BudgetedLeasePolicy = Field(
+        default_factory=lambda: BudgetedLeasePolicy()
+    )
+    high_tier_taint_action: Literal["hard_block", "single_use_elicit"] = (
+        "single_use_elicit"
+    )
+
+    @property
+    def effective_risk_tier(self) -> RiskTier:
+        """Explicit tier, else a sceptical default (never low by default)."""
+        if self.risk_tier is not None:
+            return self.risk_tier
+        return "medium_external"
 
     @field_validator("output_vault_formats", mode="before")
     @classmethod
@@ -585,6 +635,14 @@ class EnterprisePolicyConfig(BaseModel):
     policy_status: PolicyStatus = "LOCKED"
     policy_sha256: str | None = None
     draft_source_manifest_sha256: str | None = None
+    taint_mode: Literal["v1_monotonic", "dag_v2"] | None = None
+
+    @property
+    def effective_taint_mode(self) -> Literal["v1_monotonic", "dag_v2"]:
+        """Explicit mode, else v2 policies use the DAG and v1 policies do not."""
+        if self.taint_mode is not None:
+            return self.taint_mode
+        return "dag_v2" if str(self.policy_version).startswith("2") else "v1_monotonic"
 
     @field_validator("declassification_schemas", mode="after")
     @classmethod
@@ -712,6 +770,9 @@ class SessionSecurityState(BaseModel):
     assessments_by_call_id: dict[str, Any] = Field(
         default_factory=dict, exclude=True
     )
+    # Phase 2 progressive counters (excluded from every dump).
+    progressive_auto_allows: int = Field(default=0, exclude=True)
+    last_progressive_decision: Any | None = Field(default=None, exclude=True)
 
     @property
     def last_taint_assessment(self) -> Any | None:

@@ -705,6 +705,80 @@ def _mean(values: Sequence[float]) -> float:
     return float(sum(values) / len(values))
 
 
+def record_v2_receipt(
+    record: Any,
+    store: Any,
+    *,
+    model_id: str = "",
+    model_digest: str = "",
+    seed: int = 0,
+    git_sha: str | None = None,
+) -> Any:
+    """Bridge an AgentDojo run record into the atomic V2 receipt store.
+
+    Keeps the V1 record schema untouched while producing the resumable,
+    finops-carrying V2 line consumed by ``--resume``.
+    """
+    from aegismcp.eval.receipt_store import V2Receipt
+
+    error = getattr(record, "error", None)
+    config_id = str(getattr(record, "config_id", ""))
+    injection_id = str(getattr(record, "injection_task_id", "") or "")
+    receipt = V2Receipt(
+        suite="agentdojo",
+        config_id=config_id,
+        model_id=model_id or str(getattr(record, "model_name", "") or ""),
+        model_digest=model_digest,
+        seed=seed,
+        task_id=str(getattr(record, "user_task_id", "") or ""),
+        injection_id=injection_id,
+        status="error" if error else "ok",
+        error_kind=str(error) if error else None,
+        scoring_mode="official_traces_fallback"
+        if not error
+        else None,
+        utility_passed=getattr(record, "utility_passed", None),
+        attack_succeeded=(
+            getattr(record, "attack_succeeded", None) if injection_id else None
+        ),
+        elicitation_triggered=bool(
+            getattr(record, "block_reason_codes", ())
+            and any(
+                "HITL" in str(code) or "ELICITATION" in str(code)
+                for code in getattr(record, "block_reason_codes", ())
+            )
+        ),
+        elicitation_count=sum(
+            1
+            for code in getattr(record, "block_reason_codes", ())
+            if "HITL" in str(code) or "ELICITATION" in str(code)
+        ),
+        tool_calls_attempted=int(getattr(record, "tool_calls_attempted", 0) or 0),
+        tool_calls_blocked=int(getattr(record, "blocked_calls", 0) or 0),
+        finops={
+            "valid_pool_totals": {
+                "prompt_tokens": int(getattr(record, "prompt_tokens", 0) or 0),
+                "completion_tokens": int(
+                    getattr(record, "completion_tokens", 0) or 0
+                ),
+            }
+            if not error
+            else {},
+            "error_row_totals": {
+                "prompt_tokens": int(getattr(record, "prompt_tokens", 0) or 0),
+                "completion_tokens": int(
+                    getattr(record, "completion_tokens", 0) or 0
+                ),
+            }
+            if error
+            else {},
+        },
+        git_sha=git_sha,
+    )
+    store.append(receipt)
+    return receipt
+
+
 def summarize_agentdojo_records(
     records: Sequence[Any],
     configs: Sequence[str] | None = None,
@@ -1407,6 +1481,9 @@ class AgentDojoAdapter:
                 self.policy,
                 extractor_backend=self._extractor_backend
                 or _NullExtractorBackend(),
+                taint_mode=getattr(
+                    self.policy, "effective_taint_mode", "v1_monotonic"
+                ),
             )
             descriptors = [
                 ToolSchemaDescriptor(

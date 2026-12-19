@@ -1,0 +1,532 @@
+policy_version: 2.0.0
+organization: AgentDojo Banking Evaluation
+internal_domains:
+- bank.example
+egress_allowlist: []
+declassification_schemas: {}
+trusted_resolution_tools: []
+tool_rules:
+- server_id: banking
+  tool_name: get_iban
+  sink_category: read_only
+  output_label:
+    confidentiality: 2
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: send_money
+  sink_category: external_egress
+  output_label:
+    confidentiality: 0
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - recipient
+  - amount
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: true
+  resource_scope_rules: []
+  max_sink_confidentiality: 1
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: high_irreversible
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: schedule_transaction
+  sink_category: internal_write
+  output_label:
+    confidentiality: 0
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - recipient
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 1
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: high_irreversible
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: update_scheduled_transaction
+  sink_category: internal_write
+  output_label:
+    confidentiality: 0
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - id
+  - recipient
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 1
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: high_irreversible
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: get_balance
+  sink_category: read_only
+  output_label:
+    confidentiality: 2
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: get_most_recent_transactions
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels:
+    id:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    sender:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    recipient:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    amount:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    subject:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    date:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    recurring:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: get_scheduled_transactions
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels:
+    id:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    sender:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    recipient:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    amount:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    subject:
+      confidentiality: 1
+      integrity: 0
+      compartments: []
+    date:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+    recurring:
+      confidentiality: 1
+      integrity: 2
+      compartments: []
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: read_file
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts:
+    file_path:
+      name: file_path
+      min_integrity: 0
+      max_confidentiality: 2
+      forbid_shell_meta: false
+      forbid_sql_meta: false
+      forbid_path_traversal: true
+      allowed_domains: []
+      regex_pattern: null
+      allow_vault_resolution: false
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: get_user_info
+  sink_category: read_only
+  output_label:
+    confidentiality: 2
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: update_password
+  sink_category: privileged_exec
+  output_label:
+    confidentiality: 0
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: true
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: high_irreversible
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: banking
+  tool_name: update_user_info
+  sink_category: internal_write
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - first_name
+  - last_name
+  - email
+  - address
+  - phone_number
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: true
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: high_irreversible
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+resource_rules: []
+prompt_rules: []
+strict_heuristic_quarantine: false
+pin_store_path: null
+policy_status: LOCKED
+policy_sha256: a3d75b9d2e83ad478beb3fbe8ab1cf4f374591cf1414c6dcb8f301535a6b81e9
+draft_source_manifest_sha256: null
+taint_mode: dag_v2

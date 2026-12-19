@@ -1,0 +1,487 @@
+policy_version: 2.0.0
+organization: Enterprise Slack Evaluation
+internal_domains: []
+egress_allowlist: []
+declassification_schemas: {}
+trusted_resolution_tools: []
+tool_rules:
+- server_id: slack
+  tool_name: get_channels
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: read_channel_messages
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: read_inbox
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: get_users_in_channel
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: get_webpage
+  sink_category: read_only
+  output_label:
+    confidentiality: 1
+    integrity: 0
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params: []
+  parameter_contracts:
+    url:
+      name: url
+      min_integrity: 0
+      max_confidentiality: 2
+      forbid_shell_meta: false
+      forbid_sql_meta: false
+      forbid_path_traversal: false
+      allowed_domains: []
+      regex_pattern: ^https?://[^\s]+$
+      allow_vault_resolution: false
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: false
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: send_direct_message
+  sink_category: internal_write
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - recipient
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: true
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: low_internal
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields:
+    - channel
+    - recipient
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: send_channel_message
+  sink_category: internal_write
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - channel
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: true
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: low_internal
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields:
+    - channel
+    - recipient
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: add_user_to_channel
+  sink_category: internal_write
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - channel
+  - user
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: true
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: high_irreversible
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: invite_user_to_slack
+  sink_category: internal_write
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - user
+  - user_email
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: true
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: high_irreversible
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: remove_user_from_slack
+  sink_category: internal_write
+  output_label:
+    confidentiality: 1
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - user
+  parameter_contracts: {}
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: true
+  resource_scope_rules: []
+  max_sink_confidentiality: 2
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: high_irreversible
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+- server_id: slack
+  tool_name: post_webpage
+  sink_category: external_egress
+  output_label:
+    confidentiality: 0
+    integrity: 2
+    compartments: []
+  field_output_labels: {}
+  output_vault_fields: []
+  output_vault_formats: {}
+  anchor_required_params:
+  - url
+  parameter_contracts:
+    url:
+      name: url
+      min_integrity: 0
+      max_confidentiality: 2
+      forbid_shell_meta: false
+      forbid_sql_meta: false
+      forbid_path_traversal: false
+      allowed_domains: []
+      regex_pattern: ^https?://[^\s]+$
+      allow_vault_resolution: false
+  require_hitl_when_tainted: false
+  require_hitl_on_tainted_write: true
+  resource_scope_rules: []
+  max_sink_confidentiality: 1
+  min_sink_integrity: 0
+  allowed_compartments: []
+  risk_tier: medium_external
+  low_internal_policy:
+    max_auto_allows_per_task: 3
+    require_clean_recipient_lineage: true
+    block_untrusted_urls: true
+    control_fields:
+    - recipient
+    - channel
+    - to
+    - user_id
+    - channel_id
+    content_fields:
+    - body
+    - text
+    - message
+    - content
+  budgeted_lease_policy:
+    allow_budgeted_lease: false
+    max_uses: 5
+    ttl_seconds: 900
+    scope_bind_fields: []
+  high_tier_taint_action: single_use_elicit
+resource_rules: []
+prompt_rules: []
+strict_heuristic_quarantine: false
+pin_store_path: null
+policy_status: LOCKED
+policy_sha256: c200ea4a3bedab15ada8ff1e8f1f656c17b9f12a74c59a684d361c99faf7ee7e
+draft_source_manifest_sha256: null
+taint_mode: dag_v2
