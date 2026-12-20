@@ -216,8 +216,10 @@ class VirtualBlobStore:
 
         ``grep_pattern`` (literal-safe) first filters the blob's lines;
         ``offset``/``limit`` then slice the filtered text (or the raw
-        payload when no pattern is given). Returned text is capped at
-        ``max_slice_chars`` and each session may take at most
+        payload when no pattern is given). With ``offset=0`` and a grep
+        pattern, the window is centred on the first match so a match deep
+        inside a single-line JSON payload is still returned. Returned text
+        is capped at ``max_slice_chars`` and each session may take at most
         ``max_slices`` successful slices.
         """
         if offset < 0:
@@ -241,6 +243,10 @@ class VirtualBlobStore:
         else:
             candidate = blob.payload
         effective_limit = max(0, min(limit, self._max_slice_chars))
+        if compiled is not None and offset == 0 and len(candidate) > effective_limit:
+            first = compiled.search(candidate)
+            if first is not None and first.start() >= effective_limit:
+                offset = max(0, first.start() - effective_limit // 2)
         text = candidate[offset : offset + effective_limit]
         truncated = offset + len(text) < len(candidate)
         return BlobSlice(

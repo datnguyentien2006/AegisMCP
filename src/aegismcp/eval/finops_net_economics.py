@@ -147,9 +147,9 @@ def _github_pr(index: int) -> dict:
                 "changes": 15,
                 "blob_url": f"https://github.com/acme/payments/blob/main/src/billing/pipeline_{file_index}.py",
                 "raw_url": f"https://raw.githubusercontent.com/acme/payments/main/src/billing/pipeline_{file_index}.py",
-                "patch": _PATCH * 6,
+                "patch": _PATCH * 10,
             }
-            for file_index in range(6)
+            for file_index in range(10)
         ],
         "labels": [{"name": "bug", "color": "d73a4a"}, {"name": "billing", "color": "0e8a16"}],
         "comments": [
@@ -266,7 +266,10 @@ def build_workload() -> list[ReadOp]:
         ops.append(
             ReadOp(
                 "github_mcp", "read_pr_diff", {"pr": 412 + index}, _github_pr(index),
-                required=(("title", f"Refactor invoice reconciliation pipeline {index}"),),
+                required=(
+                    ("title", f"Refactor invoice reconciliation pipeline {index}"),
+                    ("filename", "pipeline_9.py"),
+                ),
             )
         )
     for index in range(3):
@@ -345,7 +348,12 @@ def _meta_schemas(mode: Mode) -> list[dict]:
 
 
 def _field_visible(
-    engine: AegisEngine, session_id: str, output: Any, key: str, value: str
+    engine: AegisEngine,
+    session_id: str,
+    output: Any,
+    key: str,
+    value: str,
+    slice_overhead: list[int] | None = None,
 ) -> bool:
     text = (
         output
@@ -365,6 +373,11 @@ def _field_visible(
         sliced = engine.l5b_read_slice(
             session_id, {"blob_id": blob_id, "grep_pattern": pattern, "limit": 4000}
         )
+        if slice_overhead is not None:
+            # Every slice turn is real prompt cost: count it in the net total.
+            slice_overhead[0] += count_text_tokens(
+                json.dumps(sliced, ensure_ascii=False, default=str)
+            )[0]
         if isinstance(sliced, dict) and value in str(sliced.get("text", "")):
             return True
     return False
@@ -464,10 +477,14 @@ def run_mode(mode: Mode) -> _ModeResult:
         result.observation_tokens += count_text_tokens(
             output if isinstance(output, str) else json.dumps(output, default=str)
         )[0]
+        slice_overhead = [0]
         for key, value in op.required:
             result.fields_required += 1
-            if _field_visible(engine, session_id, output, key, value):
+            if _field_visible(
+                engine, session_id, output, key, value, slice_overhead
+            ):
                 result.fields_visible += 1
+        result.slice_overhead_tokens += slice_overhead[0]
         if pinner is not None:
             payload = pinner.assemble(
                 system_prompt=SYSTEM_PROMPT,
