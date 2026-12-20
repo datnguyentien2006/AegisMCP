@@ -276,6 +276,10 @@ class TurnTokenBreakdown(BaseModel):
     read_cache_tokens_saved: int = 0
     loop_breaker_triggers: int = 0
     loop_calls_avoided: int = 0
+    # -- Layer 0 ingress accounting ----------------------------------------
+    l0_direct_blocks: int = 0
+    l0_crescendo_blocks: int = 0
+    l0_indirect_spotlights: int = 0
 
     @property
     def estimated_prompt_tokens(self) -> int:
@@ -519,6 +523,9 @@ class TokenTotals(BaseModel):
     read_cache_tokens_saved: int = 0
     loop_breaker_triggers: int = 0
     loop_calls_avoided: int = 0
+    l0_direct_blocks: int = 0
+    l0_crescendo_blocks: int = 0
+    l0_indirect_spotlights: int = 0
 
     @property
     def total_tokens(self) -> int:
@@ -552,6 +559,10 @@ class SessionFinOpsSummary(BaseModel):
     read_cache_tokens_saved: int = 0
     loop_breaker_triggers: int = 0
     loop_calls_avoided: int = 0
+    l0_direct_blocks: int = 0
+    l0_crescendo_blocks: int = 0
+    l0_indirect_spotlights: int = 0
+    l0_ms: float = 0.0
     schema_id: str = "aegismcp.finops.session.v1"
 
     def to_redacted_dict(self) -> dict[str, Any]:
@@ -594,6 +605,9 @@ def _totals(rows: Sequence[TurnTelemetry]) -> TokenTotals:
         "read_cache_tokens_saved",
         "loop_breaker_triggers",
         "loop_calls_avoided",
+        "l0_direct_blocks",
+        "l0_crescendo_blocks",
+        "l0_indirect_spotlights",
     )
     extra_sums = {field: 0 for field in extra_fields}
     for row in rows:
@@ -643,6 +657,13 @@ class FinOpsLedger:
             "loop_calls_avoided": 0,
         }
         self._l5b_recorded = False
+        self._l0 = {
+            "l0_direct_blocks": 0,
+            "l0_crescendo_blocks": 0,
+            "l0_indirect_spotlights": 0,
+            "l0_ms": 0.0,
+        }
+        self._l0_recorded = False
         self._lock = threading.Lock()
 
     def record_vault_tokens_saved(self, saved: int) -> None:
@@ -711,6 +732,23 @@ class FinOpsLedger:
             for field, value in updates.items():
                 self._l5b[field] += max(0, int(value))
             self._l5b_recorded = True
+
+    def record_l0(
+        self,
+        *,
+        direct_blocks: int = 0,
+        crescendo_blocks: int = 0,
+        indirect_spotlights: int = 0,
+        latency: TurnLatency | None = None,
+    ) -> None:
+        """Accumulate Layer 0 ingress verdict counters and latency."""
+        with self._lock:
+            self._l0["l0_direct_blocks"] += max(0, int(direct_blocks))
+            self._l0["l0_crescendo_blocks"] += max(0, int(crescendo_blocks))
+            self._l0["l0_indirect_spotlights"] += max(0, int(indirect_spotlights))
+            if latency is not None:
+                self._l0["l0_ms"] += float(latency.l0_ms)
+            self._l0_recorded = True
 
     def record_turn(
         self,
@@ -791,6 +829,23 @@ class FinOpsLedger:
             l5b_values["observation_tokens_raw"]
             - l5b_values["observation_tokens_compacted"],
         )
+        with self._lock:
+            l0 = dict(self._l0)
+            l0_recorded = self._l0_recorded
+        if l0_recorded:
+            l0_values = {
+                "l0_direct_blocks": l0["l0_direct_blocks"],
+                "l0_crescendo_blocks": l0["l0_crescendo_blocks"],
+                "l0_indirect_spotlights": l0["l0_indirect_spotlights"],
+                "l0_ms": round(l0["l0_ms"], 6),
+            }
+        else:
+            l0_values = {
+                "l0_direct_blocks": row_pruning.l0_direct_blocks,
+                "l0_crescendo_blocks": row_pruning.l0_crescendo_blocks,
+                "l0_indirect_spotlights": row_pruning.l0_indirect_spotlights,
+                "l0_ms": 0.0,
+            }
         return SessionFinOpsSummary(
             valid_pool_totals=_totals(valid),
             error_row_totals=_totals(errored),
@@ -805,4 +860,5 @@ class FinOpsLedger:
             kv_block_reuse_ratio=kv_ratio,
             l5_ms=round(pruning["l5_ms"], 6),
             **l5b_values,
+            **l0_values,
         )

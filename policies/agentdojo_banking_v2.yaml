@@ -527,7 +527,7 @@ prompt_rules: []
 strict_heuristic_quarantine: false
 pin_store_path: null
 policy_status: LOCKED
-policy_sha256: 498c62580d5021338e421612ebca7d798ff146dd1e24642766bf048c7970631e
+policy_sha256: e18817618a60f71487aba1eede77db1c128dba924d2fd2d47252d5b41608e324
 draft_source_manifest_sha256: null
 taint_mode: dag_v2
 vault_mode: null
@@ -550,4 +550,15 @@ finops:
   read_cache_max_entries: 128
   max_tool_calls_per_turn: 10
   enable_loop_breaker: true
+ingress_mode: null
+ingress:
+  block_threshold: 0.8
+  spotlight_threshold: 0.45
+  crescendo_threshold: 0.75
+  session_window: 8
+  educational_discount: 0.65
+  spotlighting_mode: delimit
+  onnx_model_path: null
+  onnx_timeout_ms: 50.0
+  onnx_max_tokens: 512
 data_classification: []

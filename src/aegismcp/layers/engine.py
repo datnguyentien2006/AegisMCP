@@ -36,6 +36,11 @@ from aegismcp.finops.gateway import FinOpsGateway
 from aegismcp.finops.prefix_pinning import PrefixPinnedPayload
 from aegismcp.layers.egress_guard import EgressGuard
 from aegismcp.layers.ifc_vault import SessionIFCManager
+from aegismcp.layers.l0_ingress_firewall import L0IngressFirewall, L0Verdict
+from aegismcp.layers.l0_spotlighting import (
+    SPOTLIGHT_STATIC_SYSTEM_CONTRACT,
+    spotlight_untrusted_payload,
+)
 from aegismcp.layers.l4_stateful_egress import StatefulEgressGuard
 from aegismcp.layers.manifest_guard import ManifestGuard, ToolSchemaDescriptor
 from aegismcp.layers.quarantined_extractor import (
@@ -125,6 +130,33 @@ class AegisEngine:
         # Per-session budgeted/once progressive leases (Phase 4.5 wiring).
         self._lease_managers: dict[str, Any] = {}
         self._l5_lock = threading.Lock()
+        # Layer 0 ingress firewall + spotlighting (policy-versioned).
+        self._l0_hmac_key = (
+            self._hitl_secret.encode("utf-8")
+            if isinstance(self._hitl_secret, str)
+            else b"aegis-l0-ephemeral"
+        )
+        self.l0: L0IngressFirewall | None = None
+        self._last_l0_verdicts: dict[str, L0Verdict] = {}
+        if policy.effective_ingress_mode != "off":
+            l0_backend = None
+            if policy.effective_ingress_mode == "v2_onnx":
+                from aegismcp.layers.l0_ingress_firewall import OnnxRuntimeBackend
+
+                l0_backend = OnnxRuntimeBackend(
+                    policy.ingress.onnx_model_path,
+                    max_tokens=policy.ingress.onnx_max_tokens,
+                    timeout_ms=policy.ingress.onnx_timeout_ms,
+                )
+            self.l0 = L0IngressFirewall(
+                block_threshold=policy.ingress.block_threshold,
+                spotlight_threshold=policy.ingress.spotlight_threshold,
+                crescendo_threshold=policy.ingress.crescendo_threshold,
+                hmac_key=self._l0_hmac_key,
+                backend=l0_backend,
+                educational_discount=policy.ingress.educational_discount,
+                session_window=policy.ingress.session_window,
+            )
 
     # -- audit bookkeeping -------------------------------------------------
     def _record(self, events: Any) -> None:
@@ -235,6 +267,12 @@ class AegisEngine:
         self._record([event])
         self._taint_user_turn(session_id, user_text, event)
         self.l5_begin_turn(session_id, user_text)
+        self._l0_inspect(
+            user_text,
+            surface="direct_user",
+            session_id=session_id,
+            is_user_turn=True,
+        )
         return event
 
     def ingest_tool_result(
@@ -316,8 +354,9 @@ class AegisEngine:
             is_write=self._is_write_rule(rule),
         )
         # STRICT ORDER: L2 vault + L3 taint above, ONLY THEN L5B compaction
-        # and optional virtual-blob offload of the already-vaulted payload.
-        tokenized = self._l5b_after_ingest(
+        # and optional virtual-blob offload of the already-vaulted payload,
+        # THEN L0 indirect inspection + spotlighting.
+        tokenized, hidden_kinds = self._l5b_after_ingest(
             session,
             tokenized,
             node_id=node_id,
@@ -326,6 +365,13 @@ class AegisEngine:
             label=combined,
             rule=rule,
             tool_args=tool_args,
+        )
+        tokenized = self._l0_after_ingest(
+            session,
+            tokenized,
+            source=f"{server_id}:{tool_name}",
+            integrity=int(combined.integrity),
+            hidden_kinds=hidden_kinds,
         )
         return tokenized, combined, events
 
@@ -340,11 +386,11 @@ class AegisEngine:
         label: SecurityLabel,
         rule: Any,
         tool_args: Mapping[str, Any] | None,
-    ) -> Any:
+    ) -> tuple[Any, tuple[str, ...]]:
         """Compact (then offload) an already-vaulted tool observation."""
         gateway = self._l5()
         if gateway is None or not gateway.l5b_enabled:
-            return payload
+            return payload, ()
         from aegismcp.finops.blob_store import BlobProvenance
 
         provenance = BlobProvenance(
@@ -360,8 +406,8 @@ class AegisEngine:
             session.session_id, payload, provenance=provenance
         )
         if outcome.get("compacted") is None:
-            return payload
-        return outcome["compacted"]
+            return payload, ()
+        return outcome["compacted"], tuple(outcome.get("hidden_kinds") or ())
 
 
     # -- MCP resources / prompts surface (Wave 2) ---------------------------
@@ -1430,6 +1476,121 @@ class AegisEngine:
         session = self.ifc_manager.get_or_create_session(session_id)
         return session.assessments_by_call_id.get(call_id)
 
+    # -- Layer 0: ingress firewall + spotlighting ---------------------------
+    def _l0_inspect(
+        self,
+        text: str,
+        *,
+        surface: str,
+        session_id: str,
+        hidden_kinds: Sequence[str] = (),
+        is_user_turn: bool = False,
+    ) -> L0Verdict | None:
+        if self.l0 is None:
+            return None
+        from aegismcp.telemetry.finops_ledger import GatewayLatencySpan
+
+        span = GatewayLatencySpan()
+        with span.measure_layer("l0_ms"):
+            verdict = self.l0.inspect(
+                str(text),
+                surface=surface,
+                session_id=session_id,
+                hidden_kinds=hidden_kinds,
+                is_user_turn=is_user_turn,
+            )
+        self._last_l0_verdicts[session_id] = verdict
+        if self.finops_ledger is not None:
+            self.finops_ledger.record_l0(
+                direct_blocks=1
+                if verdict.action == "block"
+                and "L0_CRESCENDO_ESCALATION_BLOCKED" not in verdict.reason_codes
+                else 0,
+                crescendo_blocks=1
+                if "L0_CRESCENDO_ESCALATION_BLOCKED" in verdict.reason_codes
+                else 0,
+                indirect_spotlights=1
+                if surface != "direct_user"
+                and verdict.action == "spotlight_and_taint"
+                else 0,
+                latency=span.to_turn_latency(),
+            )
+        if verdict.action == "block" and self.finops.enabled:
+            gateway = self._l5()
+            if gateway is not None:
+                # Every L0 denial is a blocked outcome for the loop breaker.
+                # Stable key: identical denials (same surface and reasons)
+                # must count as the same blocked call even though the
+                # crescendo risk inside the verdict hash evolves.
+                gateway.breaker_record(
+                    session_id,
+                    "l0",
+                    surface,
+                    hashlib.sha256(
+                        f"{surface}|{sorted(verdict.reason_codes)}".encode()
+                    ).hexdigest(),
+                    "blocked",
+                )
+        return verdict
+
+    def get_last_ingress_verdict(self, session_id: str) -> dict[str, Any] | None:
+        """Redacted last L0 verdict for a session (None when L0 is off)."""
+        verdict = self._last_l0_verdicts.get(session_id)
+        return verdict.to_redacted_dict() if verdict is not None else None
+
+    def ingress_spotlight_contract(self) -> str | None:
+        """Fixed static-head contract, or None when Layer 0 is disabled."""
+        return SPOTLIGHT_STATIC_SYSTEM_CONTRACT if self.l0 is not None else None
+
+    def l0_policy_fingerprint(self) -> str:
+        return self.l0.policy_fingerprint if self.l0 is not None else "off"
+
+    def _l0_after_ingest(
+        self,
+        session: SessionSecurityState,
+        payload: Any,
+        *,
+        source: str,
+        integrity: int,
+        hidden_kinds: Sequence[str] = (),
+        surface: str = "indirect_tool",
+    ) -> Any:
+        """Inspect indirect content with L0, then spotlight/hard-block it."""
+        if self.l0 is None:
+            return payload
+        text = (
+            payload
+            if isinstance(payload, str)
+            else json.dumps(payload, ensure_ascii=False, default=str)
+        )
+        verdict = self._l0_inspect(
+            text,
+            surface=surface,
+            session_id=session.session_id,
+            hidden_kinds=hidden_kinds,
+        )
+        if verdict is None:
+            return payload
+        if verdict.action == "block":
+            return "[BLOCKED BY AEGISMCP L0 INGRESS FIREWALL]"
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict) and parsed.get("aegis_blob_pointer"):
+            # Gateway-generated pointer: the untrusted body stays behind
+            # aegis_read_slice, which is itself L0-inspected + spotlighted.
+            return payload
+        return spotlight_untrusted_payload(
+            text,
+            source=source,
+            integrity=integrity,
+            hmac_key=self._l0_hmac_key,
+            session_id=session.session_id,
+            mode=self.policy.ingress.spotlighting_mode,
+            suspicion=verdict.score,
+        )
+
     # -- Layer 5A: tool pruning, discovery and prefix pinning ---------------
     @property
     def l5_enabled(self) -> bool:
@@ -1646,6 +1807,7 @@ class AegisEngine:
             self.l5b_args_hash(args),
             resource_keys=resource_keys,
             persistent_tag=(dag.persistent_tag if dag is not None else None),
+            l0_fingerprint=self.l0_policy_fingerprint(),
         )
         if lookup is None:
             return None
@@ -1678,8 +1840,17 @@ class AegisEngine:
             self.finops_ledger.record_l5b(
                 read_cache_hits=1, read_cache_tokens_saved=saved
             )
+        # A cache hit is an indirect ingress surface: L0 inspects it and it
+        # is spotlighted before ever reaching the model.
+        guarded = self._l0_after_ingest(
+            session,
+            entry.value,
+            source=f"{server_id}:{tool_name}",
+            integrity=int(entry.integrity),
+            surface="indirect_cache_hit",
+        )
         return {
-            "value": entry.value,
+            "value": guarded,
             "origin_node_id": entry.origin_node_id,
             "confidentiality": int(entry.confidentiality),
             "integrity": int(entry.integrity),
@@ -1718,6 +1889,7 @@ class AegisEngine:
             resource_keys=tuple(
                 self._taint_targets(args, rule) if rule is not None else ()
             ),
+            l0_fingerprint=self.l0_policy_fingerprint(),
         )
 
     def l5b_read_slice(
@@ -1749,9 +1921,17 @@ class AegisEngine:
                 detail_code="BLOB_SLICE_READ",
             )
             node_id = node.node_id
+        # Slice content is indirect ingress: L0 + spotlighting, never raw.
+        guarded_text = self._l0_after_ingest(
+            session,
+            slice_result.text,
+            source=f"blob:{slice_result.blob_id}",
+            integrity=int(slice_result.provenance.integrity),
+            surface="indirect_blob_slice",
+        )
         return {
             "blob_id": slice_result.blob_id,
-            "text": slice_result.text,
+            "text": guarded_text,
             "offset": slice_result.offset,
             "returned_chars": slice_result.returned_chars,
             "total_chars": slice_result.total_chars,

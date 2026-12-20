@@ -593,6 +593,15 @@ class FinOpsGateway:
         with self._lock:
             state = self._state(session_id)
             self._ensure_initialized(state)
+            if str(getattr(self.policy, "effective_ingress_mode", "off")) != "off":
+                # Fixed policy paragraph: static head, identical every turn.
+                from aegismcp.layers.l0_spotlighting import (
+                    SPOTLIGHT_STATIC_SYSTEM_CONTRACT,
+                )
+
+                system_prompt = (
+                    f"{system_prompt}\n\n{SPOTLIGHT_STATIC_SYSTEM_CONTRACT}"
+                )
             if active_tools is None:
                 tools = self.visible_tools_for_state(state)
                 if available_names is not None:
@@ -736,6 +745,7 @@ class FinOpsGateway:
         *,
         resource_keys: Sequence[str] = (),
         persistent_tag: Any = None,
+        l0_fingerprint: str = "off",
     ) -> CacheLookup | None:
         state = self._l5b(self._state(session_id))
         if state is None:
@@ -748,6 +758,7 @@ class FinOpsGateway:
             resource_revision=lambda key: state.resource_revisions.get(key, 0),
             persistent_tag=persistent_tag,
             resource_keys=resource_keys,
+            l0_fingerprint=l0_fingerprint,
         )
 
     def cache_store(
@@ -763,6 +774,7 @@ class FinOpsGateway:
         integrity: Any,
         compartments: frozenset[str] = frozenset(),
         resource_keys: Sequence[str] = (),
+        l0_fingerprint: str = "off",
     ) -> None:
         state = self._l5b(self._state(session_id))
         if state is None:
@@ -783,6 +795,7 @@ class FinOpsGateway:
             compartments=compartments,
             resource_keys=tuple(resource_keys),
             revision=revision,
+            l0_fingerprint=l0_fingerprint,
         )
 
     def note_resource_write(self, keys: Sequence[str]) -> None:

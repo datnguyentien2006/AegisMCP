@@ -90,7 +90,7 @@ def test_locked_read_only_caches_and_hit_returns_origin_label():
     assert cache.is_cacheable("srv", "read_tool")
 
     entry = _store(cache, "h1", value={"rows": 3})
-    assert entry.key == "s1|srv|read_tool|h1"
+    assert entry.key == "s1|srv|read_tool|h1|l0:off"
 
     lookup = cache.lookup("s1", "srv", "read_tool", "h1")
     assert lookup.hit

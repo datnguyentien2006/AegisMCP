@@ -105,9 +105,18 @@ class TaintPreservingReadCache:
 
     @staticmethod
     def _make_key(
-        session_id: str, server_id: str, tool_name: str, canonical_args_hash: str
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        canonical_args_hash: str,
+        l0_fingerprint: str = "off",
     ) -> str:
-        return f"{session_id}|{server_id}|{tool_name}|{canonical_args_hash}"
+        # The L0 policy fingerprint is part of the key: a value cached under a
+        # weaker ingress policy can never be served under a stricter one.
+        return (
+            f"{session_id}|{server_id}|{tool_name}|{canonical_args_hash}|"
+            f"l0:{l0_fingerprint}"
+        )
 
     def _is_cacheable(self, server_id: str, tool_name: str) -> bool:
         # Fail closed on any missing/malformed policy surface.
@@ -153,6 +162,7 @@ class TaintPreservingReadCache:
         compartments: frozenset[str] = frozenset(),
         resource_keys: Sequence[str] = (),
         revision: int = 0,
+        l0_fingerprint: str = "off",
     ) -> CacheEntry:
         """Store ``value`` under its origin label, evicting LRU entries.
 
@@ -160,7 +170,9 @@ class TaintPreservingReadCache:
         entry still describes the value and its origin label verbatim.
         """
         entry = CacheEntry(
-            key=self._make_key(session_id, server_id, tool_name, canonical_args_hash),
+            key=self._make_key(
+                session_id, server_id, tool_name, canonical_args_hash, l0_fingerprint
+            ),
             value=value,
             origin_node_id=origin_node_id,
             confidentiality=confidentiality,
@@ -192,13 +204,16 @@ class TaintPreservingReadCache:
         resource_revision: Callable[[str], int] | None = None,
         persistent_tag: Callable[[str], Any] | None = None,
         resource_keys: Sequence[str] = (),
+        l0_fingerprint: str = "off",
     ) -> CacheLookup:
         """Look up a cached read, applying TTL/taint/revision eviction.
 
         Resource keys checked against the callbacks are the union of the
         stored entry's keys and ``resource_keys`` (in that order).
         """
-        key = self._make_key(session_id, server_id, tool_name, canonical_args_hash)
+        key = self._make_key(
+            session_id, server_id, tool_name, canonical_args_hash, l0_fingerprint
+        )
         with self._lock:
             if not self._is_cacheable(server_id, tool_name):
                 self._misses += 1

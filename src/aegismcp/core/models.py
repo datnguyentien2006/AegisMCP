@@ -419,6 +419,22 @@ class BudgetedLeasePolicy(BaseModel):
     scope_bind_fields: tuple[str, ...] = ()
 
 
+class IngressFirewallConfig(BaseModel):
+    """Layer 0 ingress firewall, Crescendo and spotlighting controls."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    block_threshold: float = 0.80
+    spotlight_threshold: float = 0.45
+    crescendo_threshold: float = 0.75
+    session_window: int = 8
+    educational_discount: float = 0.65
+    spotlighting_mode: Literal["delimit", "datamark"] = "delimit"
+    onnx_model_path: str | None = None
+    onnx_timeout_ms: float = 50.0
+    onnx_max_tokens: int = 512
+
+
 class FinOpsPolicyConfig(BaseModel):
     """Layer 5A controls (tool pruning and prefix pinning)."""
 
@@ -685,6 +701,10 @@ class EnterprisePolicyConfig(BaseModel):
     egress_mode: Literal["v1_focused", "v2_stateful"] | None = None
     finops_mode: Literal["off", "v2_pruning", "v2_full"] | None = None
     finops: FinOpsPolicyConfig = Field(default_factory=lambda: FinOpsPolicyConfig())
+    ingress_mode: Literal["off", "v2_firewall", "v2_onnx"] | None = None
+    ingress: IngressFirewallConfig = Field(
+        default_factory=lambda: IngressFirewallConfig()
+    )
     data_classification: tuple[DataClassificationRule, ...] = ()
 
     @property
@@ -715,6 +735,15 @@ class EnterprisePolicyConfig(BaseModel):
             return "off"
         if self.finops_mode is not None:
             return self.finops_mode
+        return "off"
+
+    @property
+    def effective_ingress_mode(self) -> Literal["off", "v2_firewall", "v2_onnx"]:
+        """Layer 0 is off for v1 policies, always (byte-identical)."""
+        if str(self.policy_version).startswith("1"):
+            return "off"
+        if self.ingress_mode is not None:
+            return self.ingress_mode
         return "off"
 
     @field_validator("declassification_schemas", mode="after")

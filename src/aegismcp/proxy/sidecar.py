@@ -1578,10 +1578,82 @@ def create_sidecar_app(
             out.extend(await _flush_raw_group(raw_group))
         return out
 
+    def _sync_guard_inspect(sid: str):
+        """Sync L4 callback for the incremental SSE guard."""
+
+        def inspect(text: str) -> tuple[bool, str]:
+            decision, final_text, _event = engine.inspect_assistant_response(
+                sid, _sanitize_lone_surrogates(text), mode=config.egress_mode
+            )
+            blocked = decision.action != DecisionAction.ALLOW or final_text != text
+            return blocked, (decision.reason_code or "") if blocked else ""
+
+        return inspect
+
+    async def _incremental_openai_frames(
+        stream_method: Any, payload: dict[str, Any], sid: str
+    ) -> AsyncIterator[str]:
+        from aegismcp.proxy.sse_stream_guard import IncrementalSSEGuard
+
+        guard = IncrementalSSEGuard(
+            format="openai", inspect_text=_sync_guard_inspect(sid)
+        )
+        try:
+            result = stream_method(copy.deepcopy(payload))
+            async for item in _iterate_stream_result(result):
+                if isinstance(item, dict):
+                    item = _openai_completion_to_chunk(item)
+                frame = "".join(line + "\n" for line in _item_to_sse_lines(item)) + "\n"
+                event = guard.feed(frame)
+                for out in event.frames:
+                    yield out
+                if event.blocked:
+                    return
+        except Exception as exc:  # noqa: BLE001 - surfaced as SSE error frame
+            yield _sse_data_frame(
+                {"error": "upstream_llm_error", "error_type": type(exc).__name__}
+            )
+            yield "data: [DONE]\n\n"
+            return
+        for out in guard.flush().frames:
+            yield out
+
+    async def _incremental_anthropic_frames(
+        items: Any, sid: str
+    ) -> AsyncIterator[str]:
+        from aegismcp.proxy.sse_stream_guard import IncrementalSSEGuard
+
+        guard = IncrementalSSEGuard(
+            format="anthropic", inspect_text=_sync_guard_inspect(sid)
+        )
+        try:
+            async for item in _iterate_stream_result(items):
+                frame = "".join(line + "\n" for line in _item_to_sse_lines(item)) + "\n"
+                event = guard.feed(frame)
+                for out in event.frames:
+                    yield out
+                if event.blocked:
+                    return
+        except Exception as exc:  # noqa: BLE001 - surfaced as SSE error frame
+            yield _sse_data_frame(
+                {
+                    "error": "upstream_anthropic_error",
+                    "error_type": type(exc).__name__,
+                }
+            )
+            return
+        for out in guard.flush().frames:
+            yield out
+
     async def _openai_sse_generator(
         stream_method: Any, payload: dict[str, Any], sid: str
     ) -> AsyncIterator[str]:
-        # Buffer-then-inspect via _rebuild_sse_entries (all leaves).
+        if str(getattr(engine.policy, "policy_version", "")).startswith("2"):
+            # v2: incremental, overlap-carry inspection (low TTFT).
+            async for frame in _incremental_openai_frames(stream_method, payload, sid):
+                yield frame
+            return
+        # V1 path unchanged: buffer-then-inspect via _rebuild_sse_entries.
         entries: list[tuple[str, dict[str, Any] | None]] = []
         try:
             result = stream_method(copy.deepcopy(payload))
@@ -1679,6 +1751,16 @@ def create_sidecar_app(
             engine.begin_user_turn(sid, text) for _fp, text in new_pairs
         ]
         await _write_events(turn_events)
+        ingress = engine.get_last_ingress_verdict(sid)
+        if ingress is not None and ingress.get("action") == "block":
+            return JSONResponse(
+                {
+                    "error": "l0_ingress_blocked",
+                    "reason_codes": ingress.get("reason_codes", []),
+                    "verdict_hash": ingress.get("verdict_hash"),
+                },
+                status_code=403,
+            )
         for fingerprint in pending:
             if fingerprint not in counts:
                 counts[fingerprint] = 0
@@ -1913,7 +1995,11 @@ def create_sidecar_app(
         return processed
 
     async def _anthropic_sse_generator(items: Any, sid: str) -> AsyncIterator[str]:
-        # Buffer-then-inspect ALL string leaves (see OpenAI generator).
+        if str(getattr(engine.policy, "policy_version", "")).startswith("2"):
+            async for frame in _incremental_anthropic_frames(items, sid):
+                yield frame
+            return
+        # V1 path unchanged: buffer-then-inspect ALL string leaves.
         entries: list[tuple[str, dict[str, Any] | None]] = []
         assembled: dict[tuple[Any, ...], str] = {}
         try:
@@ -2018,6 +2104,16 @@ def create_sidecar_app(
         if extracted.strip():
             turn_event = engine.begin_user_turn(sid, extracted)
             await _write_events([turn_event])
+            ingress = engine.get_last_ingress_verdict(sid)
+            if ingress is not None and ingress.get("action") == "block":
+                return JSONResponse(
+                    {
+                        "error": "l0_ingress_blocked",
+                        "reason_codes": ingress.get("reason_codes", []),
+                        "verdict_hash": ingress.get("verdict_hash"),
+                    },
+                    status_code=403,
+                )
         _l5_apply_payload(body, sid, "anthropic")
         stream = body.get("stream") is True
         stream_headers = {
