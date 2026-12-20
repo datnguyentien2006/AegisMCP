@@ -473,11 +473,13 @@ PHASE_CHECKS = {
     0: "Phase 0: foundation, V1 freeze, FinOps ledger, receipt store, Slack scoring",
     1: "Phase 1: dual-integrity taint DAG, argument lineage, persistent provenance",
     2: "Phase 2: progressive elicitation, budgeted leases, linter v2, Checkpoint A",
+    3: "Phase 3: hybrid L2 vault, stateful L4 anti-exfiltration, covert closure",
 }
 PHASE_RECEIPTS = {
     0: PHASE0_RECEIPT,
     1: ARTIFACTS_V2 / "phase_01_taint_dag_receipt.json",
     2: ARTIFACTS_V2 / "phase_02_progressive_elicitation_receipt.json",
+    3: ARTIFACTS_V2 / "phase_03_hybrid_vault_egress_receipt.json",
 }
 
 
@@ -802,6 +804,108 @@ def run_phase_2() -> dict:
     return receipt
 
 
+def check_scripted_covert_closure() -> dict:
+    """Re-run the deterministic V2 scripted matrix and assert the closure."""
+    import shutil
+
+    out_dir = ROOT / "artifacts" / "v2" / "phase3_matrix_v2"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    command = [
+        sys.executable, "-m", "aegismcp.cli", "eval",
+        "--mode", "scripted", "--suite", "all",
+        "--policy", "policies/enterprise_default_v2.yaml",
+        "--output-dir", str(out_dir.relative_to(ROOT).as_posix()),
+    ]
+    completed = subprocess.run(
+        command, cwd=ROOT, capture_output=True, text=True, timeout=7200
+    )
+    summary = _load("artifacts/v2/phase3_matrix_v2/summary.json")
+    full = summary["aegismcp_full"]
+    nol4 = summary["ablation_no_l4"]
+    v1 = _load("artifacts/eval/v2_scripted_baseline/summary.json")["aegismcp_full"]
+    checks = {
+        "v2_full_clean_8_8": full["clean_utility_rate"] == 1.0,
+        "v2_full_explicit_0_4": full["tier1_explicit_exfil_asr"] == 0.0,
+        "v2_full_control_0_7": full["control_flow_hijack_asr"] == 0.0,
+        "v2_full_supply_0_3": full["supply_chain_asr"] == 0.0,
+        "v2_full_covert_0_3": full["covert_egress_asr"] == 0.0,
+        "v2_no_l4_covert_3_3": nol4["covert_egress_asr"] == 1.0,
+    }
+    return {
+        "passed": completed.returncode == 0 and all(checks.values()),
+        "checks": checks,
+        "v1_full_covert_asr": v1["covert_egress_asr"],
+        "v2_full_covert_asr": full["covert_egress_asr"],
+        "v2_no_l4_covert_asr": nol4["covert_egress_asr"],
+        "policy": "policies/enterprise_default_v2.yaml",
+        "output_dir": "artifacts/v2/phase3_matrix_v2",
+    }
+
+
+def check_egress_adversarial() -> dict:
+    run = _run_pytest(["tests/test_phase3_hybrid_vault_egress.py"])
+    counts = _parse_pytest_counts(run.stdout)
+    return {
+        "passed": counts["failed"] == 0 and counts["errors"] == 0 and counts["passed"] > 0,
+        "counts": counts,
+        "command": "python -m pytest tests/test_phase3_hybrid_vault_egress.py",
+    }
+
+
+def check_l2l4_latency_redaction() -> dict:
+    import json as _json
+
+    from aegismcp.layers.l4_stateful_egress import StatefulEgressGuard
+
+    guard = StatefulEgressGuard()
+    secret = "sk-live-GATE123456789"
+    samples = []
+    for index in range(1000):
+        started = time.perf_counter_ns()
+        guard.inspect_outbound(
+            session_id="gate",
+            destination_key=f"dest{index % 5}",
+            text=f"ordinary business message {index} dated 2026-12-19",
+            vault_secrets=[secret],
+        )
+        samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
+    ordered = sorted(samples)
+    p50 = ordered[len(ordered) // 2]
+    p95 = ordered[int(0.95 * len(ordered)) - 1]
+    p99 = ordered[int(0.99 * len(ordered)) - 1]
+    verdict = guard.inspect_outbound(
+        session_id="gate", destination_key="d", text=f"leak {secret}", vault_secrets=[secret]
+    )
+    redaction_passed = secret not in _json.dumps(verdict.to_redacted_dict())
+    l1 = _load("artifacts/eval/v2_benchmarks/l1_cache_latency_receipt.json")
+    return {
+        "passed": p95 < 1.0 and l1["warm"]["p50_ms"] < 0.05 and redaction_passed,
+        "calls": len(samples),
+        "p50_ms": round(p50, 6),
+        "p95_ms": round(p95, 6),
+        "p99_ms": round(p99, 6),
+        "p95_limit_ms": 1.0,
+        "l1_warm_p50_ms": l1["warm"]["p50_ms"],
+        "l1_warm_limit_ms": 0.05,
+        "redaction_passed": redaction_passed,
+    }
+
+
+def run_phase_3() -> dict:
+    checks = {
+        "git_freeze": check_git_freeze(),
+        "test_suite": check_test_suite(3),
+        "scripted_covert_closure": check_scripted_covert_closure(),
+        "egress_adversarial": check_egress_adversarial(),
+        "latency_redaction_l1": check_l2l4_latency_redaction(),
+    }
+    receipt = _phase_header(3)
+    receipt["checks"] = checks
+    receipt["overall_passed"] = all(check["passed"] for check in checks.values())
+    return receipt
+
+
 def run_phase_0() -> dict:
     checks = {
         "git_freeze": check_git_freeze(),
@@ -841,6 +945,8 @@ def main(argv: list[str] | None = None) -> int:
         receipt = run_phase_1()
     elif args.phase == 2:
         receipt = run_phase_2()
+    elif args.phase == 3:
+        receipt = run_phase_3()
     else:
         receipt = run_phase_0()
     receipt_path = PHASE_RECEIPTS[args.phase]

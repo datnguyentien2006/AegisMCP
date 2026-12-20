@@ -1180,7 +1180,11 @@ class AegisEngine:
         from aegismcp.layers.l2_hybrid_vault import HybridVault
 
         result = HybridVault(self.policy).apply(
-            session, payload, server_id=server_id, tool_name=operation
+            session,
+            payload,
+            server_id=server_id,
+            tool_name=operation,
+            rule=self.policy.get_tool_rule(server_id, operation),
         )
         if result.tokens_saved and self.finops_ledger is not None:
             recorder = getattr(

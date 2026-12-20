@@ -264,6 +264,36 @@ def test_lock_policy_refuses_on_lint_error(tmp_path):
     assert yaml.safe_load(bad.read_text(encoding="utf-8")).get("policy_status") is None
 
 
+def test_overbroad_data_classification_rejected():
+    from aegismcp.core.models import DataClassificationRule
+
+    wildcard = _policy(
+        _rule(),
+        data_classification=(
+            DataClassificationRule(field_pattern="*", mode="pii_email"),
+        ),
+    )
+    assert "LINT_OVERBROAD_DATA_CLASSIFICATION" in _codes(wildcard)
+    generic = _policy(
+        _rule(),
+        data_classification=(
+            DataClassificationRule(
+                field_pattern="amount", mode="short_secret_numeric"
+            ),
+        ),
+    )
+    assert "LINT_OVERBROAD_DATA_CLASSIFICATION" in _codes(generic)
+    narrow = _policy(
+        _rule(),
+        data_classification=(
+            DataClassificationRule(
+                field_pattern="otp_code", mode="short_secret_numeric"
+            ),
+        ),
+    )
+    assert "LINT_OVERBROAD_DATA_CLASSIFICATION" not in _codes(narrow)
+
+
 def test_lock_policy_succeeds_on_clean_v2(tmp_path):
     import pathlib
 

@@ -59,6 +59,15 @@ def _digits_from(digest: bytes, length: int) -> str:
     return "".join(str(byte % 10) for byte in stream[:length])
 
 
+_FORMAT_TO_MODE: dict[str, ClassificationMode] = {
+    "integer": "pii_numeric_int",
+    "float": "pii_numeric_float",
+    "email": "pii_email",
+    "uuid": "pii_identifier",
+    "token": "pii_identifier",
+}
+
+
 @dataclass
 class HybridVaultResult:
     """Outcome of one hybrid-vault application."""
@@ -184,8 +193,23 @@ class HybridVault:
         *,
         server_id: str,
         tool_name: str,
+        rule: Any = None,
     ) -> HybridVaultResult:
-        """Recursively surrogate classified fields in a JSON-like payload."""
+        """Recursively surrogate classified fields in a JSON-like payload.
+
+        Field sources are the policy ``data_classification`` rules plus, for
+        ``v2_hybrid`` tool calls, the tool rule's own ``output_vault_fields``
+        bridged through ``output_vault_formats`` (so ``salary: integer`` is
+        protected instead of skipped like V1's opaque-only vault does).
+        """
+        declared: dict[str, ClassificationMode] = {}
+        formats = getattr(rule, "output_vault_formats", None) or {}
+        for field_name in getattr(rule, "output_vault_fields", ()) or ():
+            raw_format = formats.get(field_name, "token")
+            format_name = str(getattr(raw_format, "value", raw_format))
+            declared[str(field_name)] = _FORMAT_TO_MODE.get(
+                format_name, "pii_identifier"
+            )
         result = HybridVaultResult(payload=payload)
         ordinal = 0
 
@@ -194,29 +218,36 @@ class HybridVault:
             if isinstance(value, Mapping):
                 out = {}
                 for key, item in value.items():
-                    rule = (
+                    rule_hit = (
                         self.matching_rule(
                             str(key), server_id=server_id, tool_name=tool_name
                         )
                         if isinstance(key, str)
                         else None
                     )
-                    if rule is not None and isinstance(
-                        item, (str, int, float)
-                    ) and not isinstance(item, bool):
+                    mode: ClassificationMode | None = None
+                    if rule_hit is not None:
+                        mode = rule_hit.mode
+                    elif isinstance(key, str) and key in declared:
+                        mode = declared[key]
+                    if (
+                        mode is not None
+                        and isinstance(item, (str, int, float))
+                        and not isinstance(item, bool)
+                    ):
                         ordinal += 1
                         surrogated = self.surrogate(
-                            item, rule.mode, ordinal=ordinal
+                            item, mode, ordinal=ordinal
                         )
                         entry = self.vault_opaque(
                             session,
                             str(item),
                             server_id=server_id,
                             allowed_sinks=(f"{server_id}:{tool_name}",),
-                            is_short_secret=rule.mode == "short_secret_numeric",
+                            is_short_secret=mode == "short_secret_numeric",
                             prefix=(
                                 "AEGIS_PII"
-                                if rule.mode.startswith("pii")
+                                if mode.startswith("pii")
                                 else "AEGIS_SEC"
                             ),
                             handle=str(surrogated),

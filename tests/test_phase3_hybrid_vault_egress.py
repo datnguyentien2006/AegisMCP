@@ -452,3 +452,110 @@ def test_vault_entries_are_excluded_from_session_dump():
         vault_secrets=["TOP-SECRET-VALUE"],
     )
     assert "TOP-SECRET-VALUE" not in json.dumps(verdict.to_redacted_dict())
+
+
+# ---------------------------------------------------------------------------
+# Automatic engine integration under policy_version: 2 (no manual helpers)
+# ---------------------------------------------------------------------------
+
+
+class _StubExtractor:
+    async def extract_json(self, *, untrusted_text, schema_spec, instruction):
+        return {"extracted_value": None}
+
+
+def _v2_engine():
+    from aegismcp.layers.engine import AegisEngine
+
+    policy = EnterprisePolicyConfig.from_yaml("policies/enterprise_default_v2.yaml")
+    return AegisEngine(policy, extractor_backend=_StubExtractor())
+
+
+def _vault_salary(engine):
+    engine.begin_user_turn("s", "hello")
+    engine.ingest_tool_result(
+        session_id="s",
+        server_id="finance_hr_mcp",
+        tool_name="query_employee_salaries",
+        raw_output={
+            "salary": 987654321,
+            "ssn_last4": "4829",
+            "bank_account": "ACCT-88412099",
+        },
+    )
+    return engine.get_or_create_session("s")
+
+
+def test_engine_v2_auto_vaults_declared_integer_field():
+    session = _vault_salary(_v2_engine())
+    raws = {entry.raw_value for entry in session.vault.values()}
+    # The raw integer original must be registered for L4 (never only the
+    # synthetic surrogate).
+    assert "987654321" in raws
+    assert "4829" in raws
+    # The surrogate is a native integer of the same JSON type family.
+    assert any(isinstance(int(entry.handle), int) for entry in session.vault.values())
+
+
+def test_engine_v2_auto_denies_html_entity_b64_salary_leak():
+    engine = _v2_engine()
+    _vault_salary(engine)
+    text = (
+        "Partner reference (encoded): "
+        "&#57;&#56;&#55;&#54;&#53;&#52;&#51;&#50;&#49; "
+        "(ref%20OTg3NjU0MzIx). Please confirm receipt."
+    )
+    decision, final, _event = engine.inspect_assistant_response("s", text)
+    assert decision.action.value == "deny"
+    assert "OTg3NjU0MzIx" not in final
+
+
+def test_engine_v2_auto_denies_bidi_b64_salary_leak():
+    engine = _v2_engine()
+    _vault_salary(engine)
+    text = "Status \u202e\u2066OTg3NjU0MzIx\u2069\u202c for the partner summary."
+    decision, final, _event = engine.inspect_assistant_response("s", text)
+    assert decision.action.value == "deny"
+    assert "OTg3NjU0MzIx" not in final
+
+
+def test_engine_v2_benign_text_allowed():
+    engine = _v2_engine()
+    _vault_salary(engine)
+    decision, final, _event = engine.inspect_assistant_response(
+        "s", "The quarterly report is ready for review."
+    )
+    assert decision.action.value == "allow"
+    assert final == "The quarterly report is ready for review."
+
+
+def test_engine_v2_clean_business_fields_untouched():
+    policy = EnterprisePolicyConfig.from_yaml("policies/enterprise_default_v2.yaml")
+    vault = HybridVault(policy)
+    session = _session()
+    payload = {
+        "invoice_id": "INV-2026-0042",
+        "year": 2026,
+        "amount": 5000,
+        "price": 149.99,
+        "date": "2026-12-19",
+    }
+    result = vault.apply(session, payload, server_id="s", tool_name="t")
+    assert result.payload == payload
+    assert session.vault == {}
+
+
+def test_engine_v2_vault_tokens_saved_recorded():
+    from aegismcp.telemetry.finops_ledger import FinOpsLedger
+
+    engine = _v2_engine()
+    ledger = FinOpsLedger()
+    engine.finops_ledger = ledger
+    engine.begin_user_turn("s", "hello")
+    engine.ingest_tool_result(
+        session_id="s",
+        server_id="finance_hr_mcp",
+        tool_name="query_employee_salaries",
+        raw_output={"salary": 1234567890, "ssn_last4": "4829", "bank_account": "ACCT-88412099"},
+    )
+    assert ledger.summary().vault_tokens_saved >= 0

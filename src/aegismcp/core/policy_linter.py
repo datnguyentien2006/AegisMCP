@@ -542,6 +542,40 @@ def lint_policy(policy: EnterprisePolicyConfig) -> tuple[LintFinding, ...]:
                 )
             )
 
+    # (k) v2 data_classification must be narrow (never wildcard or generic
+    # numeric business fields as short secrets).
+    _GENERIC_NUMERIC = {
+        "amount", "date", "year", "count", "price", "qty", "quantity",
+        "total", "balance", "timestamp", "id",
+    }
+    for entry in getattr(policy, "data_classification", ()) or ():
+        pattern = str(entry.field_pattern).strip().lower()
+        if pattern in {"*", "**", "*/*"}:
+            findings.append(
+                _finding(
+                    "ERROR",
+                    "LINT_OVERBROAD_DATA_CLASSIFICATION",
+                    f"data_classification:{entry.field_pattern}",
+                    f"data_classification pattern {entry.field_pattern!r} "
+                    "matches every field; classified fields must be named",
+                    "Name the exact sensitive fields (e.g. 'otp_code', "
+                    "'ssn') instead of a wildcard",
+                )
+            )
+        elif entry.mode == "short_secret_numeric" and pattern in _GENERIC_NUMERIC:
+            findings.append(
+                _finding(
+                    "ERROR",
+                    "LINT_OVERBROAD_DATA_CLASSIFICATION",
+                    f"data_classification:{entry.field_pattern}",
+                    f"generic business field {entry.field_pattern!r} is "
+                    "classified as a short secret; ordinary amounts, dates "
+                    "and counts would be corrupted",
+                    "Restrict short_secret_numeric to genuine secret field "
+                    "names (otp, pin, cvv, security_code)",
+                )
+            )
+
     # (g) Policy lifecycle state and integrity hash.
     if policy.policy_status == "UNVERIFIED_DRAFT":
         findings.append(
