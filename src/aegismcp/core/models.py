@@ -419,6 +419,19 @@ class BudgetedLeasePolicy(BaseModel):
     scope_bind_fields: tuple[str, ...] = ()
 
 
+class FinOpsPolicyConfig(BaseModel):
+    """Layer 5A controls (tool pruning and prefix pinning)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_active_tools: int = 40
+    max_discoveries_per_session: int = 8
+    starter_top_k: int = 12
+    discovery_top_k: int = 6
+    server_cluster_boost: float = 0.15
+    always_pinned_tools: tuple[str, ...] = ()
+
+
 class DataClassificationRule(BaseModel):
     """Field-guided classification for hybrid (short-secret/PII) vaulting.
 
@@ -659,6 +672,8 @@ class EnterprisePolicyConfig(BaseModel):
     taint_mode: Literal["v1_monotonic", "dag_v2"] | None = None
     vault_mode: Literal["v1_opaque", "v2_hybrid"] | None = None
     egress_mode: Literal["v1_focused", "v2_stateful"] | None = None
+    finops_mode: Literal["off", "v2_pruning", "v2_full"] | None = None
+    finops: FinOpsPolicyConfig = Field(default_factory=lambda: FinOpsPolicyConfig())
     data_classification: tuple[DataClassificationRule, ...] = ()
 
     @property
@@ -681,6 +696,15 @@ class EnterprisePolicyConfig(BaseModel):
         if self.egress_mode is not None:
             return self.egress_mode
         return "v2_stateful" if str(self.policy_version).startswith("2") else "v1_focused"
+
+    @property
+    def effective_finops_mode(self) -> Literal["off", "v2_pruning", "v2_full"]:
+        """Layer 5A pruning is off for v1 policies, always (byte-identical)."""
+        if str(self.policy_version).startswith("1"):
+            return "off"
+        if self.finops_mode is not None:
+            return self.finops_mode
+        return "off"
 
     @field_validator("declassification_schemas", mode="after")
     @classmethod

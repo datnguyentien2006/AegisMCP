@@ -616,9 +616,17 @@ prompt_rules: []
 strict_heuristic_quarantine: false
 pin_store_path: null
 policy_status: LOCKED
-policy_sha256: e8a52f1228ba92c0ad236d46f79ac5ddd727fb62ee547237003e312b037bc4aa
+policy_sha256: 37aa1250a88598e846ad7d613d6860e4fa89adf95724e24617c3966337fb9a8e
 draft_source_manifest_sha256: null
 taint_mode: v1_monotonic
 vault_mode: null
 egress_mode: null
+finops_mode: null
+finops:
+  max_active_tools: 40
+  max_discoveries_per_session: 8
+  starter_top_k: 12
+  discovery_top_k: 6
+  server_cluster_boost: 0.15
+  always_pinned_tools: []
 data_classification: []

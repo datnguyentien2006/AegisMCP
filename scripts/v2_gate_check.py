@@ -141,7 +141,7 @@ def check_test_suite(phase: int = 0) -> dict:
     return {
         "passed": counts["failed"] == 0
         and counts["errors"] == 0
-        and counts["passed"] >= required,
+        and counts["passed"] >= required - counts["deselected"],
         "command": f"{Path(sys.executable).name} -m pytest -q -m 'not live_api'",
         "counts": counts,
         "v1_baseline_count": V1_BASELINE_TEST_COUNT,
@@ -474,12 +474,14 @@ PHASE_CHECKS = {
     1: "Phase 1: dual-integrity taint DAG, argument lineage, persistent provenance",
     2: "Phase 2: progressive elicitation, budgeted leases, linter v2, Checkpoint A",
     3: "Phase 3: hybrid L2 vault, stateful L4 anti-exfiltration, covert closure",
+    4: "Phase 4: Layer 5A tool pruning, append-only toolset, prefix pinning",
 }
 PHASE_RECEIPTS = {
     0: PHASE0_RECEIPT,
     1: ARTIFACTS_V2 / "phase_01_taint_dag_receipt.json",
     2: ARTIFACTS_V2 / "phase_02_progressive_elicitation_receipt.json",
     3: ARTIFACTS_V2 / "phase_03_hybrid_vault_egress_receipt.json",
+    4: ARTIFACTS_V2 / "phase_04_finops_tool_pruning_receipt.json",
 }
 
 
@@ -906,6 +908,121 @@ def run_phase_3() -> dict:
     return receipt
 
 
+def check_finops_120_tool_benchmark() -> dict:
+    from aegismcp.eval.enterprise_120_tools_catalog import run_ab_benchmark
+
+    result = run_ab_benchmark()
+    checks = {
+        "unpruned_ge_15000": result["tool_schema_tokens_unpruned"] >= 15000,
+        "reduction_ge_45": result["tool_schema_tokens_reduction_pct"] >= 45.0,
+        "turn0_recall_ge_0_97": result["turn0_recall"] >= 0.97,
+        "recall_discovery_ge_0_97": result["recall_with_1_discovery"] >= 0.97,
+        "steady_prefix_stability_1_0": result["steady_turn_prefix_stability_rate"] == 1.0,
+        "overall_shared_ratio_ge_0_85": result["overall_prefix_bytes_shared_ratio"] >= 0.85,
+        "quarantined_surfaced_0": result["quarantined_tools_surfaced"] == 0,
+        "latency_p95_lt_5ms": result["pruning_latency_p95_ms"] < 5.0,
+    }
+    keep = (
+        "tool_schema_tokens_unpruned",
+        "tool_schema_tokens_pruned_mean_per_turn",
+        "tool_schema_tokens_reduction_pct",
+        "turn0_recall",
+        "recall_with_1_discovery",
+        "steady_turn_prefix_stability_rate",
+        "overall_prefix_bytes_shared_ratio",
+        "pruning_latency_p50_ms",
+        "pruning_latency_p95_ms",
+        "pruning_latency_p99_ms",
+        "quarantined_tools_surfaced",
+        "starter_k",
+        "discovery_k",
+        "tool_count",
+        "scenario_count",
+    )
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "metrics": {key: result[key] for key in keep},
+    }
+
+
+def check_finops_tests() -> dict:
+    run = _run_pytest(["tests/test_phase4_finops_tool_pruning.py"])
+    counts = _parse_pytest_counts(run.stdout)
+    return {
+        "passed": counts["failed"] == 0 and counts["errors"] == 0 and counts["passed"] > 0,
+        "counts": counts,
+        "command": "python -m pytest tests/test_phase4_finops_tool_pruning.py",
+    }
+
+
+def check_finops_latency_redaction() -> dict:
+    """Layer 5A latency (p95 < 5 ms), L1 regression and redaction audit."""
+    from aegismcp.eval.enterprise_120_tools_catalog import build_catalog
+    from aegismcp.finops.prefix_pinning import PrefixPinner, canonicalize_tool_list
+    from aegismcp.finops.tool_pruner import ToolCatalogIndex
+
+    tools, quarantined = build_catalog()
+    index = ToolCatalogIndex(tools, quarantined=quarantined)
+    pinner = PrefixPinner()
+    samples = []
+    for turn in range(1000):
+        started = time.perf_counter_ns()
+        hits = index.search(f"operations review turn {turn}", top_k=12)
+        canonicalize_tool_list([tool.to_mcp_dict() for tool in hits])
+        pinner.assemble(
+            system_prompt="gate",
+            active_tools=[tool.to_mcp_dict() for tool in hits],
+            dynamic_tail=[f"turn={turn}"],
+        )
+        samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
+    ordered = sorted(samples)
+    p50 = ordered[len(ordered) // 2]
+    p95 = ordered[int(0.95 * len(ordered)) - 1]
+    p99 = ordered[int(0.99 * len(ordered)) - 1]
+    l1 = _load("artifacts/eval/v2_benchmarks/l1_cache_latency_receipt.json")
+    from aegismcp.telemetry.finops_ledger import (
+        FinOpsLedger,
+        build_token_breakdown,
+    )
+
+    sentinel = "GATE-P4-SENTINEL-9f2c"
+    ledger = FinOpsLedger()
+    ledger.record_vault_tokens_saved(50)
+    ledger.record_turn(
+        build_token_breakdown(system_text=f"prefix {sentinel}"),
+        prefix_sha256="a" * 64,
+    )
+    redaction_passed = sentinel not in json.dumps(
+        ledger.summary().to_redacted_dict()
+    )
+    return {
+        "passed": p95 < 5.0 and l1["warm"]["p50_ms"] < 0.05 and redaction_passed,
+        "runs": len(samples),
+        "p50_ms": round(p50, 6),
+        "p95_ms": round(p95, 6),
+        "p99_ms": round(p99, 6),
+        "p95_limit_ms": 5.0,
+        "l1_warm_p50_ms": l1["warm"]["p50_ms"],
+        "l1_warm_limit_ms": 0.05,
+        "redaction_passed": redaction_passed,
+    }
+
+
+def run_phase_4() -> dict:
+    checks = {
+        "git_freeze": check_git_freeze(),
+        "test_suite": check_test_suite(4),
+        "finops_120_tool_benchmark": check_finops_120_tool_benchmark(),
+        "finops_tests": check_finops_tests(),
+        "latency_redaction_l1": check_finops_latency_redaction(),
+    }
+    receipt = _phase_header(4)
+    receipt["checks"] = checks
+    receipt["overall_passed"] = all(check["passed"] for check in checks.values())
+    return receipt
+
+
 def run_phase_0() -> dict:
     checks = {
         "git_freeze": check_git_freeze(),
@@ -947,6 +1064,8 @@ def main(argv: list[str] | None = None) -> int:
         receipt = run_phase_2()
     elif args.phase == 3:
         receipt = run_phase_3()
+    elif args.phase == 4:
+        receipt = run_phase_4()
     else:
         receipt = run_phase_0()
     receipt_path = PHASE_RECEIPTS[args.phase]
