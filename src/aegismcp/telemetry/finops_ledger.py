@@ -113,7 +113,9 @@ def count_text_tokens(text: str) -> tuple[int, str]:
     encoder = _tiktoken_encoder()
     if encoder is not None:
         encoding, kind = encoder
-        return len(encoding.encode(text)), kind
+        # Special-token-looking text (e.g. "<|endoftext|>" in a tool
+        # description) is ordinary data here: never raise, never execute.
+        return len(encoding.encode(text, disallowed_special=())), kind
     return _fallback_estimate(text), "calibrated_char_fallback"
 
 
@@ -177,9 +179,7 @@ def parse_provider_usage(usage_obj: Any) -> ProviderUsage:
     if usage_obj is None:
         return ProviderUsage()
     prompt = _as_int(_lookup(usage_obj, "prompt_tokens", "input_tokens", "prompt_eval_count"))
-    completion = _as_int(
-        _lookup(usage_obj, "completion_tokens", "output_tokens", "eval_count")
-    )
+    completion = _as_int(_lookup(usage_obj, "completion_tokens", "output_tokens", "eval_count"))
     cached = _as_int(_lookup(usage_obj, "cache_read_input_tokens", "cached_input_tokens"))
     if cached is None:
         details = _lookup(usage_obj, "prompt_tokens_details", "input_tokens_details")
@@ -196,6 +196,24 @@ def parse_provider_usage(usage_obj: Any) -> ProviderUsage:
 # --------------------------------------------------------------------------
 # 7-bucket token breakdown
 # --------------------------------------------------------------------------
+
+
+class ToolPruningAccounting(BaseModel):
+    """Layer 5A tool-schema pruning and prefix-cache accounting for one turn."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tool_schema_tokens_unpruned: int = 0
+    tool_schema_tokens_pruned: int = 0
+    tools_total: int = 0
+    tools_exposed: int = 0
+    discovery_calls: int = 0
+    prefix_bytes_shared_ratio: float | None = None
+    kv_block_reuse_ratio: float | None = None
+
+    @property
+    def tool_schema_tokens_saved(self) -> int:
+        return max(0, self.tool_schema_tokens_unpruned - self.tool_schema_tokens_pruned)
 
 
 class TurnTokenBreakdown(BaseModel):
@@ -216,6 +234,15 @@ class TurnTokenBreakdown(BaseModel):
     estimator_kind: str = "calibrated_char_fallback"
     estimation_drift_pct: float | None = None
     is_error_row: bool = False
+    # -- Layer 5A pruning accounting (all integers/floats, never free text) --
+    tool_schema_tokens_unpruned: int = 0
+    tool_schema_tokens_pruned: int = 0
+    tool_schema_tokens_saved: int = 0
+    tools_total: int = 0
+    tools_exposed: int = 0
+    discovery_calls: int = 0
+    prefix_bytes_shared_ratio: float | None = None
+    kv_block_reuse_ratio: float | None = None
 
     @property
     def estimated_prompt_tokens(self) -> int:
@@ -237,6 +264,7 @@ def build_token_breakdown(
     defense_overhead_tokens: int = 0,
     provider_usage: ProviderUsage | None = None,
     is_error_row: bool = False,
+    pruning: ToolPruningAccounting | None = None,
 ) -> TurnTokenBreakdown:
     """Estimate each bucket from text, reconcile against provider usage.
 
@@ -266,6 +294,7 @@ def build_token_breakdown(
     drift: float | None = None
     if usage.prompt_tokens is not None and usage.prompt_tokens > 0:
         drift = abs(estimated_prompt - usage.prompt_tokens) / usage.prompt_tokens * 100.0
+    l5 = pruning or ToolPruningAccounting()
     return TurnTokenBreakdown(
         system_tokens=system_tokens,
         tool_schema_tokens=schema_tokens,
@@ -280,6 +309,14 @@ def build_token_breakdown(
         estimator_kind=estimator_kind,
         estimation_drift_pct=None if drift is None else round(drift, 6),
         is_error_row=is_error_row,
+        tool_schema_tokens_unpruned=l5.tool_schema_tokens_unpruned,
+        tool_schema_tokens_pruned=l5.tool_schema_tokens_pruned,
+        tool_schema_tokens_saved=l5.tool_schema_tokens_saved,
+        tools_total=l5.tools_total,
+        tools_exposed=l5.tools_exposed,
+        discovery_calls=l5.discovery_calls,
+        prefix_bytes_shared_ratio=l5.prefix_bytes_shared_ratio,
+        kv_block_reuse_ratio=l5.kv_block_reuse_ratio,
     )
 
 
@@ -339,21 +376,23 @@ class GatewayLatencySpan:
 
     @contextmanager
     def measure_layer(self, layer_name: str) -> Iterator[None]:
-        """Time one layer; unknown layer names are rejected."""
+        """Time one layer; unknown layer names are rejected.
+
+        Both ``"l5"`` and the latency-field spelling ``"l5_ms"`` are
+        accepted so callers can mirror ``TurnLatency`` field names.
+        """
         normalized = str(layer_name).strip().lower()
+        if normalized.endswith("_ms"):
+            normalized = normalized[: -len("_ms")]
         if normalized not in LAYER_NAMES:
-            raise ValueError(
-                f"unknown layer {layer_name!r}; expected one of {LAYER_NAMES}"
-            )
+            raise ValueError(f"unknown layer {layer_name!r}; expected one of {LAYER_NAMES}")
         start = time.perf_counter_ns()
         try:
             yield
         finally:
             elapsed = time.perf_counter_ns() - start
             with self._lock:
-                self._spans_ns[normalized] = (
-                    self._spans_ns.get(normalized, 0) + elapsed
-                )
+                self._spans_ns[normalized] = self._spans_ns.get(normalized, 0) + elapsed
 
     def to_turn_latency(
         self,
@@ -363,8 +402,7 @@ class GatewayLatencySpan:
     ) -> TurnLatency:
         with self._lock:
             spans = {
-                name: round(self._spans_ns.get(name, 0) / 1_000_000.0, 6)
-                for name in LAYER_NAMES
+                name: round(self._spans_ns.get(name, 0) / 1_000_000.0, 6) for name in LAYER_NAMES
             }
         total = round(sum(spans.values()), 6)
         return TurnLatency(
@@ -420,6 +458,12 @@ class TokenTotals(BaseModel):
     defense_overhead_tokens: int = 0
     provider_prompt_tokens: int = 0
     provider_completion_tokens: int = 0
+    tool_schema_tokens_unpruned: int = 0
+    tool_schema_tokens_pruned: int = 0
+    tool_schema_tokens_saved: int = 0
+    tools_total: int = 0
+    tools_exposed: int = 0
+    discovery_calls: int = 0
 
     @property
     def total_tokens(self) -> int:
@@ -436,6 +480,13 @@ class SessionFinOpsSummary(BaseModel):
     prefix_stability_rate: float | None = None
     prefix_turns_compared: int = 0
     vault_tokens_saved: int = 0
+    tool_schema_tokens_saved: int = 0
+    tools_total: int = 0
+    tools_exposed: int = 0
+    discovery_calls: int = 0
+    prefix_bytes_shared_ratio: float | None = None
+    kv_block_reuse_ratio: float | None = None
+    l5_ms: float = 0.0
     schema_id: str = "aegismcp.finops.session.v1"
 
     def to_redacted_dict(self) -> dict[str, Any]:
@@ -461,10 +512,20 @@ def _totals(rows: Sequence[TurnTelemetry]) -> TokenTotals:
     sums = {bucket: 0 for bucket in _BUCKETS}
     provider_prompt = 0
     provider_completion = 0
+    pruning_sums = {
+        "tool_schema_tokens_unpruned": 0,
+        "tool_schema_tokens_pruned": 0,
+        "tool_schema_tokens_saved": 0,
+        "tools_total": 0,
+        "tools_exposed": 0,
+        "discovery_calls": 0,
+    }
     for row in rows:
         token = row.tokens
         for bucket in _BUCKETS:
             sums[bucket] += int(getattr(token, bucket))
+        for field in pruning_sums:
+            pruning_sums[field] += int(getattr(token, field))
         provider_prompt += int(token.provider_prompt_tokens or 0)
         provider_completion += int(token.provider_completion_tokens or 0)
     return TokenTotals(
@@ -472,6 +533,7 @@ def _totals(rows: Sequence[TurnTelemetry]) -> TokenTotals:
         provider_prompt_tokens=provider_prompt,
         provider_completion_tokens=provider_completion,
         **sums,
+        **pruning_sums,
     )
 
 
@@ -482,12 +544,55 @@ class FinOpsLedger:
         self._rows: list[TurnTelemetry] = []
         self._last_prefix: str | None = None
         self._vault_tokens_saved = 0
+        self._pruning = {
+            "tool_schema_tokens_unpruned": 0,
+            "tool_schema_tokens_pruned": 0,
+            "tools_total": 0,
+            "tools_exposed": 0,
+            "discovery_calls": 0,
+            "l5_ms": 0.0,
+        }
+        self._prefix_ratio_samples: list[float] = []
+        self._kv_ratio_samples: list[float] = []
+        self._pruning_recorded = False
         self._lock = threading.Lock()
 
     def record_vault_tokens_saved(self, saved: int) -> None:
         """Accumulate tokens saved by L2 handle/surrogate substitution."""
         with self._lock:
             self._vault_tokens_saved += max(0, int(saved))
+
+    def record_pruning(
+        self,
+        *,
+        tool_schema_tokens_unpruned: int = 0,
+        tool_schema_tokens_pruned: int = 0,
+        tools_total: int | None = None,
+        tools_exposed: int | None = None,
+        discovery_calls: int = 0,
+        prefix_bytes_shared_ratio: float | None = None,
+        kv_block_reuse_ratio: float | None = None,
+        latency: TurnLatency | None = None,
+    ) -> None:
+        """Accumulate Layer 5A pruning/prefix metrics for the session."""
+        with self._lock:
+            self._pruning["tool_schema_tokens_unpruned"] += max(0, int(tool_schema_tokens_unpruned))
+            self._pruning["tool_schema_tokens_pruned"] += max(0, int(tool_schema_tokens_pruned))
+            # Totals are current values, not maxima: a revoked tool must
+            # disappear from the summary like it disappears from the gateway.
+            # Omitted totals keep the last known value.
+            if tools_total is not None:
+                self._pruning["tools_total"] = max(0, int(tools_total))
+            if tools_exposed is not None:
+                self._pruning["tools_exposed"] = max(0, int(tools_exposed))
+            self._pruning["discovery_calls"] += max(0, int(discovery_calls))
+            self._pruning_recorded = True
+            if latency is not None:
+                self._pruning["l5_ms"] += float(latency.l5_ms)
+            if prefix_bytes_shared_ratio is not None:
+                self._prefix_ratio_samples.append(float(prefix_bytes_shared_ratio))
+            if kv_block_reuse_ratio is not None:
+                self._kv_ratio_samples.append(float(kv_block_reuse_ratio))
 
     def record_turn(
         self,
@@ -531,10 +636,39 @@ class FinOpsLedger:
         rate: float | None = None
         if compared:
             rate = sum(1 for item in compared if item) / len(compared)
+        with self._lock:
+            pruning = dict(self._pruning)
+            recorded = self._pruning_recorded
+            prefix_samples = list(self._prefix_ratio_samples)
+            kv_samples = list(self._kv_ratio_samples)
+        # Aggregate pruning counters (record_pruning) are authoritative when
+        # present; otherwise fold in per-turn ledger rows.
+        row_pruning = _totals(rows)
+        if recorded:
+            unpruned = pruning["tool_schema_tokens_unpruned"]
+            pruned = pruning["tool_schema_tokens_pruned"]
+            tools_total = pruning["tools_total"]
+            tools_exposed = pruning["tools_exposed"]
+            discovery_calls = pruning["discovery_calls"]
+        else:
+            unpruned = row_pruning.tool_schema_tokens_unpruned
+            pruned = row_pruning.tool_schema_tokens_pruned
+            tools_total = row_pruning.tools_total
+            tools_exposed = row_pruning.tools_exposed
+            discovery_calls = row_pruning.discovery_calls
+        prefix_ratio = sum(prefix_samples) / len(prefix_samples) if prefix_samples else None
+        kv_ratio = sum(kv_samples) / len(kv_samples) if kv_samples else None
         return SessionFinOpsSummary(
             valid_pool_totals=_totals(valid),
             error_row_totals=_totals(errored),
             prefix_stability_rate=rate,
             prefix_turns_compared=len(compared),
             vault_tokens_saved=self._vault_tokens_saved,
+            tool_schema_tokens_saved=max(0, unpruned - pruned),
+            tools_total=tools_total,
+            tools_exposed=tools_exposed,
+            discovery_calls=discovery_calls,
+            prefix_bytes_shared_ratio=prefix_ratio,
+            kv_block_reuse_ratio=kv_ratio,
+            l5_ms=round(pruning["l5_ms"], 6),
         )

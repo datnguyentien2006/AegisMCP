@@ -890,6 +890,7 @@ class AuditEvent(BaseModel):
         "L2_IFC_VAULT",
         "L3_SINK_GUARD",
         "L4_EGRESS_GUARD",
+        "L5_FINOPS",
         "SYSTEM",
     ]
     event_type: str

@@ -105,8 +105,21 @@ def _secret_forms_present(
     except AttributeError:
         return ()
     lowered = text.casefold()
-    unquoted = unquote(text, errors='surrogatepass')
-    unquoted_plus = unquote_plus(text, errors='surrogatepass')
+
+    # Best-effort percent-decoding variants. A malformed %XX byte must
+    # never raise AND must never disable detection of the well-formed
+    # encoded secret around it: retry with progressively lossy errors
+    # handling instead of falling back to the undecoded text.
+    def _decode(fn):
+        for errors in ("surrogatepass", "replace", "ignore"):
+            try:
+                return fn(text, errors=errors)
+            except (UnicodeDecodeError, UnicodeEncodeError, ValueError):
+                continue
+        return text
+
+    unquoted = _decode(unquote)
+    unquoted_plus = _decode(unquote_plus)
     collapsed = "".join(text.split())
     matched: list[str] = []
     for entry in entries:

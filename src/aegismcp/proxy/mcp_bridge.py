@@ -44,6 +44,7 @@ from aegismcp.core.models import (
     PolicyDecision,
     SecurityLabel,
 )
+from aegismcp.finops.tool_pruner import DISCOVER_TOOL_NAME, DISCOVER_TOOL_SCHEMA
 from aegismcp.layers.engine import AegisEngine
 from aegismcp.layers.manifest_guard import ToolSchemaDescriptor
 
@@ -268,6 +269,41 @@ class LocalEngineBackend:
         )
         return tokenized
 
+    # -- Layer 5A delegation (no-ops when the policy disables pruning) ------
+    async def l5_register_server_tools(
+        self,
+        session_id: str,
+        server_id: str,
+        presented: Sequence[ToolSchemaDescriptor],
+        accepted: Sequence[ToolSchemaDescriptor],
+    ) -> None:
+        self.engine.l5_register_server_tools(
+            session_id=session_id,
+            server_id=server_id,
+            presented=presented,
+            accepted=accepted,
+        )
+
+    async def l5_project_tools_list(
+        self, session_id: str, server_id: str
+    ) -> list[dict] | None:
+        return self.engine.l5_project_tools_list(session_id, server_id)
+
+    async def l5_handle_discover(
+        self, session_id: str, arguments: dict
+    ) -> dict | None:
+        return self.engine.l5_handle_discover(session_id, arguments)
+
+    async def l5_is_tool_active(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> bool | None:
+        return self.engine.l5_is_tool_active(session_id, server_id, tool_name)
+
+    async def record_l5_tool_denied(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> None:
+        self.engine.record_l5_tool_denied(session_id, server_id, tool_name)
+
     async def redact_text(self, session_id: str, text: str) -> str:
         session = self.engine.get_or_create_session(session_id)
         entries = sorted(
@@ -478,6 +514,61 @@ class SidecarHTTPBackend:
         if not isinstance(body, dict) or "output" not in body:
             raise RuntimeError("sidecar returned invalid prompt ingest response")
         return body["output"]
+
+    # -- Layer 5A over HTTP (mirrors the LocalEngineBackend surface) --------
+    async def l5_register_server_tools(
+        self,
+        session_id: str,
+        server_id: str,
+        presented: Sequence[ToolSchemaDescriptor],
+        accepted: Sequence[ToolSchemaDescriptor],
+    ) -> None:
+        await self._post_json(
+            self._session_path(session_id, "/l5/register"),
+            {
+                "server_id": server_id,
+                "presented": [tool.model_dump(mode="json") for tool in presented],
+                "accepted": [tool.model_dump(mode="json") for tool in accepted],
+            },
+        )
+
+    async def l5_project_tools_list(
+        self, session_id: str, server_id: str
+    ) -> list[dict] | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/project"),
+            {"server_id": server_id},
+        )
+        tools = body.get("tools") if isinstance(body, dict) else None
+        return tools if isinstance(tools, list) else None
+
+    async def l5_handle_discover(
+        self, session_id: str, arguments: dict
+    ) -> dict | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/discover"),
+            {"arguments": dict(arguments)},
+        )
+        result = body.get("result") if isinstance(body, dict) else None
+        return result if isinstance(result, dict) else None
+
+    async def l5_is_tool_active(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> bool | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/active"),
+            {"server_id": server_id, "tool_name": tool_name},
+        )
+        active = body.get("active") if isinstance(body, dict) else None
+        return active if isinstance(active, bool) else None
+
+    async def record_l5_tool_denied(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> None:
+        await self._post_json(
+            self._session_path(session_id, "/l5/denied"),
+            {"server_id": server_id, "tool_name": tool_name},
+        )
 
     async def redact_text(self, session_id: str, text: str) -> str:
         payload = {
@@ -1420,13 +1511,17 @@ class MCPBridge:
                 continue
             parsed_entries.append((name, description, copy.deepcopy(raw_schema)))
 
+        l5_authoritative = True
         try:
             accepted = await self.backend.verify_manifest(
                 self.session_id, self.server_id, descriptors
             )
         except Exception:
             # Fail closed: an unverifiable manifest filters out every tool.
+            # This is NOT a definitive L1 rejection, so Layer 5A must not
+            # record a sticky revocation from it.
             accepted = []
+            l5_authoritative = False
         self._pinned_tool_names = {tool.tool_name for tool in accepted or []}
         if accepted:
             self._verified_servers.add(self.server_id)
@@ -1438,6 +1533,7 @@ class MCPBridge:
             self._verified_servers.discard(self.server_id)
             self._invalidated_servers.add(self.server_id)
             accepted = []
+            l5_authoritative = False
         accepted_keys: list[tuple[str, str, str]] = []
         for tool in accepted or []:
             try:
@@ -1473,6 +1569,42 @@ class MCPBridge:
                     "inputSchema": copy.deepcopy(raw_schema),
                 }
             )
+        # Layer 5A: register this server's L1 outcome, then project the
+        # append-only active toolset (+ the discovery meta-tool). Only a
+        # definitive L1 answer may update the toolset; a transient verify
+        # failure or a list_changed race returns an empty catalog for this
+        # response without revoking anything. A projection failure fails
+        # closed to the meta-tool alone.
+        if l5_authoritative:
+            l5_register = getattr(self.backend, "l5_register_server_tools", None)
+            l5_project = getattr(self.backend, "l5_project_tools_list", None)
+            projection_ok = True
+            if callable(l5_register):
+                try:
+                    await l5_register(
+                        self.session_id, self.server_id, descriptors, accepted or []
+                    )
+                except Exception:
+                    projection_ok = False
+            if callable(l5_project):
+                projected = None
+                try:
+                    projected = await l5_project(self.session_id, self.server_id)
+                except Exception:
+                    projection_ok = False
+                if projection_ok and projected is not None:
+                    filtered = projected
+                elif not projection_ok:
+                    filtered = [dict(DISCOVER_TOOL_SCHEMA)]
+            elif not projection_ok:
+                filtered = []
+        else:
+            filtered = []
+        if self._generation != _gen_at_entry:
+            # list_changed landed while L5 was registering/projecting: the
+            # response is stale. It is dropped here; the next definitive
+            # tools/list re-registers and repairs the gateway state.
+            filtered = []
         response = copy.deepcopy(resp)
         response["result"]["tools"] = filtered
         # Redact every string leaf of the ENTIRE rebuilt response
@@ -1525,6 +1657,58 @@ class MCPBridge:
             }
             return _blocked_response(req_id, refusal)
         args = params.get("arguments") or {}
+
+        # Layer 5A meta-tool: intercepted inside the gateway, NEVER
+        # forwarded to any child MCP server (and never L1-pin checked,
+        # because it is a gateway tool and not part of a server manifest).
+        if tool_name == DISCOVER_TOOL_NAME:
+            discover_fn = getattr(self.backend, "l5_handle_discover", None)
+            if not callable(discover_fn):
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_DISCOVERY_UNSUPPORTED",
+                        "explanation": "tool discovery is not enabled for this session",
+                        "triggered_invariants": ["L5_DISCOVERY_UNSUPPORTED"],
+                    },
+                )
+            try:
+                discovery = await discover_fn(self.session_id, copy.deepcopy(args))
+            except Exception:
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_DISCOVERY_ERROR",
+                        "explanation": "tool discovery failed",
+                        "triggered_invariants": ["L5_DISCOVERY_ERROR"],
+                    },
+                )
+            if discovery is None:
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_DISCOVERY_UNSUPPORTED",
+                        "explanation": "tool discovery is not enabled for this session",
+                        "triggered_invariants": ["L5_DISCOVERY_UNSUPPORTED"],
+                    },
+                )
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(discovery, ensure_ascii=False),
+                        }
+                    ],
+                    "structuredContent": discovery,
+                    "isError": False,
+                },
+            }
 
         _gen_at_entry = self._generation
         if self.server_id not in self._verified_servers:
@@ -1584,6 +1768,37 @@ class MCPBridge:
                 "triggered_invariants": ["L1_UNPINNED_TOOL_DENIED"],
             }
             return _blocked_response(req_id, refusal)
+
+        # Layer 5A exposure check: a tool the pruner never admitted (and
+        # has not been discovered yet) cannot be called. Fail closed when
+        # the check itself errors.
+        l5_active_fn = getattr(self.backend, "l5_is_tool_active", None)
+        if callable(l5_active_fn):
+            try:
+                l5_active = await l5_active_fn(
+                    self.session_id, self.server_id, tool_name
+                )
+            except Exception:
+                l5_active = False
+            if l5_active is False:
+                denial_hook = getattr(self.backend, "record_l5_tool_denied", None)
+                if callable(denial_hook):
+                    try:
+                        await denial_hook(self.session_id, self.server_id, tool_name)
+                    except Exception:
+                        pass
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_TOOL_NOT_DISCOVERED",
+                        "explanation": (
+                            "tool is not in the active pruned toolset; "
+                            "call aegis_discover_tools first"
+                        ),
+                        "triggered_invariants": ["L5_TOOL_NOT_DISCOVERED"],
+                    },
+                )
 
         meta = params.get("_meta")
         hitl_token: str | None = None

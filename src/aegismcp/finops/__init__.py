@@ -1,5 +1,6 @@
 """Layer 5A FinOps: tool-schema pruning and KV prefix-cache pinning."""
 
+from aegismcp.finops.gateway import FinOpsGateway
 from aegismcp.finops.prefix_pinning import (
     PrefixPinnedPayload,
     PrefixPinner,
@@ -17,6 +18,7 @@ from aegismcp.finops.tool_pruner import (
     SessionToolsetState,
     ToolCatalogIndex,
     ToolDescriptor,
+    expand_query_terms,
     tokenize,
 )
 
@@ -26,6 +28,7 @@ __all__ = [
     "AppendOnlySessionToolset",
     "DiscoveryResult",
     "EmbeddingScorer",
+    "FinOpsGateway",
     "PrefixPinnedPayload",
     "PrefixPinner",
     "SessionToolsetState",
@@ -34,6 +37,7 @@ __all__ = [
     "assemble_prefix_pinned_payload",
     "canonicalize_tool_list",
     "canonicalize_tool_schema",
+    "expand_query_terms",
     "project_tools",
     "tokenize",
 ]

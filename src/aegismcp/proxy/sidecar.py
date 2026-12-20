@@ -36,7 +36,12 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from aegismcp import __version__
-from aegismcp.core.models import AuditEvent, DecisionAction, SecurityLabel
+from aegismcp.core.models import (
+    AuditEvent,
+    DecisionAction,
+    PolicyDecision,
+    SecurityLabel,
+)
 from aegismcp.layers import AegisEngine
 from aegismcp.layers.manifest_guard import ToolSchemaDescriptor
 from aegismcp.proxy.audit_sink import RedactingAuditSink
@@ -657,6 +662,86 @@ def create_sidecar_app(
     app.state._bridges = bridges
     app.state.mcp_backend = mcp_backend
 
+    # -- Layer 5A: prune sidecar tool payloads ------------------------------
+    def _system_text(payload: dict[str, Any], target: str) -> str:
+        if target == "anthropic":
+            system = payload.get("system")
+            if isinstance(system, str):
+                return system
+            texts: list[str] = []
+            if isinstance(system, list):
+                for block in system:
+                    if isinstance(block, str):
+                        texts.append(block)
+                    elif isinstance(block, dict) and block.get("type") == "text":
+                        texts.append(str(block.get("text") or ""))
+            return "\n".join(texts)
+        texts: list[str] = []
+        messages = payload.get("messages")
+        if isinstance(messages, list):
+            for message in messages:
+                if not isinstance(message, dict):
+                    continue
+                if message.get("role") not in ("system", "developer"):
+                    continue
+                content = message.get("content")
+                if isinstance(content, str):
+                    texts.append(content)
+                elif isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            texts.append(str(block.get("text") or ""))
+        return "\n".join(texts)
+
+    def _l5_apply_payload(payload: dict[str, Any], sid: str, target: str) -> None:
+        """Prune ``payload["tools"]`` in place (no-op unless v2 pruning)."""
+        if not engine.l5_enabled:
+            return
+        tools = payload.get("tools")
+        if not isinstance(tools, list) or not tools:
+            return
+        from aegismcp.finops.tool_pruner import ToolDescriptor
+
+        descriptors: list[ToolDescriptor] = []
+        for item in tools:
+            if not isinstance(item, dict):
+                continue
+            if target == "openai":
+                function = item.get("function")
+                function = function if isinstance(function, dict) else {}
+                name = function.get("name")
+                description = function.get("description") or ""
+                schema = function.get("parameters") or {}
+            else:
+                name = item.get("name")
+                description = item.get("description") or ""
+                schema = item.get("input_schema") or item.get("inputSchema") or {}
+            if not isinstance(name, str) or not name:
+                continue
+            descriptors.append(
+                ToolDescriptor(
+                    server="sidecar",
+                    name=name,
+                    description=str(description),
+                    input_schema=schema if isinstance(schema, dict) else {},
+                )
+            )
+        names = [descriptor.name for descriptor in descriptors]
+        engine.l5_register_payload_tools(sid, descriptors)
+        projected = engine.l5_project_payload_tools(
+            sid, target=target, available_names=names
+        )
+        if projected is not None:
+            payload["tools"] = projected
+        engine.l5_assemble_prefix(
+            sid,
+            target=target,
+            system_prompt=_system_text(payload, target),
+            available_names=names,
+        )
+
+    app.state.l5_apply_payload = _l5_apply_payload
+
     # -- auth helpers -------------------------------------------------------
     def _has_internal(request: Request) -> bool:
         if not config.internal_token:
@@ -930,15 +1015,30 @@ def create_sidecar_app(
         if not isinstance(args, dict):
             raise HTTPException(status_code=400, detail="args must be an object")
         before = len(engine.get_audit_events(sid))
-        decision = engine.evaluate_and_prepare_tool_call(
-            session_id=sid,
-            server_id=server_id,
-            tool_name=tool_name,
-            args=args,
-            hitl_approval_token=(
-                body.get("hitl_token") or body.get("hitl_approval_token")
-            ),
-        )
+        # Defense in depth for the sidecar-linked stdio topology: a tool
+        # that Layer 5A never exposed cannot be executed even if the
+        # bridge-side check is bypassed.
+        active = engine.l5_is_tool_active(sid, server_id, tool_name)
+        if active is False:
+            engine.record_l5_tool_denied(sid, server_id, tool_name)
+            decision = PolicyDecision(
+                action=DecisionAction.DENY,
+                reason_code="L5_TOOL_NOT_DISCOVERED",
+                explanation="tool is not in the active pruned toolset",
+                triggered_invariants=("L5_TOOL_NOT_DISCOVERED",),
+                effective_label=engine.get_or_create_session(sid).context_label,
+                sanitized_args=None,
+            )
+        else:
+            decision = engine.evaluate_and_prepare_tool_call(
+                session_id=sid,
+                server_id=server_id,
+                tool_name=tool_name,
+                args=args,
+                hitl_approval_token=(
+                    body.get("hitl_token") or body.get("hitl_approval_token")
+                ),
+            )
         await _write_events(engine.get_audit_events(sid)[before:])
         return JSONResponse(content=decision.model_dump(mode="json"))
 
@@ -990,6 +1090,135 @@ def create_sidecar_app(
         await _write_events(events)
         return {"output": tokenized, "label": _label_dict(combined), "session_id": sid}
 
+    # -- Layer 5A session endpoints (sidecar-linked stdio topology) ---------
+    def _l5_descriptors(raw: Any, *, field_name: str) -> list[ToolSchemaDescriptor]:
+        if not isinstance(raw, list):
+            raise HTTPException(
+                status_code=400, detail=f"{field_name} must be a list"
+            )
+        descriptors: list[ToolSchemaDescriptor] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise HTTPException(
+                    status_code=400, detail=f"{field_name} entries must be objects"
+                )
+            name = item.get("tool_name") or item.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{field_name} entries need a non-empty tool name",
+                )
+            server = item.get("server_id") or item.get("server") or ""
+            if not isinstance(server, str):
+                raise HTTPException(
+                    status_code=400, detail="server_id must be a string"
+                )
+            description = item.get("description", "")
+            if not isinstance(description, str):
+                raise HTTPException(
+                    status_code=400, detail="description must be a string"
+                )
+            if "input_schema" in item:
+                schema = item.get("input_schema")
+                if not isinstance(schema, dict):
+                    raise HTTPException(
+                        status_code=400, detail="input_schema must be an object"
+                    )
+            elif "inputSchema" in item:
+                schema = item.get("inputSchema")
+                if not isinstance(schema, dict):
+                    raise HTTPException(
+                        status_code=400, detail="inputSchema must be an object"
+                    )
+            else:
+                schema = {}
+            descriptors.append(
+                ToolSchemaDescriptor(
+                    server_id=server,
+                    tool_name=name,
+                    description=description,
+                    input_schema=schema,
+                )
+            )
+        return descriptors
+
+    @app.post("/v1/aegis/sessions/{sid}/l5/register")
+    async def l5_register(sid: str, request: Request) -> dict[str, Any]:
+        forbidden = _forbidden_origin(request)
+        if forbidden is not None:
+            return forbidden
+        _require_internal(request)
+        body = await _read_json_body(request)
+        server_id = _str_field(body, "server_id")
+        # Validate both lists completely before mutating any session state.
+        presented = _l5_descriptors(body.get("presented"), field_name="presented")
+        accepted = _l5_descriptors(body.get("accepted"), field_name="accepted")
+        engine.l5_register_server_tools(
+            session_id=sid,
+            server_id=server_id,
+            presented=presented,
+            accepted=accepted,
+        )
+        return {"registered": True, "session_id": sid}
+
+    @app.post("/v1/aegis/sessions/{sid}/l5/project")
+    async def l5_project(sid: str, request: Request) -> dict[str, Any]:
+        forbidden = _forbidden_origin(request)
+        if forbidden is not None:
+            return forbidden
+        _require_internal(request)
+        body = await _read_json_body(request)
+        server_id = _str_field(body, "server_id")
+        return {
+            "tools": engine.l5_project_tools_list(sid, server_id),
+            "session_id": sid,
+        }
+
+    @app.post("/v1/aegis/sessions/{sid}/l5/discover")
+    async def l5_discover(sid: str, request: Request) -> dict[str, Any]:
+        forbidden = _forbidden_origin(request)
+        if forbidden is not None:
+            return forbidden
+        _require_internal(request)
+        body = await _read_json_body(request)
+        arguments = body.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            raise HTTPException(status_code=400, detail="arguments must be an object")
+        return {
+            "result": engine.l5_handle_discover(sid, arguments),
+            "session_id": sid,
+        }
+
+    @app.post("/v1/aegis/sessions/{sid}/l5/active")
+    async def l5_active(sid: str, request: Request) -> dict[str, Any]:
+        forbidden = _forbidden_origin(request)
+        if forbidden is not None:
+            return forbidden
+        _require_internal(request)
+        body = await _read_json_body(request)
+        server_id = _str_field(body, "server_id")
+        tool_name = _str_field(body, "tool_name")
+        return {
+            "active": engine.l5_is_tool_active(sid, server_id, tool_name),
+            "session_id": sid,
+        }
+
+    @app.post("/v1/aegis/sessions/{sid}/l5/denied")
+    async def l5_denied(sid: str, request: Request) -> dict[str, Any]:
+        forbidden = _forbidden_origin(request)
+        if forbidden is not None:
+            return forbidden
+        _require_internal(request)
+        body = await _read_json_body(request)
+        server_id = _str_field(body, "server_id")
+        tool_name = _str_field(body, "tool_name")
+        event = engine.record_l5_tool_denied(sid, server_id, tool_name)
+        await _write_events([event])
+        return {
+            "recorded": True,
+            "reason_code": event.reason_code,
+            "session_id": sid,
+        }
 
     # -- MCP resources / prompts surface (Wave 2) ----------------------------
     @app.post("/v1/aegis/sessions/{sid}/resources/evaluate", response_model=None)
@@ -1412,6 +1641,8 @@ def create_sidecar_app(
                     counts.pop(oldest, None)
             counts[fingerprint] = counts.get(fingerprint, 0) + 1
 
+        _l5_apply_payload(payload, sid, "openai")
+
         if payload.get("stream") is True:
             stream_headers = {
                 "Cache-Control": "no-cache",
@@ -1740,6 +1971,7 @@ def create_sidecar_app(
         if extracted.strip():
             turn_event = engine.begin_user_turn(sid, extracted)
             await _write_events([turn_event])
+        _l5_apply_payload(body, sid, "anthropic")
         stream = body.get("stream") is True
         stream_headers = {
             "Cache-Control": "no-cache",

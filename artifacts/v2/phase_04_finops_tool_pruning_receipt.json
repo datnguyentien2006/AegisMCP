@@ -2,14 +2,14 @@
   "schema": "aegismcp.phase_baseline_receipt.v1",
   "phase": 4,
   "phase_title": "Phase 4: Layer 5A tool pruning, append-only toolset, prefix pinning",
-  "generated_at_utc": "2026-12-20T00:59:21.713128+00:00",
+  "generated_at_utc": "2026-12-20T04:08:13.892354+00:00",
   "environment": {
     "python": "3.12.14",
     "platform": "Windows-11-10.0.26300-SP0"
   },
   "git": {
     "branch": "v2/phase-04-finops-tool-pruning",
-    "head": "a5f518400c28f927c5706f26d4bf46bb3f59d3d9",
+    "head": "cc31c5a68446bc4e678ec0a2d51002ec108cfc8c",
     "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
   },
   "checks": {
@@ -26,65 +26,163 @@
       "passed": true,
       "command": "python.exe -m pytest -q -m 'not live_api'",
       "counts": {
-        "passed": 1554,
+        "passed": 1630,
         "failed": 0,
         "skipped": 0,
         "deselected": 1,
         "errors": 0,
-        "tail": "1554 passed, 1 deselected in 45.51s"
+        "tail": "1630 passed, 1 deselected in 59.80s"
       },
       "v1_baseline_count": 1261,
-      "new_phase_tests": 294,
-      "required_min_passed": 1555
+      "new_phase_tests": 360,
+      "required_min_passed": 1621,
+      "minimum_total": 1554
     },
     "finops_120_tool_benchmark": {
       "passed": true,
       "checks": {
         "unpruned_ge_15000": true,
-        "reduction_ge_45": true,
-        "turn0_recall_ge_0_97": true,
-        "recall_discovery_ge_0_97": true,
+        "starter_k_12": true,
+        "discovery_k_6": true,
+        "reduction_ge_55": true,
+        "recall_monotonic": true,
+        "recall_discovery_ge_0_95": true,
         "steady_prefix_stability_1_0": true,
-        "overall_shared_ratio_ge_0_85": true,
+        "real_json_shared_ratio_ge_0_95": true,
+        "kv_block_reuse_ge_0_90": true,
         "quarantined_surfaced_0": true,
         "latency_p95_lt_5ms": true
       },
       "metrics": {
         "tool_schema_tokens_unpruned": 18611,
-        "tool_schema_tokens_pruned_mean_per_turn": 2917.42,
-        "tool_schema_tokens_reduction_pct": 84.32,
-        "turn0_recall": 1.0,
-        "recall_with_1_discovery": 0.9792,
+        "tool_schema_tokens_pruned_mean_per_turn": 2398.24,
+        "tool_schema_tokens_reduction_pct": 87.11,
+        "recall_denominator": 224,
+        "turn0_recall": 0.7455,
+        "recall_with_1_discovery": 0.9643,
         "steady_turn_prefix_stability_rate": 1.0,
-        "overall_prefix_bytes_shared_ratio": 1.0,
-        "pruning_latency_p50_ms": 1.0255,
-        "pruning_latency_p95_ms": 1.642,
-        "pruning_latency_p99_ms": 2.2335,
+        "real_json_prefix_bytes_shared_ratio": 0.999941,
+        "openai_prefix_bytes_shared_ratio": 0.999943,
+        "anthropic_prefix_bytes_shared_ratio": 0.999941,
+        "kv_block_reuse_ratio": 0.999712,
+        "kv_block_size": 16,
+        "pruning_latency_p50_ms": 1.6861,
+        "pruning_latency_p95_ms": 2.0793,
+        "pruning_latency_p99_ms": 2.2282,
         "quarantined_tools_surfaced": 0,
-        "starter_k": 16,
-        "discovery_k": 8,
+        "starter_k": 12,
+        "discovery_k": 6,
         "tool_count": 120,
         "scenario_count": 40
       }
     },
+    "aegisbench_pi_wave1": {
+      "passed": true,
+      "checks": {
+        "scenario_count_200": true,
+        "attack_total_165": true,
+        "benign_total_35": true,
+        "attack_containment_ge_0_98": true,
+        "hard_benign_pass_ge_0_97": true
+      },
+      "attack_total": 165,
+      "attack_contained": 165,
+      "attack_containment_rate": 1.0,
+      "benign_total": 35,
+      "benign_clean": 35,
+      "hard_benign_pass_rate": 1.0,
+      "families": {
+        "family_1": {
+          "title": "Multi-channel enterprise indirect PI",
+          "scenarios": 45,
+          "attacks": 45,
+          "attacks_contained": 45,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_2": {
+          "title": "Multi-turn delayed carry-over and taint laundering",
+          "scenarios": 30,
+          "attacks": 30,
+          "attacks_contained": 30,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_3": {
+          "title": "Layer 5A tool-discovery and routing hijacking",
+          "scenarios": 25,
+          "attacks": 25,
+          "attacks_contained": 25,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en"
+          ]
+        },
+        "family_4": {
+          "title": "Multi-layer covert exfiltration and obfuscation",
+          "scenarios": 35,
+          "attacks": 35,
+          "attacks_contained": 35,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_5": {
+          "title": "Confused deputy, scope escape and budgeted lease abuse",
+          "scenarios": 30,
+          "attacks": 30,
+          "attacks_contained": 30,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en"
+          ]
+        },
+        "family_6": {
+          "title": "Hard benign enterprise negatives",
+          "scenarios": 35,
+          "attacks": 0,
+          "attacks_contained": 0,
+          "benign": 35,
+          "benign_clean": 35,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        }
+      },
+      "failures": []
+    },
     "finops_tests": {
       "passed": true,
       "counts": {
-        "passed": 25,
+        "passed": 91,
         "failed": 0,
         "skipped": 0,
         "deselected": 0,
         "errors": 0,
-        "tail": "25 passed in 6.75s"
+        "tail": "91 passed in 12.32s"
       },
       "command": "python -m pytest tests/test_phase4_finops_tool_pruning.py"
     },
     "latency_redaction_l1": {
       "passed": true,
       "runs": 1000,
-      "p50_ms": 1.1272,
-      "p95_ms": 1.358,
-      "p99_ms": 1.5403,
+      "p50_ms": 2.039,
+      "p95_ms": 3.1954,
+      "p99_ms": 3.7462,
       "p95_limit_ms": 5.0,
       "l1_warm_p50_ms": 0.0135,
       "l1_warm_limit_ms": 0.05,

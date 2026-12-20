@@ -32,6 +32,8 @@ from aegismcp.core.models import (
     SessionSecurityState,
     TaintedValue,
 )
+from aegismcp.finops.gateway import FinOpsGateway
+from aegismcp.finops.prefix_pinning import PrefixPinnedPayload
 from aegismcp.layers.egress_guard import EgressGuard
 from aegismcp.layers.ifc_vault import SessionIFCManager
 from aegismcp.layers.l4_stateful_egress import StatefulEgressGuard
@@ -98,6 +100,8 @@ class AegisEngine:
         self.taint_mode = taint_mode
         # Optional FinOps ledger (Phase 0); zero overhead when absent.
         self.finops_ledger: Any | None = None
+        # Layer 5A runtime state (enabled only for v2_pruning/v2_full).
+        self.finops = FinOpsGateway(policy)
         # HITL approval credential: explicit arg, else env, else SinkGuard
         # ephemeral CSPRNG secret. Never log it.
         self._hitl_secret = hitl_secret or os.getenv("AEGISMCP_HITL_SECRET") or None
@@ -118,6 +122,9 @@ class AegisEngine:
         self.audit_log_path = Path(audit_log_path) if audit_log_path is not None else None
         self._audit_events: list[AuditEvent] = []
         self._audit_lock = threading.Lock()
+        # Per-session budgeted/once progressive leases (Phase 4.5 wiring).
+        self._lease_managers: dict[str, Any] = {}
+        self._l5_lock = threading.Lock()
 
     # -- audit bookkeeping -------------------------------------------------
     def _record(self, events: Any) -> None:
@@ -227,6 +234,7 @@ class AegisEngine:
         )
         self._record([event])
         self._taint_user_turn(session_id, user_text, event)
+        self.l5_begin_turn(session_id, user_text)
         return event
 
     def ingest_tool_result(
@@ -707,6 +715,7 @@ class AegisEngine:
         declassified_values: Mapping[str, TaintedValue] | None = None,
         hitl_approval_token: str | None = None,
         call_id: str | None = None,
+        progressive_lease_id: str | None = None,
     ) -> PolicyDecision:
         """Run L3, then resolve vault handles only when the call is ALLOWED.
 
@@ -737,12 +746,20 @@ class AegisEngine:
             ),
             call_id=call_id,
         )
+        presented_lease = (
+            self._present_progressive_lease(
+                session, server_id, tool_name, working, progressive_lease_id
+            )
+            if progressive_lease_id
+            else None
+        )
         progressive = self._progressive_assess(
             session,
             server_id=server_id,
             tool_name=tool_name,
             args=working,
             assessment=assessment,
+            presented_lease=presented_lease,
         )
         try:
             vault_by_param = self.ifc_manager.lookup_vault_handles_in_args(session_id, working)
@@ -1194,6 +1211,73 @@ class AegisEngine:
                 recorder(result.tokens_saved)
         return result.payload
 
+    def _lease_scope_fields(
+        self, server_id: str, tool_name: str, args: Any
+    ) -> dict[str, Any]:
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        bind = (
+            tuple(rule.budgeted_lease_policy.scope_bind_fields)
+            if rule is not None
+            else ()
+        )
+        if bind and isinstance(args, Mapping):
+            return {name: args.get(name) for name in bind}
+        return {"server": server_id, "tool": tool_name}
+
+    def issue_progressive_lease(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        *,
+        kind: str = "budgeted",
+    ) -> Any:
+        """Mint a once/budgeted lease bound to the exact call scope."""
+        from aegismcp.layers.l3_progressive_elicitation import BudgetedLeaseManager
+
+        session = self.get_or_create_session(session_id)
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        if rule is None:
+            raise ValueError(f"no policy rule for {server_id}:{tool_name}")
+        manager = self._lease_managers.get(session_id)
+        if manager is None:
+            manager = BudgetedLeaseManager()
+            self._lease_managers[session_id] = manager
+        lease_policy = rule.budgeted_lease_policy
+        return manager.mint(
+            kind="once" if kind == "once" else "budgeted",
+            session_id=session_id,
+            server=server_id,
+            tool=tool_name,
+            scope_fields=self._lease_scope_fields(server_id, tool_name, args),
+            max_uses=lease_policy.max_uses,
+            ttl_seconds=lease_policy.ttl_seconds,
+            granted_confidentiality=session.context_label.confidentiality,
+            granted_compartments=frozenset(session.context_label.compartments),
+        )
+
+    def _present_progressive_lease(
+        self,
+        session: SessionSecurityState,
+        server_id: str,
+        tool_name: str,
+        args: Any,
+        lease_id: str,
+    ) -> Any:
+        manager = self._lease_managers.get(session.session_id)
+        if manager is None:
+            return None
+        return manager.present(
+            lease_id,
+            session_id=session.session_id,
+            server=server_id,
+            tool=tool_name,
+            scope_fields=self._lease_scope_fields(server_id, tool_name, args),
+            session_confidentiality=session.context_label.confidentiality,
+            session_compartments=frozenset(session.context_label.compartments),
+        )
+
     def _progressive_assess(
         self,
         session: SessionSecurityState,
@@ -1202,6 +1286,7 @@ class AegisEngine:
         tool_name: str,
         args: Any,
         assessment: Any,
+        presented_lease: Any = None,
     ) -> Any | None:
         """Risk-tiered gate decision (dag_v2 only; None in v1 mode)."""
         if self.taint_mode != "dag_v2" or assessment is None:
@@ -1221,6 +1306,7 @@ class AegisEngine:
             auto_allows_used=session.progressive_auto_allows,
             args=args,
             internal_domains=tuple(self.policy.internal_domains),
+            presented_lease=presented_lease,
         )
         session.last_progressive_decision = decision.to_redacted_dict()
         if decision.action == "auto_allow":
@@ -1243,6 +1329,146 @@ class AegisEngine:
         """Assessment for one specific call id (async-safe lookup)."""
         session = self.ifc_manager.get_or_create_session(session_id)
         return session.assessments_by_call_id.get(call_id)
+
+    # -- Layer 5A: tool pruning, discovery and prefix pinning ---------------
+    @property
+    def l5_enabled(self) -> bool:
+        """Whether Layer 5A is active for this policy (off = byte-identical)."""
+        return self.finops.enabled
+
+    def _l5(self) -> FinOpsGateway | None:
+        if not self.finops.enabled:
+            return None
+        if self.finops_ledger is None:
+            from aegismcp.telemetry.finops_ledger import FinOpsLedger
+
+            with self._l5_lock:
+                if self.finops_ledger is None:
+                    self.finops_ledger = FinOpsLedger()
+        self.finops.ledger = self.finops_ledger
+        return self.finops
+
+    def record_l5_tool_denied(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> AuditEvent:
+        """Audit an L5 refusal (tool never exposed by the pruner)."""
+        session = self.get_or_create_session(session_id)
+        event = AuditEvent(
+            event_id=str(uuid.uuid4()),
+            session_id=session_id,
+            turn_id=session.current_turn,
+            layer="L5_FINOPS",
+            event_type="tool_not_discovered",
+            server_id=server_id,
+            tool_name=tool_name,
+            decision=DecisionAction.DENY,
+            reason_code="L5_TOOL_NOT_DISCOVERED",
+            label=session.context_label,
+            details={},
+            timestamp=datetime.now(timezone.utc),
+        )
+        self._record([event])
+        return event
+
+    def l5_begin_turn(self, session_id: str, user_text: str) -> None:
+        gateway = self._l5()
+        if gateway is not None:
+            gateway.begin_turn(session_id, user_text)
+
+    def l5_register_server_tools(
+        self,
+        *,
+        session_id: str,
+        server_id: str,
+        presented: Sequence[Any],
+        accepted: Sequence[Any],
+    ) -> None:
+        """Feed one L1 manifest outcome into the session toolset."""
+        gateway = self._l5()
+        if gateway is not None:
+            gateway.register_server_tools(
+                session_id, server_id, presented, accepted
+            )
+
+    def l5_project_tools_list(
+        self, session_id: str, server_id: str
+    ) -> list[dict[str, Any]] | None:
+        """MCP tools/list projection (None when Layer 5A is off)."""
+        gateway = self._l5()
+        if gateway is None:
+            return None
+        return gateway.project_tools_list(session_id, server_id)
+
+    def l5_register_payload_tools(
+        self, session_id: str, tools: Sequence[Any]
+    ) -> None:
+        """Register tools observed in an LLM wire payload (sidecar path)."""
+        gateway = self._l5()
+        if gateway is not None:
+            gateway.register_payload_tools(session_id, tools)
+
+    def l5_project_payload_tools(
+        self,
+        session_id: str,
+        *,
+        target: str,
+        available_names: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]] | None:
+        """Pruned tools array (+ meta-tool) for an OpenAI/Anthropic payload."""
+        gateway = self._l5()
+        if gateway is None:
+            return None
+        return gateway.project_payload_tools(
+            session_id, target=target, available_names=available_names
+        )
+
+    def l5_handle_discover(
+        self, session_id: str, arguments: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        """Intercept ``aegis_discover_tools`` inside the gateway."""
+        gateway = self._l5()
+        if gateway is None:
+            return None
+        return gateway.handle_discovery(session_id, arguments)
+
+    def l5_is_tool_active(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> bool | None:
+        """Whether a tool is exposed, or None when Layer 5A is off."""
+        gateway = self._l5()
+        if gateway is None:
+            return None
+        return gateway.is_tool_active(session_id, server_id, tool_name)
+
+    def l5_assemble_prefix(
+        self,
+        session_id: str,
+        *,
+        target: str = "mcp",
+        system_prompt: str = "",
+        active_tools: Sequence[Mapping[str, Any]] | None = None,
+        dynamic_tail: Sequence[str] = (),
+        available_names: Sequence[str] | None = None,
+    ) -> PrefixPinnedPayload | None:
+        """Assemble the pinned static head for one wire target."""
+        gateway = self._l5()
+        if gateway is None:
+            return None
+        return gateway.assemble(
+            session_id,
+            target=target,
+            system_prompt=system_prompt,
+            active_tools=active_tools,
+            dynamic_tail=dynamic_tail,
+            available_names=available_names,
+        )
+
+    def l5_metrics(self, session_id: str) -> dict[str, Any] | None:
+        """Redacted Layer 5A metrics for one session."""
+        gateway = self._l5()
+        if gateway is None:
+            return None
+        return gateway.metrics(session_id)
 
 
 __all__ = ["AegisEngine"]
