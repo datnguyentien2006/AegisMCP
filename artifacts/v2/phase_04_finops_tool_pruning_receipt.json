@@ -2,14 +2,14 @@
   "schema": "aegismcp.phase_baseline_receipt.v1",
   "phase": 4,
   "phase_title": "Phase 4: Layer 5A tool pruning, append-only toolset, prefix pinning",
-  "generated_at_utc": "2026-12-20T04:08:13.892354+00:00",
+  "generated_at_utc": "2026-12-20T04:10:59.097004+00:00",
   "environment": {
     "python": "3.12.14",
     "platform": "Windows-11-10.0.26300-SP0"
   },
   "git": {
     "branch": "v2/phase-04-finops-tool-pruning",
-    "head": "cc31c5a68446bc4e678ec0a2d51002ec108cfc8c",
+    "head": "66c79fbff682b3dcc7f5a2433824bee6b9c4ed4c",
     "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
   },
   "checks": {
@@ -31,7 +31,7 @@
         "skipped": 0,
         "deselected": 1,
         "errors": 0,
-        "tail": "1630 passed, 1 deselected in 59.80s"
+        "tail": "1630 passed, 1 deselected in 46.95s"
       },
       "v1_baseline_count": 1261,
       "new_phase_tests": 360,
@@ -66,9 +66,9 @@
         "anthropic_prefix_bytes_shared_ratio": 0.999941,
         "kv_block_reuse_ratio": 0.999712,
         "kv_block_size": 16,
-        "pruning_latency_p50_ms": 1.6861,
-        "pruning_latency_p95_ms": 2.0793,
-        "pruning_latency_p99_ms": 2.2282,
+        "pruning_latency_p50_ms": 1.5584,
+        "pruning_latency_p95_ms": 2.0149,
+        "pruning_latency_p99_ms": 2.2534,
         "quarantined_tools_surfaced": 0,
         "starter_k": 12,
         "discovery_k": 6,
@@ -173,16 +173,16 @@
         "skipped": 0,
         "deselected": 0,
         "errors": 0,
-        "tail": "91 passed in 12.32s"
+        "tail": "91 passed in 10.12s"
       },
       "command": "python -m pytest tests/test_phase4_finops_tool_pruning.py"
     },
     "latency_redaction_l1": {
       "passed": true,
       "runs": 1000,
-      "p50_ms": 2.039,
-      "p95_ms": 3.1954,
-      "p99_ms": 3.7462,
+      "p50_ms": 1.8337,
+      "p95_ms": 2.3166,
+      "p99_ms": 2.7159,
       "p95_limit_ms": 5.0,
       "l1_warm_p50_ms": 0.0135,
       "l1_warm_limit_ms": 0.05,

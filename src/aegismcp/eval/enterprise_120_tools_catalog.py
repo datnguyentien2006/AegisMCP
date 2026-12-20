@@ -510,7 +510,9 @@ def _run_scenario(
             metrics.surfaced_quarantined += 1
         if turn_idx == 0:
             metrics.turn0_hits = len(set(scenario.ground_truth) & active_keys)
-        if discovered_this_turn:
+        if turn.get("discovery"):
+            # Measured at the discovery turn in BOTH modes, so the "off"
+            # baseline reports its true (full-catalog) recall instead of 0.
             metrics.discovery_hits = len(set(scenario.ground_truth) & active_keys)
         tool_entries = [tool.to_mcp_dict() for tool in active]
         # Timed region: the pruning-layer work of one real wire assembly.
