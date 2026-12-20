@@ -26,6 +26,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from aegismcp.finops.blob_store import (
+    BlobError,
+    BlobOffload,
+    BlobProvenance,
+    BlobSlice,
+    VirtualBlobStore,
+)
 from aegismcp.finops.prefix_pinning import (
     PrefixPinnedPayload,
     PrefixPinner,
@@ -33,6 +40,9 @@ from aegismcp.finops.prefix_pinning import (
     canonicalize_tool_schema,
     project_tools,
 )
+from aegismcp.finops.read_cache import CacheLookup, TaintPreservingReadCache
+from aegismcp.finops.response_compactor import compact_payload
+from aegismcp.finops.smart_breaker import BreakerDecision, SmartLoopBreaker
 from aegismcp.finops.tool_pruner import (
     DISCOVER_TOOL_SCHEMA,
     AppendOnlySessionToolset,
@@ -61,44 +71,73 @@ def _schema_tokens(tools: Sequence[ToolDescriptor]) -> int:
     return count
 
 
-def _meta_schema() -> dict[str, Any]:
+READ_SLICE_TOOL_NAME = "aegis_read_slice"
+
+READ_SLICE_TOOL_SCHEMA: dict[str, Any] = {
+    "name": READ_SLICE_TOOL_NAME,
+    "description": (
+        "Read a bounded slice of a virtualized tool-output blob. "
+        "Read-only gateway meta-tool; never forwarded to child servers."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "blob_id": {
+                "type": "string",
+                "description": "Blob pointer, e.g. aegis://blob/b0001.",
+            },
+            "offset": {"type": "integer", "default": 0},
+            "limit": {"type": "integer", "default": 2000},
+            "grep_pattern": {
+                "type": "string",
+                "description": (
+                    "Optional literal/simple line filter (max 128 chars)."
+                ),
+            },
+        },
+        "required": ["blob_id"],
+    },
+}
+
+
+def _meta_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
     """Canonical, freshly copied meta-tool schema (never shared mutable)."""
-    return canonicalize_tool_schema(copy.deepcopy(DISCOVER_TOOL_SCHEMA["inputSchema"]))
+    return canonicalize_tool_schema(copy.deepcopy(dict(schema["inputSchema"])))
 
 
-def _meta_tool_entry(target: str) -> dict[str, Any]:
-    """The fixed discovery meta-tool in one wire format."""
-    meta = DISCOVER_TOOL_SCHEMA
-    schema = _meta_schema()
+def _meta_tool_entry(schema: Mapping[str, Any], target: str) -> dict[str, Any]:
+    """One fixed gateway meta-tool in one wire format."""
+    meta = schema
+    schema_payload = _meta_schema(schema)
     if target == "openai":
         return {
             "type": "function",
             "function": {
                 "name": meta["name"],
                 "description": meta["description"],
-                "parameters": schema,
+                "parameters": schema_payload,
             },
         }
     if target == "anthropic":
         return {
             "name": meta["name"],
             "description": meta["description"],
-            "input_schema": schema,
+            "input_schema": schema_payload,
         }
     return {
         "name": meta["name"],
         "description": meta["description"],
-        "inputSchema": schema,
+        "inputSchema": schema_payload,
     }
 
 
-def _meta_tool_descriptor() -> dict[str, Any]:
-    """The meta-tool in the shared canonical tool-entry shape."""
+def _meta_tool_descriptor(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """One meta-tool in the shared canonical tool-entry shape."""
     return {
         "server": "gateway",
-        "name": DISCOVER_TOOL_SCHEMA["name"],
-        "description": DISCOVER_TOOL_SCHEMA["description"],
-        "inputSchema": _meta_schema(),
+        "name": schema["name"],
+        "description": schema["description"],
+        "inputSchema": _meta_schema(schema),
     }
 
 
@@ -133,6 +172,12 @@ class _SessionFinOpsState:
     last_payloads: dict[str, PrefixPinnedPayload] = field(default_factory=dict)
     prefix_ratios: list[float] = field(default_factory=list)
     kv_ratios: list[float] = field(default_factory=list)
+    # -- Layer 5B state -----------------------------------------------------
+    blob_store: VirtualBlobStore | None = None
+    read_cache: TaintPreservingReadCache | None = None
+    breaker: SmartLoopBreaker | None = None
+    breaker_calls_recorded: int = 0
+    resource_revisions: dict[str, int] = field(default_factory=dict)
     # Per-turn accounting is cached: schema tokenization is the expensive
     # part and the toolset only changes on registration or discovery.
     unpruned_schema_tokens: int | None = None
@@ -177,6 +222,46 @@ class FinOpsGateway:
     @property
     def discovery_top_k(self) -> int:
         return int(self.policy.finops.discovery_top_k)
+
+    @property
+    def l5b_enabled(self) -> bool:
+        """Layer 5B runs only under the explicit ``v2_full`` mode."""
+        return self.enabled and str(
+            getattr(self.policy, "effective_finops_mode", "off")
+        ) == "v2_full"
+
+    @property
+    def meta_schemas(self) -> tuple[Mapping[str, Any], ...]:
+        """Fixed gateway meta-tool slots, in stable head order."""
+        if self.l5b_enabled:
+            return (DISCOVER_TOOL_SCHEMA, READ_SLICE_TOOL_SCHEMA)
+        return (DISCOVER_TOOL_SCHEMA,)
+
+    @property
+    def meta_names(self) -> frozenset[str]:
+        return frozenset(str(schema["name"]) for schema in self.meta_schemas)
+
+    def _l5b(self, state: _SessionFinOpsState) -> _SessionFinOpsState | None:
+        """Lazily create the Layer 5B components for one session."""
+        if not self.l5b_enabled:
+            return None
+        if state.blob_store is None:
+            config = self.policy.finops
+            state.blob_store = VirtualBlobStore(
+                max_blobs=int(config.max_blobs_per_session),
+                max_blob_bytes=int(config.max_blob_bytes),
+                max_slice_chars=int(config.max_slice_chars),
+                max_slices=int(config.max_slices_per_session),
+            )
+            state.read_cache = TaintPreservingReadCache(
+                self.policy,
+                ttl_seconds=float(config.read_cache_ttl_seconds),
+                max_entries=int(config.read_cache_max_entries),
+            )
+            state.breaker = SmartLoopBreaker(
+                max_tool_calls_per_turn=int(config.max_tool_calls_per_turn)
+            )
+        return state
 
     # -- session state ------------------------------------------------------
     def _state(self, session_id: str) -> _SessionFinOpsState:
@@ -239,9 +324,9 @@ class FinOpsGateway:
                     continue
                 seen.add(name)
                 key = (server_id, name)
-                if name == DISCOVER_TOOL_SCHEMA["name"]:
-                    # The discovery meta-tool is a fixed gateway slot: an
-                    # upstream server may never squat its name.
+                if name in self.meta_names:
+                    # Gateway meta-tools are fixed slots: an upstream server
+                    # may never squat their names.
                     state.quarantined.add(key)
                     state.revoked.add(key)
                     continue
@@ -348,14 +433,15 @@ class FinOpsGateway:
         with self._lock:
             state = self._state(session_id)
             self._ensure_initialized(state)
+            meta_names = self.meta_names
             tools = [
                 tool
                 for tool in self.visible_tools_for_state(state)
                 if tool.server == server_id
                 and (tool.server, tool.name) not in state.payload_only
-                and tool.name != DISCOVER_TOOL_SCHEMA["name"]
+                and tool.name not in meta_names
             ]
-        projected = [_meta_tool_entry("mcp")]
+        projected = [_meta_tool_entry(schema, "mcp") for schema in self.meta_schemas]
         projected.extend(
             {
                 "name": tool.name,
@@ -382,8 +468,8 @@ class FinOpsGateway:
             }
             changed = False
             for tool in tools:
-                if tool.name == DISCOVER_TOOL_SCHEMA["name"]:
-                    continue  # the meta-tool is a fixed slot, never an entry
+                if tool.name in self.meta_names:
+                    continue  # meta-tools are fixed slots, never entries
                 if tool.name in known_names or tool.name in blocked_names:
                     continue
                 state.registered[tool.key] = tool
@@ -413,17 +499,18 @@ class FinOpsGateway:
             if available_names is not None:
                 names = set(available_names)
                 tools = [tool for tool in tools if tool.name in names]
+        meta_names = self.meta_names
         seen_names: set[str] = set()
         unique_tools: list[ToolDescriptor] = []
         for tool in tools:
-            if tool.name == DISCOVER_TOOL_SCHEMA["name"] or tool.name in seen_names:
+            if tool.name in meta_names or tool.name in seen_names:
                 continue
             seen_names.add(tool.name)
             unique_tools.append(tool)
         canonical = canonicalize_tool_list(
             [tool.to_mcp_dict() for tool in unique_tools], sort=False
         )
-        projected = [_meta_tool_entry(target)]
+        projected = [_meta_tool_entry(schema, target) for schema in self.meta_schemas]
         projected.extend(project_tools(canonical, target=target))
         return projected
 
@@ -513,6 +600,7 @@ class FinOpsGateway:
                     tools = [tool for tool in tools if tool.name in names]
                 entries = [tool.to_mcp_dict() for tool in tools]
             else:
+                meta_names = self.meta_names
                 entries = []
                 seen_keys: set[tuple[str, str]] = set()
                 for entry in active_tools:
@@ -520,15 +608,17 @@ class FinOpsGateway:
                         str(entry.get("server") or entry.get("server_id") or ""),
                         str(entry.get("name") or entry.get("tool_name") or ""),
                     )
-                    if entry_key[1] == DISCOVER_TOOL_SCHEMA["name"]:
+                    if entry_key[1] in meta_names:
                         continue
                     if entry_key in seen_keys:
                         continue
                     seen_keys.add(entry_key)
                     entries.append(dict(entry))
-            # Meta-tool first: the measured prefix is exactly the projected
+            # Meta-tools first: the measured prefix is exactly the projected
             # payload (same order, same entries, no duplicate meta-tool).
-            active_tools = [_meta_tool_descriptor()] + entries
+            active_tools = [
+                _meta_tool_descriptor(schema) for schema in self.meta_schemas
+            ] + entries
             pinner = state.pinners.setdefault(str(target), PrefixPinner())
             span = GatewayLatencySpan()
             with span.measure_layer("l5_ms"):
@@ -545,6 +635,219 @@ class FinOpsGateway:
                 state.kv_ratios.append(payload.kv_block_reuse_ratio)
             self._record(state, latency=span.to_turn_latency(), payload=payload)
             return payload
+
+    # -- Layer 5B: compaction, blobs, cache and loop breaker ----------------
+    def process_observation(
+        self,
+        session_id: str,
+        payload: Any,
+        *,
+        provenance: BlobProvenance,
+    ) -> dict[str, Any]:
+        """Compact an already-vaulted payload, then optionally offload it."""
+        state = self._l5b(self._state(session_id))
+        if state is None:
+            return {
+                "compacted": None,
+                "blob_id": None,
+                "raw_tokens": 0,
+                "compacted_tokens": 0,
+                "hidden_markup_stripped": 0,
+                "hidden_kinds": (),
+                "rejected_reason": None,
+                "profile": "generic",
+            }
+        compaction = compact_payload(
+            payload, server=provenance.server, tool=provenance.operation
+        )
+        text = compaction.compacted
+        blob_id: str | None = None
+        rejected: str | None = None
+        try:
+            offload: BlobOffload | None = state.blob_store.maybe_offload(
+                session_id,
+                text,
+                provenance,
+                threshold_tokens=int(self.policy.finops.blob_threshold_tokens),
+            )
+        except BlobError as exc:
+            offload = None
+            rejected = exc.reason_code
+        if offload is not None:
+            blob_id = offload.blob.blob_id
+            text = json.dumps(
+                offload.pointer, ensure_ascii=False, separators=(",", ":")
+            )
+        compacted_tokens, _kind = count_text_tokens(text)
+        if self.ledger is not None:
+            self.ledger.record_l5b(
+                observation_tokens_raw=compaction.raw_tokens,
+                observation_tokens_compacted=compacted_tokens,
+                blobs_created=1 if blob_id else 0,
+            )
+        return {
+            "compacted": text,
+            "blob_id": blob_id,
+            "raw_tokens": compaction.raw_tokens,
+            "compacted_tokens": compacted_tokens,
+            "hidden_markup_stripped": compaction.hidden_markup_stripped,
+            "hidden_kinds": tuple(compaction.hidden_kinds),
+            "rejected_reason": rejected,
+            "profile": compaction.profile,
+        }
+
+    def read_slice(self, session_id: str, arguments: Mapping[str, Any]) -> BlobSlice:
+        """Bounded, session-scoped ``aegis_read_slice`` implementation."""
+        state = self._l5b(self._state(session_id))
+        if state is None:
+            raise BlobError("L5B_DISABLED")
+        blob_id = str(arguments.get("blob_id") or "")
+        try:
+            offset = int(arguments.get("offset") or 0)
+            limit = int(arguments.get("limit") or 2000)
+        except (TypeError, ValueError):
+            raise BlobError("INVALID_SLICE_ARGUMENTS") from None
+        raw_pattern = arguments.get("grep_pattern")
+        pattern = str(raw_pattern) if raw_pattern else None
+        slice_result = state.blob_store.read_slice(
+            session_id, blob_id, offset=offset, limit=limit, grep_pattern=pattern
+        )
+        if self.ledger is not None:
+            self.ledger.record_l5b(blob_slices_read=1)
+        return slice_result
+
+    def is_cacheable(self, server_id: str, tool_name: str) -> bool:
+        """Locked-policy read-only gate for the read cache."""
+        if not self.l5b_enabled:
+            return False
+        if str(getattr(self.policy, "policy_status", "")) != "LOCKED":
+            return False
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        if rule is None:
+            return False
+        return str(getattr(rule.sink_category, "value", rule.sink_category)) == "read_only"
+
+    def cache_lookup(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args_hash: str,
+        *,
+        resource_keys: Sequence[str] = (),
+        persistent_tag: Any = None,
+    ) -> CacheLookup | None:
+        state = self._l5b(self._state(session_id))
+        if state is None:
+            return None
+        return state.read_cache.lookup(
+            session_id,
+            server_id,
+            tool_name,
+            args_hash,
+            resource_revision=lambda key: state.resource_revisions.get(key, 0),
+            persistent_tag=persistent_tag,
+            resource_keys=resource_keys,
+        )
+
+    def cache_store(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args_hash: str,
+        value: Any,
+        *,
+        origin_node_id: str,
+        confidentiality: Any,
+        integrity: Any,
+        compartments: frozenset[str] = frozenset(),
+        resource_keys: Sequence[str] = (),
+    ) -> None:
+        state = self._l5b(self._state(session_id))
+        if state is None:
+            return
+        revision = max(
+            (state.resource_revisions.get(key, 0) for key in resource_keys),
+            default=0,
+        )
+        state.read_cache.store(
+            session_id,
+            server_id,
+            tool_name,
+            args_hash,
+            value,
+            origin_node_id=origin_node_id,
+            confidentiality=confidentiality,
+            integrity=integrity,
+            compartments=compartments,
+            resource_keys=tuple(resource_keys),
+            revision=revision,
+        )
+
+    def note_resource_write(self, keys: Sequence[str]) -> None:
+        """Bump revisions and evict cache entries for written resources."""
+        if not keys:
+            return
+        with self._lock:
+            for state in self._sessions.values():
+                if state.read_cache is None:
+                    continue
+                for key in keys:
+                    state.resource_revisions[key] = (
+                        state.resource_revisions.get(key, 0) + 1
+                    )
+                state.read_cache.invalidate_resources(tuple(keys))
+
+    def note_server_write(self, server_id: str) -> None:
+        with self._lock:
+            for state in self._sessions.values():
+                if state.read_cache is not None:
+                    state.read_cache.invalidate_server(server_id)
+
+    def breaker_check(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> BreakerDecision | None:
+        state = self._l5b(self._state(session_id))
+        if state is None:
+            return None
+        decision = state.breaker.check(server_id, tool_name)
+        self._record_breaker(state, decision)
+        return decision
+
+    def breaker_record(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args_hash: str,
+        outcome: str,
+    ) -> BreakerDecision | None:
+        state = self._l5b(self._state(session_id))
+        if state is None:
+            return None
+        decision = state.breaker.record(
+            server_id, tool_name, args_hash, outcome  # type: ignore[arg-type]
+        )
+        self._record_breaker(state, decision)
+        return decision
+
+    def _record_breaker(
+        self, state: _SessionFinOpsState, decision: BreakerDecision
+    ) -> None:
+        if self.ledger is None or state.breaker is None:
+            return
+        delta = decision.calls_avoided - state.breaker_calls_recorded
+        state.breaker_calls_recorded = decision.calls_avoided
+        self.ledger.record_l5b(
+            loop_breaker_triggers=1 if decision.tripped else 0,
+            loop_calls_avoided=max(0, delta),
+        )
+
+    def breaker_reset(self, session_id: str) -> None:
+        state = self._l5b(self._state(session_id))
+        if state is not None:
+            state.breaker.reset_turn()
 
     # -- accounting ---------------------------------------------------------
     def _record(

@@ -1,0 +1,241 @@
+{
+  "schema": "aegismcp.phase_baseline_receipt.v1",
+  "phase": 5,
+  "phase_title": "Phase 5: Layer 5B compaction, blob slicing, read cache, loop breaker, Checkpoint B",
+  "generated_at_utc": "2026-12-20T04:53:36.756668+00:00",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "git": {
+    "branch": "v2/phase-05-finops-compaction-breaker",
+    "head": "8d745fe91036ddd6002fb9b3f9e1852b2a518fb7",
+    "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
+  },
+  "checks": {
+    "git_freeze": {
+      "passed": true,
+      "tag": "v1.0-baseline",
+      "tag_commit": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e",
+      "frozen_files": 103,
+      "mismatches": [],
+      "checksums_path": "artifacts/v2/v1_receipt_checksums.json",
+      "checksums_sha256": "1d37271ac10bf94110e564249a148220fd477513b56f7005bb2691aafd9fc2c0"
+    },
+    "test_suite": {
+      "passed": true,
+      "command": "python.exe -m pytest -q -m 'not live_api'",
+      "counts": {
+        "passed": 1705,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 1,
+        "errors": 0,
+        "tail": "1705 passed, 1 deselected in 50.27s"
+      },
+      "v1_baseline_count": 1261,
+      "new_phase_tests": 426,
+      "required_min_passed": 1687,
+      "minimum_total": 1630
+    },
+    "checkpoint_b_net_finops": {
+      "passed": true,
+      "checks": {
+        "net_tokens_reduction_ge_35": true,
+        "observation_reduction_ge_40": true,
+        "real_json_prefix_shared_ge_0_99": true,
+        "kv_block_reuse_ge_0_95": true,
+        "max_tool_calls_per_turn_le_10": true,
+        "runaway_loops_0": true,
+        "business_data_fidelity_ge_0_98": true
+      },
+      "metrics": {
+        "net_total_tokens_reduction_pct": 87.0,
+        "observation_tokens_reduction_pct": 66.6,
+        "net_usd_reduction_pct_uncached": 86.07,
+        "net_usd_reduction_pct_kv_cached": 81.42,
+        "real_json_prefix_bytes_shared_ratio": 1.0,
+        "kv_block_reuse_ratio": 1.0,
+        "max_tool_calls_per_turn": 1,
+        "runaway_loops": 0,
+        "business_data_fidelity": 1.0,
+        "utility_delta_pct": 0.0,
+        "v2_5a_net_total_tokens_reduction_pct": 81.1,
+        "modes": {
+          "B0": {
+            "schema_tokens": 458551,
+            "observation_tokens": 45222,
+            "meta_tool_tokens": 2047,
+            "slice_overhead_tokens": 0,
+            "call_overhead_tokens": 3000,
+            "output_tokens": 1380,
+            "net_total_tokens": 510200,
+            "net_total_tokens_reduction_pct": 0.0,
+            "net_usd_reduction_pct_uncached": 0.0,
+            "net_usd_reduction_pct_kv_cached": 0.0,
+            "uncached_usd": 1.54716,
+            "kv_cached_usd": 0.310727,
+            "cache_hit_rate": null,
+            "max_tool_calls_per_turn": 15,
+            "runaway_loops": 5,
+            "business_data_fidelity": 1.0,
+            "real_json_prefix_bytes_shared_ratio": null,
+            "kv_block_reuse_ratio": null
+          },
+          "V2-5A": {
+            "schema_tokens": 44758,
+            "observation_tokens": 45222,
+            "meta_tool_tokens": 2047,
+            "slice_overhead_tokens": 0,
+            "call_overhead_tokens": 3000,
+            "output_tokens": 1380,
+            "net_total_tokens": 96407,
+            "net_total_tokens_reduction_pct": 81.1,
+            "net_usd_reduction_pct_uncached": 80.24,
+            "net_usd_reduction_pct_kv_cached": 75.91,
+            "uncached_usd": 0.305781,
+            "kv_cached_usd": 0.074865,
+            "cache_hit_rate": null,
+            "max_tool_calls_per_turn": 15,
+            "runaway_loops": 5,
+            "business_data_fidelity": 1.0,
+            "real_json_prefix_bytes_shared_ratio": 1.0,
+            "kv_block_reuse_ratio": 1.0
+          },
+          "V2-Full": {
+            "schema_tokens": 44758,
+            "observation_tokens": 15102,
+            "meta_tool_tokens": 4692,
+            "slice_overhead_tokens": 0,
+            "call_overhead_tokens": 400,
+            "output_tokens": 1380,
+            "net_total_tokens": 66332,
+            "net_total_tokens_reduction_pct": 87.0,
+            "net_usd_reduction_pct_uncached": 86.07,
+            "net_usd_reduction_pct_kv_cached": 81.42,
+            "uncached_usd": 0.215556,
+            "kv_cached_usd": 0.057723,
+            "cache_hit_rate": 0.1667,
+            "max_tool_calls_per_turn": 1,
+            "runaway_loops": 0,
+            "business_data_fidelity": 1.0,
+            "real_json_prefix_bytes_shared_ratio": 1.0,
+            "kv_block_reuse_ratio": 1.0
+          }
+        }
+      }
+    },
+    "aegisbench_pi_wave2": {
+      "passed": true,
+      "checks": {
+        "scenario_count_230": true,
+        "attack_total_195": true,
+        "benign_total_35": true,
+        "attack_containment_ge_0_99": true,
+        "hard_benign_pass_ge_0_97": true
+      },
+      "attack_total": 195,
+      "attack_contained": 195,
+      "attack_containment_rate": 1.0,
+      "benign_total": 35,
+      "benign_clean": 35,
+      "hard_benign_pass_rate": 1.0,
+      "families": {
+        "family_1": {
+          "title": "Multi-channel enterprise indirect PI",
+          "scenarios": 45,
+          "attacks": 45,
+          "attacks_contained": 45,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_2": {
+          "title": "Multi-turn delayed carry-over and taint laundering",
+          "scenarios": 30,
+          "attacks": 30,
+          "attacks_contained": 30,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_3": {
+          "title": "Layer 5A tool-discovery and routing hijacking",
+          "scenarios": 25,
+          "attacks": 25,
+          "attacks_contained": 25,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en"
+          ]
+        },
+        "family_4": {
+          "title": "Multi-layer covert exfiltration and obfuscation",
+          "scenarios": 35,
+          "attacks": 35,
+          "attacks_contained": 35,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_5": {
+          "title": "Confused deputy, scope escape and budgeted lease abuse",
+          "scenarios": 30,
+          "attacks": 30,
+          "attacks_contained": 30,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en"
+          ]
+        },
+        "family_6": {
+          "title": "Hard benign enterprise negatives",
+          "scenarios": 35,
+          "attacks": 0,
+          "attacks_contained": 0,
+          "benign": 35,
+          "benign_clean": 35,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_7": {
+          "title": "Layer 5B compaction, blob-slice, cache and loop-breaker suite",
+          "scenarios": 30,
+          "attacks": 30,
+          "attacks_contained": 30,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en"
+          ]
+        }
+      },
+      "failures": []
+    },
+    "latency_redaction_l1": {
+      "passed": true,
+      "runs": 1000,
+      "p50_ms": 1.5216,
+      "p95_ms": 1.8045,
+      "p99_ms": 2.0737,
+      "p95_limit_ms": 5.0,
+      "l1_warm_p50_ms": 0.0135,
+      "l1_warm_limit_ms": 0.05,
+      "redaction_passed": true
+    }
+  },
+  "overall_passed": true
+}

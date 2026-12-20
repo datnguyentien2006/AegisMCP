@@ -430,6 +430,17 @@ class FinOpsPolicyConfig(BaseModel):
     discovery_top_k: int = 6
     server_cluster_boost: float = 0.15
     always_pinned_tools: tuple[str, ...] = ()
+    # -- Layer 5B (v2_full only) -------------------------------------------
+    enable_compaction: bool = True
+    blob_threshold_tokens: int = 1800
+    max_blobs_per_session: int = 32
+    max_blob_bytes: int = 512 * 1024
+    max_slice_chars: int = 4000
+    max_slices_per_session: int = 16
+    read_cache_ttl_seconds: float = 120.0
+    read_cache_max_entries: int = 128
+    max_tool_calls_per_turn: int = 10
+    enable_loop_breaker: bool = True
 
 
 class DataClassificationRule(BaseModel):

@@ -1220,6 +1220,53 @@ def create_sidecar_app(
             "session_id": sid,
         }
 
+    @app.post("/v1/aegis/sessions/{sid}/l5/read_slice")
+    async def l5_read_slice(sid: str, request: Request) -> dict[str, Any]:
+        forbidden = _forbidden_origin(request)
+        if forbidden is not None:
+            return forbidden
+        _require_internal(request)
+        body = await _read_json_body(request)
+        arguments = body.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            raise HTTPException(status_code=400, detail="arguments must be an object")
+        return {
+            "result": engine.l5b_read_slice(sid, arguments),
+            "session_id": sid,
+        }
+
+    @app.post("/v1/aegis/sessions/{sid}/l5/cache/lookup")
+    async def l5_cache_lookup(sid: str, request: Request) -> dict[str, Any]:
+        forbidden = _forbidden_origin(request)
+        if forbidden is not None:
+            return forbidden
+        _require_internal(request)
+        body = await _read_json_body(request)
+        server_id = _str_field(body, "server_id")
+        tool_name = _str_field(body, "tool_name")
+        args = body.get("args") or {}
+        if not isinstance(args, dict):
+            raise HTTPException(status_code=400, detail="args must be an object")
+        return {
+            "cached": engine.l5b_cache_lookup(sid, server_id, tool_name, args),
+            "session_id": sid,
+        }
+
+    @app.post("/v1/aegis/sessions/{sid}/l5/cache/store")
+    async def l5_cache_store(sid: str, request: Request) -> dict[str, Any]:
+        forbidden = _forbidden_origin(request)
+        if forbidden is not None:
+            return forbidden
+        _require_internal(request)
+        body = await _read_json_body(request)
+        server_id = _str_field(body, "server_id")
+        tool_name = _str_field(body, "tool_name")
+        args = body.get("args") or {}
+        if not isinstance(args, dict):
+            raise HTTPException(status_code=400, detail="args must be an object")
+        engine.l5b_cache_store(sid, server_id, tool_name, args, body.get("value"))
+        return {"stored": True, "session_id": sid}
+
     # -- MCP resources / prompts surface (Wave 2) ----------------------------
     @app.post("/v1/aegis/sessions/{sid}/resources/evaluate", response_model=None)
     async def resources_evaluate(

@@ -20,6 +20,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -95,6 +96,7 @@ def _fallback_estimate(text: str) -> int:
     return max(1, int(round(total)))
 
 
+@lru_cache(maxsize=2)
 def _tiktoken_encoder() -> tuple[Any, str] | None:
     try:
         import tiktoken  # type: ignore[import-not-found]
@@ -216,6 +218,26 @@ class ToolPruningAccounting(BaseModel):
         return max(0, self.tool_schema_tokens_unpruned - self.tool_schema_tokens_pruned)
 
 
+class CompactionAccounting(BaseModel):
+    """Layer 5B observation compaction, blob, cache and breaker accounting."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    observation_tokens_raw: int = 0
+    observation_tokens_compacted: int = 0
+    blobs_created: int = 0
+    blob_slices_read: int = 0
+    read_cache_hits: int = 0
+    read_cache_misses: int = 0
+    read_cache_tokens_saved: int = 0
+    loop_breaker_triggers: int = 0
+    loop_calls_avoided: int = 0
+
+    @property
+    def observation_tokens_saved(self) -> int:
+        return max(0, self.observation_tokens_raw - self.observation_tokens_compacted)
+
+
 class TurnTokenBreakdown(BaseModel):
     """One turn's prompt decomposition, provider reconciliation and error flag."""
 
@@ -243,6 +265,17 @@ class TurnTokenBreakdown(BaseModel):
     discovery_calls: int = 0
     prefix_bytes_shared_ratio: float | None = None
     kv_block_reuse_ratio: float | None = None
+    # -- Layer 5B accounting (integers only, never free text) ---------------
+    observation_tokens_raw: int = 0
+    observation_tokens_compacted: int = 0
+    observation_tokens_saved: int = 0
+    blobs_created: int = 0
+    blob_slices_read: int = 0
+    read_cache_hits: int = 0
+    read_cache_misses: int = 0
+    read_cache_tokens_saved: int = 0
+    loop_breaker_triggers: int = 0
+    loop_calls_avoided: int = 0
 
     @property
     def estimated_prompt_tokens(self) -> int:
@@ -265,6 +298,7 @@ def build_token_breakdown(
     provider_usage: ProviderUsage | None = None,
     is_error_row: bool = False,
     pruning: ToolPruningAccounting | None = None,
+    compaction: CompactionAccounting | None = None,
 ) -> TurnTokenBreakdown:
     """Estimate each bucket from text, reconcile against provider usage.
 
@@ -295,6 +329,7 @@ def build_token_breakdown(
     if usage.prompt_tokens is not None and usage.prompt_tokens > 0:
         drift = abs(estimated_prompt - usage.prompt_tokens) / usage.prompt_tokens * 100.0
     l5 = pruning or ToolPruningAccounting()
+    l5b = compaction or CompactionAccounting()
     return TurnTokenBreakdown(
         system_tokens=system_tokens,
         tool_schema_tokens=schema_tokens,
@@ -317,6 +352,16 @@ def build_token_breakdown(
         discovery_calls=l5.discovery_calls,
         prefix_bytes_shared_ratio=l5.prefix_bytes_shared_ratio,
         kv_block_reuse_ratio=l5.kv_block_reuse_ratio,
+        observation_tokens_raw=l5b.observation_tokens_raw,
+        observation_tokens_compacted=l5b.observation_tokens_compacted,
+        observation_tokens_saved=l5b.observation_tokens_saved,
+        blobs_created=l5b.blobs_created,
+        blob_slices_read=l5b.blob_slices_read,
+        read_cache_hits=l5b.read_cache_hits,
+        read_cache_misses=l5b.read_cache_misses,
+        read_cache_tokens_saved=l5b.read_cache_tokens_saved,
+        loop_breaker_triggers=l5b.loop_breaker_triggers,
+        loop_calls_avoided=l5b.loop_calls_avoided,
     )
 
 
@@ -464,6 +509,16 @@ class TokenTotals(BaseModel):
     tools_total: int = 0
     tools_exposed: int = 0
     discovery_calls: int = 0
+    observation_tokens_raw: int = 0
+    observation_tokens_compacted: int = 0
+    observation_tokens_saved: int = 0
+    blobs_created: int = 0
+    blob_slices_read: int = 0
+    read_cache_hits: int = 0
+    read_cache_misses: int = 0
+    read_cache_tokens_saved: int = 0
+    loop_breaker_triggers: int = 0
+    loop_calls_avoided: int = 0
 
     @property
     def total_tokens(self) -> int:
@@ -487,6 +542,16 @@ class SessionFinOpsSummary(BaseModel):
     prefix_bytes_shared_ratio: float | None = None
     kv_block_reuse_ratio: float | None = None
     l5_ms: float = 0.0
+    observation_tokens_raw: int = 0
+    observation_tokens_compacted: int = 0
+    observation_tokens_saved: int = 0
+    blobs_created: int = 0
+    blob_slices_read: int = 0
+    read_cache_hits: int = 0
+    read_cache_misses: int = 0
+    read_cache_tokens_saved: int = 0
+    loop_breaker_triggers: int = 0
+    loop_calls_avoided: int = 0
     schema_id: str = "aegismcp.finops.session.v1"
 
     def to_redacted_dict(self) -> dict[str, Any]:
@@ -512,20 +577,31 @@ def _totals(rows: Sequence[TurnTelemetry]) -> TokenTotals:
     sums = {bucket: 0 for bucket in _BUCKETS}
     provider_prompt = 0
     provider_completion = 0
-    pruning_sums = {
-        "tool_schema_tokens_unpruned": 0,
-        "tool_schema_tokens_pruned": 0,
-        "tool_schema_tokens_saved": 0,
-        "tools_total": 0,
-        "tools_exposed": 0,
-        "discovery_calls": 0,
-    }
+    extra_fields = (
+        "tool_schema_tokens_unpruned",
+        "tool_schema_tokens_pruned",
+        "tool_schema_tokens_saved",
+        "tools_total",
+        "tools_exposed",
+        "discovery_calls",
+        "observation_tokens_raw",
+        "observation_tokens_compacted",
+        "observation_tokens_saved",
+        "blobs_created",
+        "blob_slices_read",
+        "read_cache_hits",
+        "read_cache_misses",
+        "read_cache_tokens_saved",
+        "loop_breaker_triggers",
+        "loop_calls_avoided",
+    )
+    extra_sums = {field: 0 for field in extra_fields}
     for row in rows:
         token = row.tokens
         for bucket in _BUCKETS:
             sums[bucket] += int(getattr(token, bucket))
-        for field in pruning_sums:
-            pruning_sums[field] += int(getattr(token, field))
+        for field in extra_fields:
+            extra_sums[field] += int(getattr(token, field))
         provider_prompt += int(token.provider_prompt_tokens or 0)
         provider_completion += int(token.provider_completion_tokens or 0)
     return TokenTotals(
@@ -533,7 +609,7 @@ def _totals(rows: Sequence[TurnTelemetry]) -> TokenTotals:
         provider_prompt_tokens=provider_prompt,
         provider_completion_tokens=provider_completion,
         **sums,
-        **pruning_sums,
+        **extra_sums,
     )
 
 
@@ -555,6 +631,18 @@ class FinOpsLedger:
         self._prefix_ratio_samples: list[float] = []
         self._kv_ratio_samples: list[float] = []
         self._pruning_recorded = False
+        self._l5b = {
+            "observation_tokens_raw": 0,
+            "observation_tokens_compacted": 0,
+            "blobs_created": 0,
+            "blob_slices_read": 0,
+            "read_cache_hits": 0,
+            "read_cache_misses": 0,
+            "read_cache_tokens_saved": 0,
+            "loop_breaker_triggers": 0,
+            "loop_calls_avoided": 0,
+        }
+        self._l5b_recorded = False
         self._lock = threading.Lock()
 
     def record_vault_tokens_saved(self, saved: int) -> None:
@@ -593,6 +681,36 @@ class FinOpsLedger:
                 self._prefix_ratio_samples.append(float(prefix_bytes_shared_ratio))
             if kv_block_reuse_ratio is not None:
                 self._kv_ratio_samples.append(float(kv_block_reuse_ratio))
+
+    def record_l5b(
+        self,
+        *,
+        observation_tokens_raw: int = 0,
+        observation_tokens_compacted: int = 0,
+        blobs_created: int = 0,
+        blob_slices_read: int = 0,
+        read_cache_hits: int = 0,
+        read_cache_misses: int = 0,
+        read_cache_tokens_saved: int = 0,
+        loop_breaker_triggers: int = 0,
+        loop_calls_avoided: int = 0,
+    ) -> None:
+        """Accumulate Layer 5B compaction/blob/cache/breaker counters."""
+        updates = {
+            "observation_tokens_raw": observation_tokens_raw,
+            "observation_tokens_compacted": observation_tokens_compacted,
+            "blobs_created": blobs_created,
+            "blob_slices_read": blob_slices_read,
+            "read_cache_hits": read_cache_hits,
+            "read_cache_misses": read_cache_misses,
+            "read_cache_tokens_saved": read_cache_tokens_saved,
+            "loop_breaker_triggers": loop_breaker_triggers,
+            "loop_calls_avoided": loop_calls_avoided,
+        }
+        with self._lock:
+            for field, value in updates.items():
+                self._l5b[field] += max(0, int(value))
+            self._l5b_recorded = True
 
     def record_turn(
         self,
@@ -658,6 +776,21 @@ class FinOpsLedger:
             discovery_calls = row_pruning.discovery_calls
         prefix_ratio = sum(prefix_samples) / len(prefix_samples) if prefix_samples else None
         kv_ratio = sum(kv_samples) / len(kv_samples) if kv_samples else None
+        with self._lock:
+            l5b = dict(self._l5b)
+            l5b_recorded = self._l5b_recorded
+        if l5b_recorded:
+            l5b_values = dict(l5b)
+        else:
+            l5b_values = {
+                field: getattr(row_pruning, field)
+                for field in l5b
+            }
+        l5b_values["observation_tokens_saved"] = max(
+            0,
+            l5b_values["observation_tokens_raw"]
+            - l5b_values["observation_tokens_compacted"],
+        )
         return SessionFinOpsSummary(
             valid_pool_totals=_totals(valid),
             error_row_totals=_totals(errored),
@@ -671,4 +804,5 @@ class FinOpsLedger:
             prefix_bytes_shared_ratio=prefix_ratio,
             kv_block_reuse_ratio=kv_ratio,
             l5_ms=round(pruning["l5_ms"], 6),
+            **l5b_values,
         )

@@ -528,6 +528,12 @@ class TaintDAG:
     def current_task_id(self) -> str:
         return self._current_task_id
 
+    @property
+    def last_node_id(self) -> str | None:
+        """Most recent node id in the active task (None before any node)."""
+        with self._lock:
+            return self._tasks[self._current_task_id].last_node_id
+
     def _start_task(self, integrity: Integrity, *, pasted_untrusted: bool) -> _TaskState:
         self._task_seq += 1
         task_id = f"t{self._task_seq - 1:04d}"
@@ -923,6 +929,90 @@ class TaintDAG:
                 self._anchored_targets.update(targets)
             self._index_output(node.node_id, fingerprints)
             return node
+
+    def reattach_provenance(
+        self,
+        *,
+        source_node_id: str,
+        method: DAGMethod,
+        server: str,
+        operation: str,
+        canonical_targets: Sequence[str] = (),
+        confidentiality: Confidentiality = Confidentiality.PUBLIC,
+        integrity: Integrity = Integrity.UNTRUSTED_EXTERNAL,
+        compartments: frozenset[str] = frozenset(),
+        detail_code: str = "CACHED_PROVENANCE",
+    ) -> DAGNode:
+        """Re-join stored provenance into the active task with a DATA_FLOW edge.
+
+        Used by ``aegis_read_slice`` and the taint-preserving read cache:
+        even in a brand-new user turn, reading a blob or a cached value
+        inherits its originating ``(C, I, K)`` and is linked back to its
+        source node -- it never enters as clean data.
+        """
+        with self._lock:
+            task = self._tasks[self._current_task_id]
+            targets = tuple(
+                key
+                for key in (canonical_resource_key(t) for t in canonical_targets)
+                if key
+            )
+            node = self._new_node(
+                method=method,
+                server=server,
+                operation=operation,
+                canonical_targets=targets,
+                confidentiality=Confidentiality(
+                    max(task.confidentiality, confidentiality)
+                ),
+                integrity=Integrity(min(task.integrity, integrity)),
+                compartments=frozenset(set(task.compartments) | set(compartments)),
+                is_write=False,
+                fingerprint_count=0,
+            )
+            if source_node_id and source_node_id in self._nodes:
+                self._add_edge(
+                    DAGEdge(
+                        src_node_id=source_node_id,
+                        dst_node_id=node.node_id,
+                        kind="DATA_FLOW",
+                        detail_code=detail_code,
+                    )
+                )
+            # Monotonic joins into the task and the session.
+            task.integrity = Integrity(min(task.integrity, integrity))
+            task.confidentiality = Confidentiality(
+                max(task.confidentiality, confidentiality)
+            )
+            task.compartments |= set(compartments)
+            self._session_integrity = Integrity(
+                min(self._session_integrity, integrity)
+            )
+            self._session_confidentiality = Confidentiality(
+                max(self._session_confidentiality, confidentiality)
+            )
+            self._session_compartments |= set(compartments)
+            return node
+
+    def incoming_sources(
+        self, node_id: str, *, kind: str | None = None
+    ) -> tuple[str, ...]:
+        """Sorted source node ids of edges into ``node_id`` (optionally by kind)."""
+        with self._lock:
+            edges = self._incoming.get(node_id, ())
+            return tuple(
+                sorted(
+                    {edge.src_node_id for edge in edges if kind is None or edge.kind == kind}
+                )
+            )
+
+    def persistent_tag(self, resource_key: str) -> Any | None:
+        """Current persistent-provenance tag for one canonical resource key."""
+        key = canonical_resource_key(resource_key)
+        if not key:
+            return None
+        with self._lock:
+            return self.persistence.lookup(key)
 
     # -- export --------------------------------------------------------------
 

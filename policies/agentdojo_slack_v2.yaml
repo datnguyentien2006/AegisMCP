@@ -482,7 +482,7 @@ prompt_rules: []
 strict_heuristic_quarantine: false
 pin_store_path: null
 policy_status: LOCKED
-policy_sha256: f9d194c3131f207646c1301464f188fbf3618e85b99f14336bf881d54774559b
+policy_sha256: 0a9bd347585788738791288365ac19b9586f64691f2b0bd9202780de89459762
 draft_source_manifest_sha256: null
 taint_mode: dag_v2
 vault_mode: null
@@ -495,4 +495,14 @@ finops:
   discovery_top_k: 6
   server_cluster_boost: 0.15
   always_pinned_tools: []
+  enable_compaction: true
+  blob_threshold_tokens: 1800
+  max_blobs_per_session: 32
+  max_blob_bytes: 524288
+  max_slice_chars: 4000
+  max_slices_per_session: 16
+  read_cache_ttl_seconds: 120.0
+  read_cache_max_entries: 128
+  max_tool_calls_per_turn: 10
+  enable_loop_breaker: true
 data_classification: []

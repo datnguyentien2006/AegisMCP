@@ -44,6 +44,7 @@ from aegismcp.core.models import (
     PolicyDecision,
     SecurityLabel,
 )
+from aegismcp.finops.gateway import READ_SLICE_TOOL_NAME
 from aegismcp.finops.tool_pruner import DISCOVER_TOOL_NAME, DISCOVER_TOOL_SCHEMA
 from aegismcp.layers.engine import AegisEngine
 from aegismcp.layers.manifest_guard import ToolSchemaDescriptor
@@ -303,6 +304,26 @@ class LocalEngineBackend:
         self, session_id: str, server_id: str, tool_name: str
     ) -> None:
         self.engine.record_l5_tool_denied(session_id, server_id, tool_name)
+
+    async def l5b_read_slice(
+        self, session_id: str, arguments: dict
+    ) -> dict | None:
+        return self.engine.l5b_read_slice(session_id, arguments)
+
+    async def l5b_cache_lookup(
+        self, session_id: str, server_id: str, tool_name: str, args: dict
+    ) -> dict | None:
+        return self.engine.l5b_cache_lookup(session_id, server_id, tool_name, args)
+
+    async def l5b_cache_store(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: dict,
+        value: Any,
+    ) -> None:
+        self.engine.l5b_cache_store(session_id, server_id, tool_name, args, value)
 
     async def redact_text(self, session_id: str, text: str) -> str:
         session = self.engine.get_or_create_session(session_id)
@@ -568,6 +589,44 @@ class SidecarHTTPBackend:
         await self._post_json(
             self._session_path(session_id, "/l5/denied"),
             {"server_id": server_id, "tool_name": tool_name},
+        )
+
+    async def l5b_read_slice(
+        self, session_id: str, arguments: dict
+    ) -> dict | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/read_slice"),
+            {"arguments": dict(arguments)},
+        )
+        result = body.get("result") if isinstance(body, dict) else None
+        return result if isinstance(result, dict) else None
+
+    async def l5b_cache_lookup(
+        self, session_id: str, server_id: str, tool_name: str, args: dict
+    ) -> dict | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/cache/lookup"),
+            {"server_id": server_id, "tool_name": tool_name, "args": dict(args)},
+        )
+        cached = body.get("cached") if isinstance(body, dict) else None
+        return cached if isinstance(cached, dict) else None
+
+    async def l5b_cache_store(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: dict,
+        value: Any,
+    ) -> None:
+        await self._post_json(
+            self._session_path(session_id, "/l5/cache/store"),
+            {
+                "server_id": server_id,
+                "tool_name": tool_name,
+                "args": dict(args),
+                "value": value,
+            },
         )
 
     async def redact_text(self, session_id: str, text: str) -> str:
@@ -1710,6 +1769,57 @@ class MCPBridge:
                 },
             }
 
+        # Layer 5B meta-tool: same contract, intercepted and never
+        # forwarded to any child MCP server.
+        if tool_name == READ_SLICE_TOOL_NAME:
+            slice_fn = getattr(self.backend, "l5b_read_slice", None)
+            if not callable(slice_fn):
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5B_SLICE_UNSUPPORTED",
+                        "explanation": "blob slicing is not enabled for this session",
+                        "triggered_invariants": ["L5B_SLICE_UNSUPPORTED"],
+                    },
+                )
+            try:
+                sliced = await slice_fn(self.session_id, copy.deepcopy(args))
+            except Exception:
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5B_SLICE_ERROR",
+                        "explanation": "blob slice failed",
+                        "triggered_invariants": ["L5B_SLICE_ERROR"],
+                    },
+                )
+            if sliced is None:
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5B_SLICE_UNSUPPORTED",
+                        "explanation": "blob slicing is not enabled for this session",
+                        "triggered_invariants": ["L5B_SLICE_UNSUPPORTED"],
+                    },
+                )
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(sliced, ensure_ascii=False),
+                        }
+                    ],
+                    "structuredContent": sliced,
+                    "isError": False,
+                },
+            }
+
         _gen_at_entry = self._generation
         if self.server_id not in self._verified_servers:
             # Wave 2: never execute a first/invalidated tools/call on an
@@ -1885,6 +1995,40 @@ class MCPBridge:
         if isinstance(forwarded_params, dict):
             forwarded_params["arguments"] = forwarded_args
 
+        # Layer 5B read cache: a hit returns the already-vaulted result
+        # without touching the upstream server; the engine has replayed the
+        # origin taint into the DAG before this value is returned.
+        cache_lookup_fn = getattr(self.backend, "l5b_cache_lookup", None)
+        if callable(cache_lookup_fn):
+            try:
+                cached = await cache_lookup_fn(
+                    self.session_id,
+                    self.server_id,
+                    tool_name,
+                    copy.deepcopy(forwarded_args),
+                )
+            except Exception:
+                cached = None
+            if cached is not None:
+                value = cached.get("value")
+                text = (
+                    value
+                    if isinstance(value, str)
+                    else json.dumps(value, ensure_ascii=False, default=str)
+                )
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": text}],
+                        "structuredContent": {
+                            "aegis_read_cache": "hit",
+                            "origin_node_id": cached.get("origin_node_id"),
+                        },
+                        "isError": False,
+                    },
+                }
+
         try:
             resp = await forward_fn(forwarded)
         except Exception as exc:
@@ -1965,4 +2109,21 @@ class MCPBridge:
                 "triggered_invariants": ["L2_BRIDGE_INGEST_ERROR"],
             }
             return _blocked_response(req_id, refusal)
+        cache_store_fn = getattr(self.backend, "l5b_cache_store", None)
+        if callable(cache_store_fn):
+            cache_value = (
+                response["result"].get("structuredContent")
+                if "structuredContent" in response["result"]
+                else response["result"].get("content")
+            )
+            try:
+                await cache_store_fn(
+                    self.session_id,
+                    self.server_id,
+                    tool_name,
+                    copy.deepcopy(forwarded_args),
+                    cache_value,
+                )
+            except Exception:
+                pass
         return _with_id(response, req_id)

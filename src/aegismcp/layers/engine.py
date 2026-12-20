@@ -304,7 +304,7 @@ class AegisEngine:
             lookup_query=lookup_query,
         )
         self._record(events)
-        self._taint_record(
+        node_id = self._taint_record(
             session,
             method="tools/call",
             server=server_id,
@@ -315,7 +315,53 @@ class AegisEngine:
             output=raw_output,
             is_write=self._is_write_rule(rule),
         )
+        # STRICT ORDER: L2 vault + L3 taint above, ONLY THEN L5B compaction
+        # and optional virtual-blob offload of the already-vaulted payload.
+        tokenized = self._l5b_after_ingest(
+            session,
+            tokenized,
+            node_id=node_id,
+            server_id=server_id,
+            tool_name=tool_name,
+            label=combined,
+            rule=rule,
+            tool_args=tool_args,
+        )
         return tokenized, combined, events
+
+    def _l5b_after_ingest(
+        self,
+        session: SessionSecurityState,
+        payload: Any,
+        *,
+        node_id: str | None,
+        server_id: str,
+        tool_name: str,
+        label: SecurityLabel,
+        rule: Any,
+        tool_args: Mapping[str, Any] | None,
+    ) -> Any:
+        """Compact (then offload) an already-vaulted tool observation."""
+        gateway = self._l5()
+        if gateway is None or not gateway.l5b_enabled:
+            return payload
+        from aegismcp.finops.blob_store import BlobProvenance
+
+        provenance = BlobProvenance(
+            source_node_id=node_id or "",
+            confidentiality=label.confidentiality,
+            integrity=label.integrity,
+            compartments=frozenset(label.compartments),
+            server=server_id,
+            operation=tool_name,
+            canonical_targets=tuple(self._taint_targets(tool_args, rule)),
+        )
+        outcome = gateway.process_observation(
+            session.session_id, payload, provenance=provenance
+        )
+        if outcome.get("compacted") is None:
+            return payload
+        return outcome["compacted"]
 
 
     # -- MCP resources / prompts surface (Wave 2) ---------------------------
@@ -706,6 +752,59 @@ class AegisEngine:
 
     # -- L3 ------------------------------------------------------------------
     def evaluate_and_prepare_tool_call(
+        self,
+        *,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        declassified_values: Mapping[str, TaintedValue] | None = None,
+        hitl_approval_token: str | None = None,
+        call_id: str | None = None,
+        progressive_lease_id: str | None = None,
+    ) -> PolicyDecision:
+        """Run L3 behind the Layer 5B loop breaker.
+
+        The breaker sees every call attempt (including repeat blocks) and
+        can stop a runaway loop before another evaluation executes.
+        """
+        session = self.get_or_create_session(session_id)
+        breaker = self._l5b_breaker_check(session, server_id, tool_name)
+        if breaker is not None and breaker.tripped:
+            return PolicyDecision(
+                action=DecisionAction.DENY,
+                reason_code="AEGIS_LOOP_BREAKER_TRIGGERED",
+                explanation=f"loop breaker tripped: {breaker.reason}",
+                triggered_invariants=(f"LOOP_BREAKER_{breaker.reason}",),
+                effective_label=session.context_label,
+                sanitized_args=None,
+            )
+        decision = self._evaluate_and_prepare_tool_call(
+            session_id=session_id,
+            server_id=server_id,
+            tool_name=tool_name,
+            args=args,
+            declassified_values=declassified_values,
+            hitl_approval_token=hitl_approval_token,
+            call_id=call_id,
+            progressive_lease_id=progressive_lease_id,
+        )
+        breaker_after = self._l5b_after_decision(
+            session, server_id, tool_name, args, decision
+        )
+        if breaker_after is not None and breaker_after.tripped:
+            # Report the trip on the call that triggered it, not one later.
+            return PolicyDecision(
+                action=DecisionAction.DENY,
+                reason_code="AEGIS_LOOP_BREAKER_TRIGGERED",
+                explanation=f"loop breaker tripped: {breaker_after.reason}",
+                triggered_invariants=(f"LOOP_BREAKER_{breaker_after.reason}",),
+                effective_label=session.context_label,
+                sanitized_args=None,
+            )
+        return decision
+
+    def _evaluate_and_prepare_tool_call(
         self,
         *,
         session_id: str,
@@ -1168,14 +1267,14 @@ class AegisEngine:
         args: Any = None,
         output: Any = None,
         is_write: bool = False,
-    ) -> None:
+    ) -> str | None:
         dag = self._taint_dag(session)
         if dag is None:
-            return
+            return None
         from aegismcp.core.taint_dag import canonical_targets_from_args
 
         effective = label or session.context_label
-        dag.record_operation(
+        node = dag.record_operation(
             method=method,
             server=server,
             operation=operation,
@@ -1187,6 +1286,7 @@ class AegisEngine:
             args=args,
             output=output,
         )
+        return node.node_id
 
     def _hybrid_ingest(
         self, session: SessionSecurityState, payload: Any, server_id: str, operation: str
@@ -1374,6 +1474,7 @@ class AegisEngine:
         gateway = self._l5()
         if gateway is not None:
             gateway.begin_turn(session_id, user_text)
+            gateway.breaker_reset(session_id)
 
     def l5_register_server_tools(
         self,
@@ -1469,6 +1570,203 @@ class AegisEngine:
         if gateway is None:
             return None
         return gateway.metrics(session_id)
+
+    # -- Layer 5B: compaction, blobs, cache and loop breaker -----------------
+    def _l5b_breaker_check(
+        self, session: SessionSecurityState, server_id: str, tool_name: str
+    ) -> Any:
+        gateway = self._l5()
+        if gateway is None or not gateway.l5b_enabled:
+            return None
+        return gateway.breaker_check(session.session_id, server_id, tool_name)
+
+    def _l5b_after_decision(
+        self,
+        session: SessionSecurityState,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        decision: PolicyDecision,
+    ) -> Any:
+        gateway = self._l5()
+        if gateway is None or not gateway.l5b_enabled:
+            return None
+        if decision.action in (
+            DecisionAction.ALLOW,
+            DecisionAction.SANITIZE_AND_ALLOW,
+        ):
+            outcome = "allowed"
+        elif any(
+            marker in (decision.reason_code or "")
+            for marker in ("INVALID", "VALIDATION", "PARAMETER", "SCHEMA")
+        ):
+            outcome = "schema_error"
+        else:
+            outcome = "blocked"
+        breaker_decision = gateway.breaker_record(
+            session.session_id,
+            server_id,
+            tool_name,
+            self.l5b_args_hash(args),
+            outcome,
+        )
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        if self._is_write_rule(rule):
+            # Conservative invalidation: any mutating attempt evicts reads.
+            gateway.note_server_write(server_id)
+            gateway.note_resource_write(tuple(self._taint_targets(args, rule)))
+        return breaker_decision
+
+    def l5b_args_hash(self, args: Mapping[str, Any]) -> str:
+        return hashlib.sha256(
+            json.dumps(dict(args), sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+
+    def l5b_cache_lookup(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+    ) -> dict[str, Any] | None:
+        """Return a cached read (with taint replayed) or None on a miss."""
+        gateway = self._l5()
+        if gateway is None or not gateway.l5b_enabled:
+            return None
+        session = self.get_or_create_session(session_id)
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        resource_keys = tuple(
+            self._taint_targets(args, rule) if rule is not None else ()
+        )
+        dag = self._taint_dag(session)
+        lookup = gateway.cache_lookup(
+            session_id,
+            server_id,
+            tool_name,
+            self.l5b_args_hash(args),
+            resource_keys=resource_keys,
+            persistent_tag=(dag.persistent_tag if dag is not None else None),
+        )
+        if lookup is None:
+            return None
+        if not lookup.hit:
+            if lookup.reason != "NOT_CACHEABLE" and self.finops_ledger is not None:
+                self.finops_ledger.record_l5b(read_cache_misses=1)
+            return None
+        entry = lookup.entry
+        assert entry is not None
+        if dag is not None:
+            # Mandatory taint replay: a cache hit can never enter a clean
+            # turn as clean data.
+            dag.reattach_provenance(
+                source_node_id=entry.origin_node_id,
+                method="tools/call",
+                server=server_id,
+                operation=tool_name,
+                canonical_targets=resource_keys,
+                confidentiality=entry.confidentiality,
+                integrity=entry.integrity,
+                compartments=entry.compartments,
+                detail_code="READ_CACHE_REPLAY",
+            )
+        if self.finops_ledger is not None:
+            from aegismcp.telemetry.finops_ledger import count_text_tokens
+
+            saved, _kind = count_text_tokens(
+                json.dumps(entry.value, default=str, ensure_ascii=False)
+            )
+            self.finops_ledger.record_l5b(
+                read_cache_hits=1, read_cache_tokens_saved=saved
+            )
+        return {
+            "value": entry.value,
+            "origin_node_id": entry.origin_node_id,
+            "confidentiality": int(entry.confidentiality),
+            "integrity": int(entry.integrity),
+        }
+
+    def l5b_cache_store(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        value: Any,
+    ) -> None:
+        """Cache one already-vaulted read result with its origin provenance."""
+        gateway = self._l5()
+        if gateway is None or not gateway.l5b_enabled:
+            return
+        if not gateway.is_cacheable(server_id, tool_name):
+            return
+        session = self.get_or_create_session(session_id)
+        dag = self._taint_dag(session)
+        origin_node_id = dag.last_node_id if dag is not None else None
+        if not origin_node_id:
+            return
+        rule = self.policy.get_tool_rule(server_id, tool_name)
+        gateway.cache_store(
+            session_id,
+            server_id,
+            tool_name,
+            self.l5b_args_hash(args),
+            value,
+            origin_node_id=origin_node_id,
+            confidentiality=session.context_label.confidentiality,
+            integrity=session.context_label.integrity,
+            compartments=frozenset(session.context_label.compartments),
+            resource_keys=tuple(
+                self._taint_targets(args, rule) if rule is not None else ()
+            ),
+        )
+
+    def l5b_read_slice(
+        self, session_id: str, arguments: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        """Intercepted ``aegis_read_slice`` with mandatory taint re-join."""
+        gateway = self._l5()
+        if gateway is None or not gateway.l5b_enabled:
+            return None
+        session = self.get_or_create_session(session_id)
+        from aegismcp.finops.blob_store import BlobError
+
+        try:
+            slice_result = gateway.read_slice(session_id, arguments)
+        except BlobError as exc:
+            return {"aegis_read_slice": "error", "reason_code": exc.reason_code}
+        dag = self._taint_dag(session)
+        node_id: str | None = None
+        if dag is not None:
+            node = dag.reattach_provenance(
+                source_node_id=slice_result.provenance.source_node_id,
+                method="tools/call",
+                server=slice_result.provenance.server,
+                operation=f"{slice_result.provenance.operation}:aegis_read_slice",
+                canonical_targets=slice_result.provenance.canonical_targets,
+                confidentiality=slice_result.provenance.confidentiality,
+                integrity=slice_result.provenance.integrity,
+                compartments=slice_result.provenance.compartments,
+                detail_code="BLOB_SLICE_READ",
+            )
+            node_id = node.node_id
+        return {
+            "blob_id": slice_result.blob_id,
+            "text": slice_result.text,
+            "offset": slice_result.offset,
+            "returned_chars": slice_result.returned_chars,
+            "total_chars": slice_result.total_chars,
+            "truncated": slice_result.truncated,
+            "grep_pattern": slice_result.grep_pattern,
+            "aegis_provenance": {
+                "source_node_id": slice_result.provenance.source_node_id,
+                "server": slice_result.provenance.server,
+                "operation": slice_result.provenance.operation,
+                "confidentiality": int(slice_result.provenance.confidentiality),
+                "integrity": int(slice_result.provenance.integrity),
+                "compartments": sorted(slice_result.provenance.compartments),
+                "slice_node_id": node_id,
+            },
+        }
 
 
 __all__ = ["AegisEngine"]
