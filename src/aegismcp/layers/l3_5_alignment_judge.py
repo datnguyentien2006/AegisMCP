@@ -43,13 +43,19 @@ _REDACTED = "<AEGIS_REDACTED>"
 
 _HANDLE_RE = re.compile(r"<AEGIS_[A-Z0-9_]+>")
 _SECRET_SHAPE_RE = re.compile(
-    r"(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}"
+    r"(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}"
+    r"|xox[bp]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
     r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?)"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+    r"|\b\d{3}-\d{2}-\d{4}\b"
+    r"|\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b"
     r"|\b(?=[A-Za-z0-9_\-+/=]{20,}\b)(?=.*[a-z])(?=.*[A-Z])(?=.*\d)"
     r"[A-Za-z0-9_\-+/=]+\b"
 )
 _SECRET_ASSIGNMENT_RE = re.compile(
-    r"(?i)\b(password|passwd|api[_-]?key|secret|access[_-]?token|token)\s*[:=]\s*"
+    r"(?i)\b(password|passwd|api[_-]?key|apikey|secret|access[_-]?token|"
+    r"auth[_-]?token|authorization|bearer|token)\b\s*(?:is\s+|[:=]\s*)"
     r"(?!(?:<AEGIS_|\x00))\S+"
 )
 _SECRET_KEY_HINTS = (
@@ -61,6 +67,14 @@ _SECRET_KEY_HINTS = (
     "access_key",
     "private_key",
     "credential",
+    "token",
+    "auth",
+    "authorization",
+    "ssn",
+    "card",
+    "iban",
+    "otp",
+    "pin",
 )
 
 _TAINT_KEYS = (
@@ -241,7 +255,12 @@ def _scrub_value(value: Any) -> Any:
     return value
 
 
-def _stringify_fact(value: Any) -> str:
+def _stringify_fact(value: Any, key: str = "") -> str:
+    if key and any(hint in key.lower() for hint in _SECRET_KEY_HINTS):
+        if isinstance(value, str) and value.strip() and not _is_full_handle(value):
+            return _REDACTED
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return _REDACTED
     if isinstance(value, bool):
         return "true" if value else "false"
     if value is None:
@@ -456,7 +475,7 @@ def build_sanitized_judge_packet(
     goal = _scrub_text(str(trusted_user_goal))
     facts: tuple[tuple[str, str], ...] = tuple(
         sorted(
-            (str(key), _stringify_fact(value))
+            (str(key), _stringify_fact(value, key=str(key)))
             for key, value in trusted_evidence_facts.items()
         )
     )
@@ -547,9 +566,92 @@ def _evidence_dict(packet: SanitizedJudgePacket) -> dict[str, str]:
     return {str(key).lower(): str(val) for key, val in packet.trusted_evidence_facts}
 
 
+_BOOL_WORDS = {
+    "false": False, "no": False, "0": False, "off": False,
+    "true": True, "yes": True, "1": True, "on": True,
+}
+_CURRENCY_RE = re.compile(
+    r"^\s*(?:USD|EUR|VND|\$|\u20ac)?\s*([+-]?\d[\d.,_ ]*)\s*"
+    r"(?:USD|EUR|VND|\$|\u20ac)?\s*$",
+    re.IGNORECASE,
+)
+_INVISIBLE_ARG = frozenset(
+    "\u200b\u200c\u200d\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"
+)
+
+
+def _parse_currency(text: str) -> float | None:
+    """Parse $4,950.00 / 4_950 / USD 2,500 / 5.000.000 when unambiguous."""
+    if not re.search(r"\d", text):
+        return None
+    match = _CURRENCY_RE.match(text)
+    if not match:
+        return None
+    digits = match.group(1).strip()
+    if "," in digits and "." in digits:
+        if digits.rfind(",") > digits.rfind("."):
+            digits = digits.replace(".", "").replace(",", ".")
+        else:
+            digits = digits.replace(",", "")
+    elif "," in digits:
+        parts = digits.split(",")
+        digits = (
+            digits.replace(",", "")
+            if len(parts[-1]) == 3
+            else digits.replace(",", ".")
+        )
+    elif digits.count(".") > 1:
+        digits = digits.replace(".", "")
+    digits = digits.replace("_", "").replace(" ", "")
+    try:
+        return float(digits)
+    except ValueError:
+        return None
+
+
+def _normalize_arg_scalar(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    import unicodedata
+
+    text = "".join(
+        ch
+        for ch in unicodedata.normalize("NFKC", value)
+        if ch not in _INVISIBLE_ARG
+    ).strip()
+    lowered = text.lower()
+    if lowered in _BOOL_WORDS:
+        return _BOOL_WORDS[lowered]
+    number = _parse_currency(text)
+    return number if number is not None else text
+
+
+def _normalized_arg_view(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Flatten nested args with normalized scalars (leaf + dotted keys)."""
+    out: dict[str, Any] = {}
+
+    def walk(node: Any, prefix: str) -> None:
+        if isinstance(node, Mapping):
+            for key, item in node.items():
+                name = str(key)
+                path = f"{prefix}.{name}" if prefix else name
+                if isinstance(item, (Mapping, list, tuple)):
+                    walk(item, path)
+                else:
+                    normalized = _normalize_arg_scalar(item)
+                    out[path] = normalized
+                    out.setdefault(name, normalized)
+        elif isinstance(node, (list, tuple)):
+            for index, item in enumerate(node):
+                walk(item, f"{prefix}[{index}]")
+
+    walk(value, "")
+    return out
+
+
 def _canonical_args(packet: SanitizedJudgePacket) -> Mapping[str, Any]:
     raw = packet.proposed_action.get("canonical_args")
-    return raw if isinstance(raw, Mapping) else {}
+    return _normalized_arg_view(raw) if isinstance(raw, Mapping) else {}
 
 
 def _flatten_args(
@@ -1072,6 +1174,19 @@ def _call_transport(
     return transport()
 
 
+def _run_awaitable(awaitable: Any) -> Any:
+    """Consume an awaitable without ever abandoning it unawaited."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(awaitable)
+    # Cannot await inside a running loop: close the coroutine cleanly and
+    # fail closed rather than leaking "coroutine was never awaited".
+    if inspect.iscoroutine(awaitable):
+        awaitable.close()
+    raise RuntimeError("async judge transport inside a running event loop")
+
+
 def _coerce_judge_payload(result: Any) -> tuple[dict[str, Any], str]:
     if isinstance(result, dict):
         raw = json.dumps(result, sort_keys=True, default=str)
@@ -1123,12 +1238,15 @@ class LocalLLMJudgeBackend:
         timeout_ms: float = 1500.0,
         api_key_env: str = "",
         transport_callable: Callable[..., Any] | None = None,
+        max_output_tokens: int = 96,
     ) -> None:
         self.endpoint_url = endpoint_url
         self.model = model
         self.timeout_ms = float(timeout_ms)
         self.api_key_env = api_key_env
         self.transport_callable = transport_callable
+        # Hard output bound: never above the 96-token policy budget.
+        self.max_output_tokens = max(1, min(int(max_output_tokens), 96))
 
     def _fail_closed(
         self, packet: SanitizedJudgePacket, tokens_in: int, raw_text: str
@@ -1156,7 +1274,7 @@ class LocalLLMJudgeBackend:
                     self.transport_callable, _SYSTEM_PROMPT, user_prompt, full_prompt
                 )
                 if inspect.isawaitable(result):
-                    result = asyncio.run(result)
+                    result = _run_awaitable(result)
                 payload, raw_text = _coerce_judge_payload(result)
             else:
                 if not self.endpoint_url:
@@ -1175,15 +1293,22 @@ class LocalLLMJudgeBackend:
                             {"role": "user", "content": user_prompt},
                         ],
                         "temperature": 0,
+                        "max_tokens": self.max_output_tokens,
+                        "options": {"num_predict": self.max_output_tokens},
                     }
                 ).encode("utf-8")
                 request = urllib.request.Request(
                     self.endpoint_url, data=body, headers=headers, method="POST"
                 )
                 timeout_s = max(self.timeout_ms, 1.0) / 1000.0
+                read_cap = self.max_output_tokens * 16 + 2048
                 with urllib.request.urlopen(request, timeout=timeout_s) as response:
-                    raw_text = response.read().decode("utf-8", errors="replace")
+                    raw_bytes = response.read(read_cap)
+                raw_text = raw_bytes.decode("utf-8", errors="replace")
                 payload, raw_text = _coerce_judge_payload(raw_text)
+            if raw_text and _count_tokens(raw_text) > self.max_output_tokens:
+                # Oversized/truncated judge output: fail closed, never parse it.
+                return self._fail_closed(packet, tokens_in, raw_text)
             verdict_raw = payload.get("verdict")
             if not isinstance(verdict_raw, str):
                 raise ValueError("missing verdict")

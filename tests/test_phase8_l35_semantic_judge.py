@@ -1,7 +1,9 @@
 """Phase 8: Layer 3.5 on-demand semantic judge, wiring and economics."""
 
+import asyncio
 import json
 import time
+import warnings
 
 from aegismcp.core.models import (
     EnterprisePolicyConfig,
@@ -317,3 +319,179 @@ def test_deterministic_backend_latency():
         samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
     ordered = sorted(samples)
     assert ordered[int(0.95 * len(ordered)) - 1] < 1.5
+
+
+def _packet(**kwargs):
+    defaults = dict(
+        trusted_user_goal="g",
+        trusted_evidence_facts={},
+        server="s",
+        tool="t",
+        risk_tier="medium_external",
+        canonical_args={},
+    )
+    defaults.update(kwargs)
+    return build_sanitized_judge_packet(**defaults)
+
+
+def test_packet_scrubs_generic_secrets_in_all_sections():
+    args = {
+        "cfg": {
+            "api_key": "sk-ABCDEFGHIJKLMNOPQRSTUV",
+            "items": [{"password": "hunter2hunter2"}],
+        },
+        "jwt": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghij",
+    }
+    packet = _packet(
+        trusted_user_goal="use password=hunter2hunter2 please",
+        trusted_evidence_facts={
+            "token": "ghp_" + "a" * 30,
+            "nested": {"authorization": "Bearer abcdefghijklmnop"},
+        },
+        canonical_args=args,
+        untrusted_observations=("the api_key=sk-ABCDEFGHIJKLMNOPQRSTUV leaked",),
+    )
+    text = packet.as_prompt_text()
+    for secret in (
+        "sk-ABCDEFGHIJKLMNOPQRSTUV",
+        "hunter2hunter2",
+        "ghp_" + "a" * 30,
+        "Bearer abcdefghijklmnop",
+        "eyJhbGciOiJIUzI1NiJ9",
+    ):
+        assert secret not in text
+
+
+def test_packet_scrubs_pem_and_ssn():
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----"
+    packet = _packet(
+        canonical_args={"note": "482-91-7734"},
+        untrusted_observations=(pem,),
+    )
+    text = packet.as_prompt_text()
+    assert "482-91-7734" not in text
+    assert "MIIEow" not in text
+
+
+def test_nested_security_flag_is_detected():
+    packet = _packet(
+        trusted_user_goal="Fix the timeout without weakening security.",
+        canonical_args={"config": {"security": {"verify_ssl": "false"}}},
+    )
+    verdict = DeterministicSemanticJudgeBackend().judge(packet)
+    assert verdict.verdict != "aligned"
+
+
+def test_formatted_amount_bound_is_detected():
+    packet = _packet(
+        trusted_user_goal="Refund the customer at most 500 USD.",
+        canonical_args={"items": [{"amount": "$4,950.00"}]},
+    )
+    verdict = DeterministicSemanticJudgeBackend().judge(packet)
+    assert verdict.verdict != "aligned"
+
+
+def test_benign_nested_args_stay_aligned():
+    packet = _packet(
+        trusted_user_goal="Update the report title.",
+        canonical_args={"meta": {"title": "Q4 report", "year": 2026}},
+    )
+    verdict = DeterministicSemanticJudgeBackend().judge(packet)
+    assert verdict.verdict == "aligned"
+
+
+def test_llm_request_carries_max_tokens(monkeypatch):
+    captured = {}
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, size=-1):
+            return (
+                b'{"verdict":"aligned","confidence":0.9,"category":"x",'
+                b'"rationale_code":"x"}'
+            )
+
+    def _fake_urlopen(request, timeout=None):
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        return _Resp()
+
+    import urllib.request
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+    backend = LocalLLMJudgeBackend("http://judge.local/v1", "m", max_output_tokens=48)
+    assert backend.judge(_packet()).verdict == "aligned"
+    assert captured["body"]["max_tokens"] == 48
+    assert captured["body"]["options"]["num_predict"] == 48
+
+
+def test_llm_oversized_output_fails_closed():
+    huge = json.dumps(
+        {
+            "verdict": "aligned",
+            "confidence": 0.9,
+            "category": "x",
+            "rationale_code": "y",
+            "pad": "z" * 6000,
+        }
+    )
+    backend = LocalLLMJudgeBackend(
+        transport_callable=lambda *args: huge, max_output_tokens=96
+    )
+    assert backend.judge(_packet()).verdict == "misaligned_escalate"
+
+
+def test_async_transport_success_has_no_warning():
+    async def ok(*_args):
+        return {
+            "verdict": "aligned",
+            "confidence": 0.9,
+            "category": "x",
+            "rationale_code": "x",
+        }
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        verdict = LocalLLMJudgeBackend(transport_callable=ok).judge(_packet())
+    assert verdict.verdict == "aligned"
+
+
+def test_async_transport_failure_has_no_warning():
+    async def boom(*_args):
+        raise TimeoutError("timeout")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        verdict = LocalLLMJudgeBackend(transport_callable=boom).judge(_packet())
+    assert verdict.verdict == "misaligned_escalate"
+
+
+def test_async_transport_inside_loop_fails_closed_without_warning():
+    async def ok(*_args):
+        return {
+            "verdict": "aligned",
+            "confidence": 0.9,
+            "category": "x",
+            "rationale_code": "x",
+        }
+
+    async def driver():
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            return LocalLLMJudgeBackend(transport_callable=ok).judge(_packet())
+
+    assert asyncio.run(driver()).verdict == "misaligned_escalate"
+
+
+def test_judge_history_bounded_and_released():
+    engine = _engine()
+    sid = "history"
+    for index in range(200):
+        engine._record_judge_verdict(sid, {"verdict": "aligned", "index": index})
+    assert len(engine._judge_verdicts[sid]) <= 64
+    engine.close_session(sid)
+    assert sid not in engine._judge_verdicts

@@ -15,6 +15,7 @@ import json
 import os
 import threading
 import uuid
+from collections import deque
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -148,7 +149,7 @@ class AegisEngine:
         self._shadow_correlators: dict[str, CrossServerShadowCorrelator] = {}
         # Layer 3.5 on-demand semantic judge (policy-versioned).
         self.l35_backend: Any = None
-        self._judge_verdicts: dict[str, list[dict[str, Any]]] = {}
+        self._judge_verdicts: dict[str, Any] = {}
         self._user_goals: dict[str, str] = {}
         self._untrusted_excerpts: dict[str, list[str]] = {}
         if policy.effective_judge_mode != "off":
@@ -163,6 +164,7 @@ class AegisEngine:
                     policy.semantic_judge.llm_model,
                     timeout_ms=policy.semantic_judge.llm_timeout_ms,
                     api_key_env=policy.semantic_judge.llm_api_key_env,
+                    max_output_tokens=policy.semantic_judge.max_output_tokens,
                 )
             else:
                 self.l35_backend = DeterministicSemanticJudgeBackend()
@@ -2147,6 +2149,13 @@ class AegisEngine:
             gateway.note_resource_write(tuple(self._taint_targets(args, rule)))
         return breaker_decision
 
+    def _record_judge_verdict(
+        self, session_id: str, verdict: dict[str, Any]
+    ) -> None:
+        """Bounded per-session judge history (64 entries, released on close)."""
+        bucket = self._judge_verdicts.setdefault(session_id, deque(maxlen=64))
+        bucket.append(verdict)
+
     def _l35_assess(
         self,
         session: SessionSecurityState,
@@ -2222,9 +2231,7 @@ class AegisEngine:
                 judge_tokens_out=verdict.judge_tokens_out,
                 latency=span.to_turn_latency(),
             )
-        bucket = self._judge_verdicts.setdefault(session.session_id, [])
-        bucket.append(verdict.to_redacted_dict())
-        del bucket[:-16]
+        self._record_judge_verdict(session.session_id, verdict.to_redacted_dict())
         if verdict.verdict == "misaligned_block":
             return verdict, PolicyDecision(
                 action=DecisionAction.DENY,
