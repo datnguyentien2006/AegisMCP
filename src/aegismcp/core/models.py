@@ -444,6 +444,19 @@ class FirstPinVettingConfig(BaseModel):
     allowed_duplicate_tools: tuple[str, ...] = ()
 
 
+class SemanticJudgeConfig(BaseModel):
+    """Layer 3.5 on-demand semantic alignment judge controls."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_input_tokens: int = 512
+    max_output_tokens: int = 96
+    llm_endpoint_url: str = ""
+    llm_model: str = ""
+    llm_timeout_ms: float = 1500.0
+    llm_api_key_env: str = ""
+
+
 class FinOpsPolicyConfig(BaseModel):
     """Layer 5A controls (tool pruning and prefix pinning)."""
 
@@ -718,6 +731,10 @@ class EnterprisePolicyConfig(BaseModel):
     first_pin_vetting: FirstPinVettingConfig = Field(
         default_factory=lambda: FirstPinVettingConfig()
     )
+    judge_mode: Literal["off", "v2_deterministic", "v2_llm"] | None = None
+    semantic_judge: SemanticJudgeConfig = Field(
+        default_factory=lambda: SemanticJudgeConfig()
+    )
     data_classification: tuple[DataClassificationRule, ...] = ()
 
     @property
@@ -766,6 +783,17 @@ class EnterprisePolicyConfig(BaseModel):
             return "off"
         if self.vetting_mode is not None:
             return self.vetting_mode
+        return "off"
+
+    @property
+    def effective_judge_mode(
+        self,
+    ) -> Literal["off", "v2_deterministic", "v2_llm"]:
+        """Layer 3.5 is off for v1 policies, always (byte-identical)."""
+        if str(self.policy_version).startswith("1"):
+            return "off"
+        if self.judge_mode is not None:
+            return self.judge_mode
         return "off"
 
     @field_validator("declassification_schemas", mode="after")

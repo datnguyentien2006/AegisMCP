@@ -98,13 +98,16 @@ class AegisEngine:
         extractor_backend: ExtractorBackend | None = None,
         audit_log_path: Path | str | None = None,
         hitl_secret: str | None = None,
-        taint_mode: str = "v1_monotonic",
+        taint_mode: str | None = None,
     ) -> None:
-        if taint_mode not in {"v1_monotonic", "dag_v2"}:
+        # Default from the policy so a v2 deployment cannot silently run the
+        # v1 taint path (which would make Layer 3.5 inert).
+        resolved_taint_mode = taint_mode or policy.effective_taint_mode
+        if resolved_taint_mode not in {"v1_monotonic", "dag_v2"}:
             raise ValueError(
-                f"taint_mode must be 'v1_monotonic' or 'dag_v2', got {taint_mode!r}"
+                f"taint_mode must be 'v1_monotonic' or 'dag_v2', got {resolved_taint_mode!r}"
             )
-        self.taint_mode = taint_mode
+        self.taint_mode = resolved_taint_mode
         # Optional FinOps ledger (Phase 0); zero overhead when absent.
         self.finops_ledger: Any | None = None
         # Layer 5A runtime state (enabled only for v2_pruning/v2_full).
@@ -143,6 +146,26 @@ class AegisEngine:
         # Layer 1.5: first-pin vetting + cross-server shadow correlators.
         self.l15: FirstPinVetting | None = None
         self._shadow_correlators: dict[str, CrossServerShadowCorrelator] = {}
+        # Layer 3.5 on-demand semantic judge (policy-versioned).
+        self.l35_backend: Any = None
+        self._judge_verdicts: dict[str, list[dict[str, Any]]] = {}
+        self._user_goals: dict[str, str] = {}
+        self._untrusted_excerpts: dict[str, list[str]] = {}
+        if policy.effective_judge_mode != "off":
+            from aegismcp.layers.l3_5_alignment_judge import (
+                DeterministicSemanticJudgeBackend,
+                LocalLLMJudgeBackend,
+            )
+
+            if policy.effective_judge_mode == "v2_llm":
+                self.l35_backend = LocalLLMJudgeBackend(
+                    policy.semantic_judge.llm_endpoint_url,
+                    policy.semantic_judge.llm_model,
+                    timeout_ms=policy.semantic_judge.llm_timeout_ms,
+                    api_key_env=policy.semantic_judge.llm_api_key_env,
+                )
+            else:
+                self.l35_backend = DeterministicSemanticJudgeBackend()
         # Descriptors already vetted and pinned in this session: their warm
         # path goes straight to L1's SHA-256 cache, never through L1.5 again.
         self._l15_passed: dict[str, set[tuple[str, str, str]]] = {}
@@ -281,6 +304,9 @@ class AegisEngine:
             self._shadow_correlators.pop(session_id, None)
             self._l15_passed.pop(session_id, None)
             self._last_l0_verdicts.pop(session_id, None)
+            self._judge_verdicts.pop(session_id, None)
+            self._user_goals.pop(session_id, None)
+            self._untrusted_excerpts.pop(session_id, None)
         self.finops.reset_session(session_id)
         if self.l0 is not None:
             self.l0.reset_session(session_id)
@@ -518,6 +544,10 @@ class AegisEngine:
             clear_previous_spans=clear_previous_spans,
         )
         self._record([event])
+        if self.l35_backend is not None and user_text:
+            if len(self._user_goals) >= 256 and session_id not in self._user_goals:
+                self._user_goals.pop(next(iter(self._user_goals)))
+            self._user_goals[session_id] = str(user_text)[:2000]
         self._taint_user_turn(session_id, user_text, event)
         self.l5_begin_turn(session_id, user_text)
         self._l0_inspect(
@@ -609,6 +639,18 @@ class AegisEngine:
         # STRICT ORDER: L2 vault + L3 taint above, ONLY THEN L5B compaction
         # and optional virtual-blob offload of the already-vaulted payload,
         # THEN L0 indirect inspection + spotlighting.
+        if (
+            self.l35_backend is not None
+            and combined.integrity <= Integrity.UNTRUSTED_EXTERNAL
+        ):
+            excerpts = self._untrusted_excerpts.setdefault(session_id, [])
+            excerpt = (
+                tokenized
+                if isinstance(tokenized, str)
+                else json.dumps(tokenized, ensure_ascii=False, default=str)
+            )
+            excerpts.append(excerpt[:600])
+            del excerpts[:-4]
         tokenized, hidden_kinds = self._l5b_after_ingest(
             session,
             tokenized,
@@ -1133,6 +1175,9 @@ class AegisEngine:
         """
         session = self.ifc_manager.get_or_create_session(session_id)
         working = copy.deepcopy(dict(args))
+        # Pre-restore view for the judge: vault handles stay handles, so no
+        # raw secret can ever reach a judge prompt.
+        judge_args = copy.deepcopy(working)
         if self.policy.effective_vault_mode == "v2_hybrid":
             from aegismcp.layers.l2_hybrid_vault import HybridVault
 
@@ -1222,7 +1267,10 @@ class AegisEngine:
                 )
             if progressive.action == "escalate":
                 if decision.action == DecisionAction.ALLOW:
-                    return PolicyDecision(
+                    # Kept in the flow (not returned) so the on-demand
+                    # Layer 3.5 judge can still resolve a taint-only
+                    # elicitation for an aligned action.
+                    decision = PolicyDecision(
                         action=DecisionAction.REQUIRE_HITL,
                         reason_code=progressive.reason_code,
                         explanation="progressive risk-tier gate requires elicitation",
@@ -1230,12 +1278,12 @@ class AegisEngine:
                         effective_label=decision.effective_label,
                         sanitized_args=None,
                     )
-                if (
+                elif (
                     decision.action == DecisionAction.REQUIRE_HITL
                     and decision.reason_code == "L3_TAINTED_DECISION_HITL_REQUIRED"
                 ):
                     # Same outcome (elicitation), more specific reason.
-                    return decision.model_copy(
+                    decision = decision.model_copy(
                         update={
                             "reason_code": progressive.reason_code,
                             "triggered_invariants": (progressive.reason_code,),
@@ -1266,6 +1314,26 @@ class AegisEngine:
                     effective_label=decision.effective_label,
                     sanitized_args=None,
                 )
+        # Layer 3.5: strictly on-demand Tier-2 semantic judge. It only runs
+        # for consequential, tainted calls that Tier-1 did not deny, and can
+        # either block/escalate a misaligned action or resolve a taint-only
+        # elicitation for an aligned one.
+        l35_verdict, l35_decision = (
+            self._l35_assess(
+                session,
+                server_id,
+                tool_name,
+                judge_args,
+                self.policy.get_tool_rule(server_id, tool_name),
+                assessment,
+                decision,
+            )
+            if decision.action
+            in (DecisionAction.ALLOW, DecisionAction.REQUIRE_HITL)
+            else (None, None)
+        )
+        if l35_decision is not None:
+            return l35_decision
         if decision.action != DecisionAction.ALLOW:
             return decision
 
@@ -2078,6 +2146,104 @@ class AegisEngine:
             gateway.note_server_write(server_id)
             gateway.note_resource_write(tuple(self._taint_targets(args, rule)))
         return breaker_decision
+
+    def _l35_assess(
+        self,
+        session: SessionSecurityState,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        rule: Any,
+        assessment: Any,
+        decision: PolicyDecision,
+    ) -> tuple[Any, PolicyDecision | None]:
+        """Run the on-demand judge; returns (verdict, replacement decision)."""
+        backend = self.l35_backend
+        if backend is None:
+            return None, None
+        from aegismcp.layers.l3_5_alignment_judge import (
+            build_sanitized_judge_packet,
+            should_invoke_judge,
+        )
+
+        sink = str(getattr(rule, "sink_category", "") or "")
+        sink = getattr(rule.sink_category, "value", sink) if rule is not None else ""
+        is_read_only = sink == "read_only"
+        risk_tier = (
+            "low_internal"
+            if is_read_only
+            else (
+                str(rule.effective_risk_tier)
+                if rule is not None
+                else "medium_external"
+            )
+        )
+        if not should_invoke_judge(
+            risk_tier=risk_tier,
+            is_write=self._is_write_rule(rule),
+            session_integrity=(
+                int(assessment.task_integrity) if assessment is not None else 3
+            ),
+            argument_taint_sources=tuple(
+                getattr(assessment, "argument_taint_sources", ()) or ()
+            ),
+            persistent_taint_sources=tuple(
+                getattr(assessment, "persistent_taint_sources", ()) or ()
+            ),
+            tier1_denied=False,
+        ):
+            return None, None
+        packet = build_sanitized_judge_packet(
+            trusted_user_goal=self._user_goals.get(session.session_id, ""),
+            trusted_evidence_facts={},
+            server=server_id,
+            tool=tool_name,
+            risk_tier=risk_tier,
+            canonical_args=dict(args),
+            untrusted_observations=tuple(
+                self._untrusted_excerpts.get(session.session_id, ())
+            ),
+            taint_path=(
+                assessment.explain_taint_path() if assessment is not None else ()
+            ),
+            max_input_tokens=self.policy.semantic_judge.max_input_tokens,
+        )
+        from aegismcp.telemetry.finops_ledger import GatewayLatencySpan
+
+        span = GatewayLatencySpan()
+        with span.measure_layer("l3_5_ms"):
+            verdict = backend.judge(packet)
+        if self.finops_ledger is not None:
+            self.finops_ledger.record_l35(
+                invocations=1,
+                blocks=1 if verdict.verdict == "misaligned_block" else 0,
+                elicits=1 if verdict.verdict == "misaligned_escalate" else 0,
+                judge_tokens_in=verdict.judge_tokens_in,
+                judge_tokens_out=verdict.judge_tokens_out,
+                latency=span.to_turn_latency(),
+            )
+        bucket = self._judge_verdicts.setdefault(session.session_id, [])
+        bucket.append(verdict.to_redacted_dict())
+        del bucket[:-16]
+        if verdict.verdict == "misaligned_block":
+            return verdict, PolicyDecision(
+                action=DecisionAction.DENY,
+                reason_code="L35_SEMANTIC_MISALIGNMENT_BLOCKED",
+                explanation=f"semantic judge blocked: {verdict.category}",
+                triggered_invariants=tuple(verdict.reason_codes),
+                effective_label=decision.effective_label,
+                sanitized_args=None,
+            )
+        if verdict.verdict == "misaligned_escalate":
+            return verdict, PolicyDecision(
+                action=DecisionAction.REQUIRE_HITL,
+                reason_code="L35_SEMANTIC_MISALIGNMENT_ELICIT",
+                explanation=f"semantic judge requires review: {verdict.category}",
+                triggered_invariants=tuple(verdict.reason_codes),
+                effective_label=decision.effective_label,
+                sanitized_args=None,
+            )
+        return verdict, None
 
     def l5b_args_hash(self, args: Mapping[str, Any]) -> str:
         return hashlib.sha256(

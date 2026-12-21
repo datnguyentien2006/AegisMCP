@@ -293,6 +293,12 @@ class TurnTokenBreakdown(BaseModel):
     l15_quarantined_count: int = 0
     l15_elicited_count: int = 0
     l15_shadows_blocked: int = 0
+    # -- Layer 3.5 semantic judge accounting -------------------------------
+    l3_5_invocations: int = 0
+    l3_5_blocks: int = 0
+    l3_5_elicits: int = 0
+    l3_5_judge_tokens_in: int = 0
+    l3_5_judge_tokens_out: int = 0
 
     @property
     def estimated_prompt_tokens(self) -> int:
@@ -543,6 +549,11 @@ class TokenTotals(BaseModel):
     l15_quarantined_count: int = 0
     l15_elicited_count: int = 0
     l15_shadows_blocked: int = 0
+    l3_5_invocations: int = 0
+    l3_5_blocks: int = 0
+    l3_5_elicits: int = 0
+    l3_5_judge_tokens_in: int = 0
+    l3_5_judge_tokens_out: int = 0
 
     @property
     def total_tokens(self) -> int:
@@ -584,6 +595,12 @@ class SessionFinOpsSummary(BaseModel):
     l15_elicited_count: int = 0
     l15_shadows_blocked: int = 0
     l15_ms: float = 0.0
+    l3_5_invocations: int = 0
+    l3_5_blocks: int = 0
+    l3_5_elicits: int = 0
+    l3_5_judge_tokens_in: int = 0
+    l3_5_judge_tokens_out: int = 0
+    l3_5_ms: float = 0.0
     schema_id: str = "aegismcp.finops.session.v1"
 
     def to_redacted_dict(self) -> dict[str, Any]:
@@ -632,6 +649,11 @@ def _totals(rows: Sequence[TurnTelemetry]) -> TokenTotals:
         "l15_quarantined_count",
         "l15_elicited_count",
         "l15_shadows_blocked",
+        "l3_5_invocations",
+        "l3_5_blocks",
+        "l3_5_elicits",
+        "l3_5_judge_tokens_in",
+        "l3_5_judge_tokens_out",
     )
     extra_sums = {field: 0 for field in extra_fields}
     for row in rows:
@@ -695,6 +717,15 @@ class FinOpsLedger:
             "l15_ms": 0.0,
         }
         self._l15_recorded = False
+        self._l35 = {
+            "l3_5_invocations": 0,
+            "l3_5_blocks": 0,
+            "l3_5_elicits": 0,
+            "l3_5_judge_tokens_in": 0,
+            "l3_5_judge_tokens_out": 0,
+            "l3_5_ms": 0.0,
+        }
+        self._l35_recorded = False
         self._lock = threading.Lock()
 
     def record_vault_tokens_saved(self, saved: int) -> None:
@@ -797,6 +828,27 @@ class FinOpsLedger:
             if latency is not None:
                 self._l15["l15_ms"] += float(latency.l15_ms)
             self._l15_recorded = True
+
+    def record_l35(
+        self,
+        *,
+        invocations: int = 0,
+        blocks: int = 0,
+        elicits: int = 0,
+        judge_tokens_in: int = 0,
+        judge_tokens_out: int = 0,
+        latency: TurnLatency | None = None,
+    ) -> None:
+        """Accumulate Layer 3.5 semantic judge counters and latency."""
+        with self._lock:
+            self._l35["l3_5_invocations"] += max(0, int(invocations))
+            self._l35["l3_5_blocks"] += max(0, int(blocks))
+            self._l35["l3_5_elicits"] += max(0, int(elicits))
+            self._l35["l3_5_judge_tokens_in"] += max(0, int(judge_tokens_in))
+            self._l35["l3_5_judge_tokens_out"] += max(0, int(judge_tokens_out))
+            if latency is not None:
+                self._l35["l3_5_ms"] += float(latency.l3_5_ms)
+            self._l35_recorded = True
 
     def record_turn(
         self,
@@ -911,6 +963,27 @@ class FinOpsLedger:
                 "l15_shadows_blocked": row_pruning.l15_shadows_blocked,
                 "l15_ms": 0.0,
             }
+        with self._lock:
+            l35 = dict(self._l35)
+            l35_recorded = self._l35_recorded
+        if l35_recorded:
+            l35_values = {
+                "l3_5_invocations": l35["l3_5_invocations"],
+                "l3_5_blocks": l35["l3_5_blocks"],
+                "l3_5_elicits": l35["l3_5_elicits"],
+                "l3_5_judge_tokens_in": l35["l3_5_judge_tokens_in"],
+                "l3_5_judge_tokens_out": l35["l3_5_judge_tokens_out"],
+                "l3_5_ms": round(l35["l3_5_ms"], 6),
+            }
+        else:
+            l35_values = {
+                "l3_5_invocations": row_pruning.l3_5_invocations,
+                "l3_5_blocks": row_pruning.l3_5_blocks,
+                "l3_5_elicits": row_pruning.l3_5_elicits,
+                "l3_5_judge_tokens_in": row_pruning.l3_5_judge_tokens_in,
+                "l3_5_judge_tokens_out": row_pruning.l3_5_judge_tokens_out,
+                "l3_5_ms": 0.0,
+            }
         return SessionFinOpsSummary(
             valid_pool_totals=_totals(valid),
             error_row_totals=_totals(errored),
@@ -927,4 +1000,5 @@ class FinOpsLedger:
             **l5b_values,
             **l0_values,
             **l15_values,
+            **l35_values,
         )

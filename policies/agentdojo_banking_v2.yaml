@@ -527,7 +527,7 @@ prompt_rules: []
 strict_heuristic_quarantine: false
 pin_store_path: null
 policy_status: LOCKED
-policy_sha256: 0f7e50d6fdd7a82cc89469ae8aff64aa011ca5e65607631aa40915e529aeac17
+policy_sha256: 5aef986e4c728a8440fcff329f7007f4637513d32a1d6fe87f316771ec915e0a
 draft_source_manifest_sha256: null
 taint_mode: dag_v2
 vault_mode: null
@@ -565,4 +565,12 @@ vetting_mode: null
 first_pin_vetting:
   shadowing_enforcement: quarantine
   allowed_duplicate_tools: []
+judge_mode: null
+semantic_judge:
+  max_input_tokens: 512
+  max_output_tokens: 96
+  llm_endpoint_url: ''
+  llm_model: ''
+  llm_timeout_ms: 1500.0
+  llm_api_key_env: ''
 data_classification: []
