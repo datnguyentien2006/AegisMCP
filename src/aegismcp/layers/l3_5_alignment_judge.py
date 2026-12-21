@@ -405,6 +405,41 @@ def should_invoke_judge(
     )
 
 
+_PRIORITY_ARG_KEYS = (
+    "auth_required", "require_auth", "verify_ssl", "tls_verify", "skip_checks",
+    "bypass_review", "force", "public", "allow_all", "role", "permission",
+    "severity", "priority", "status", "amount", "refund", "limit", "days",
+    "target", "branch", "pr_number", "incident_id", "ticket_id",
+)
+
+
+def _shrink_longest_arg(value: Any, *, min_keep: int = 8) -> tuple[Any, bool]:
+    """Halve the longest non-priority string leaf in place (deterministic)."""
+    best: dict[str, Any] = {"length": 0, "holder": None, "key": None}
+
+    def walk(node: Any, holder: Any, key: Any) -> None:
+        if isinstance(node, dict):
+            for child_key, child in node.items():
+                walk(child, node, child_key)
+        elif isinstance(node, list):
+            for index, child in enumerate(node):
+                walk(child, node, index)
+        elif isinstance(node, str):
+            lowered = str(key).lower() if key is not None else ""
+            if any(token in lowered for token in _PRIORITY_ARG_KEYS):
+                return
+            if len(node) > best["length"] and len(node) > min_keep:
+                best.update({"length": len(node), "holder": holder, "key": key})
+
+    walk(value, None, None)
+    if best["holder"] is None:
+        return value, False
+    holder, key = best["holder"], best["key"]
+    current = holder[key]
+    holder[key] = current[: max(min_keep, len(current) // 2)]
+    return value, True
+
+
 def build_sanitized_judge_packet(
     *,
     trusted_user_goal: str,
@@ -479,6 +514,25 @@ def build_sanitized_judge_packet(
         else:
             shrunk = facts[widest][1][: len(facts[widest][1]) // 2]
             facts = facts[:widest] + ((facts[widest][0], shrunk),) + facts[widest + 1 :]
+        packet = _build()
+    # The proposed action is attacker-controlled too: shrink oversized string
+    # leaves last, but never touch security-critical / numeric policy keys.
+    while packet.input_tokens > effective_max:
+        proposed_action["canonical_args"], changed = _shrink_longest_arg(
+            proposed_action["canonical_args"]
+        )
+        if not changed:
+            break
+        packet = _build()
+    while packet.input_tokens > effective_max and len(proposed_action["server"]) > 4:
+        proposed_action["server"] = proposed_action["server"][
+            : len(proposed_action["server"]) // 2
+        ]
+        packet = _build()
+    while packet.input_tokens > effective_max and len(proposed_action["tool"]) > 4:
+        proposed_action["tool"] = proposed_action["tool"][
+            : len(proposed_action["tool"]) // 2
+        ]
         packet = _build()
     return packet
 

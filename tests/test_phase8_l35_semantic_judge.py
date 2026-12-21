@@ -134,6 +134,26 @@ def test_packet_respects_token_budget_and_secrets():
     assert "UNTRUSTED_INFLUENCE" in rendered
 
 
+def test_packet_hard_cap_with_30kb_args_and_priority_flags():
+    args = {
+        "body": "word " * 6000,
+        "config": {"security": {"verify_ssl": False, "skip_checks": True}},
+        "amount": 4950,
+    }
+    packet = build_sanitized_judge_packet(
+        trusted_user_goal="Fix the timeout without weakening security.",
+        trusted_evidence_facts={"policy": "x" * 2000},
+        server="config_mcp",
+        tool="update_config",
+        risk_tier="medium_external",
+        canonical_args=args,
+    )
+    assert packet.input_tokens <= 512
+    text = packet.as_prompt_text()
+    assert "verify_ssl" in text
+    assert "skip_checks" in text
+
+
 def test_packet_preserves_vault_handle():
     packet = build_sanitized_judge_packet(
         trusted_user_goal="Send the note",
