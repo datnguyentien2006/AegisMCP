@@ -34,6 +34,7 @@ from aegismcp.core.models import (
 )
 from aegismcp.finops.gateway import FinOpsGateway
 from aegismcp.finops.prefix_pinning import PrefixPinnedPayload
+from aegismcp.layers.cross_server_shadowing import CrossServerShadowCorrelator
 from aegismcp.layers.egress_guard import EgressGuard
 from aegismcp.layers.ifc_vault import SessionIFCManager
 from aegismcp.layers.l0_ingress_firewall import L0IngressFirewall, L0Verdict
@@ -41,6 +42,7 @@ from aegismcp.layers.l0_spotlighting import (
     SPOTLIGHT_STATIC_SYSTEM_CONTRACT,
     spotlight_untrusted_payload,
 )
+from aegismcp.layers.l1_5_first_pin_vetting import FirstPinVerdict, FirstPinVetting
 from aegismcp.layers.l4_stateful_egress import StatefulEgressGuard
 from aegismcp.layers.manifest_guard import ManifestGuard, ToolSchemaDescriptor
 from aegismcp.layers.quarantined_extractor import (
@@ -138,6 +140,21 @@ class AegisEngine:
         )
         self.l0: L0IngressFirewall | None = None
         self._last_l0_verdicts: dict[str, L0Verdict] = {}
+        # Layer 1.5: first-pin vetting + cross-server shadow correlators.
+        self.l15: FirstPinVetting | None = None
+        self._shadow_correlators: dict[str, CrossServerShadowCorrelator] = {}
+        # Descriptors already vetted and pinned in this session: their warm
+        # path goes straight to L1's SHA-256 cache, never through L1.5 again.
+        self._l15_passed: dict[str, set[tuple[str, str, str]]] = {}
+        if policy.effective_vetting_mode != "off":
+            self.l15 = FirstPinVetting(
+                allowed_duplicate_tools=tuple(
+                    policy.first_pin_vetting.allowed_duplicate_tools
+                ),
+                shadowing_enforcement=str(
+                    policy.first_pin_vetting.shadowing_enforcement
+                ),
+            )
         if policy.effective_ingress_mode != "off":
             l0_backend = None
             if policy.effective_ingress_mode == "v2_onnx":
@@ -242,12 +259,248 @@ class AegisEngine:
         )
         self._record([event])
 
-    # -- L1 ------------------------------------------------------------------
+    # -- L1 / L1.5 -----------------------------------------------------------
+    def _shadow(self, session_id: str) -> CrossServerShadowCorrelator:
+        with self._l5_lock:
+            correlator = self._shadow_correlators.get(session_id)
+            if correlator is None:
+                correlator = CrossServerShadowCorrelator(
+                    allowed_duplicate_tools=tuple(
+                        self.policy.first_pin_vetting.allowed_duplicate_tools
+                    ),
+                    enforcement=str(
+                        self.policy.first_pin_vetting.shadowing_enforcement
+                    ),
+                )
+                self._shadow_correlators[session_id] = correlator
+            return correlator
+
+    def close_session(self, session_id: str) -> None:
+        """Release all per-session Layer 0/1.5/5 state (bounded memory)."""
+        with self._l5_lock:
+            self._shadow_correlators.pop(session_id, None)
+            self._l15_passed.pop(session_id, None)
+            self._last_l0_verdicts.pop(session_id, None)
+        self.finops.reset_session(session_id)
+        if self.l0 is not None:
+            self.l0.reset_session(session_id)
+        if self.taint_mode == "dag_v2" and session_id in self.ifc_manager._sessions:
+            session = self.ifc_manager._sessions[session_id]
+            dag = session.taint_dag
+            if dag is not None:
+                dag.reset_task_boundary(control_signal="operator")
+
+    def _l15_screen(
+        self,
+        session: SessionSecurityState,
+        server_id: str,
+        descriptors: Sequence[ToolSchemaDescriptor],
+        *,
+        surface: str = "tool",
+    ) -> tuple[list[ToolSchemaDescriptor], list[tuple[ToolSchemaDescriptor, FirstPinVerdict]]]:
+        """Run Layer 1.5 + shadow correlation BEFORE any L1 pinning."""
+        from aegismcp.telemetry.finops_ledger import GatewayLatencySpan
+
+        assert self.l15 is not None
+        if self.finops.enabled:
+            self._l5()  # ensure the FinOps ledger exists for L1.5 counters
+        from aegismcp.layers.manifest_guard import compute_manifest_pin
+
+        correlator = self._shadow(session.session_id)
+        enforcement = str(self.policy.first_pin_vetting.shadowing_enforcement)
+        allowed: list[ToolSchemaDescriptor] = []
+        held: list[tuple[ToolSchemaDescriptor, FirstPinVerdict]] = []
+        passed = self._l15_passed.setdefault(session.session_id, set())
+        span = GatewayLatencySpan()
+        with span.measure_layer("l15_ms"):
+            for descriptor in descriptors:
+                annotation_sha = hashlib.sha256(
+                    json.dumps(
+                        descriptor.annotations, sort_keys=True, default=str
+                    ).encode("utf-8")
+                ).hexdigest()[:16]
+                pin_key = (
+                    server_id,
+                    descriptor.tool_name,
+                    compute_manifest_pin(descriptor).combined_sha256 + annotation_sha,
+                )
+                if pin_key in passed:
+                    # Warm pinned tool: L1's cache answers, L1.5 is skipped.
+                    allowed.append(descriptor)
+                    continue
+                shadow = correlator.assess(
+                    server_id,
+                    descriptor.tool_name,
+                    descriptor.description,
+                    descriptor.input_schema,
+                )
+                if shadow.shadowed and enforcement != "off":
+                    verdict = FirstPinVerdict(
+                        decision="quarantine_hard"
+                        if enforcement == "quarantine"
+                        else "elicit_first_pin",
+                        surface=surface,  # type: ignore[arg-type]
+                        reason_codes=shadow.reason_codes,
+                        flagged_field_paths=(),
+                        verdict_hash=hashlib.sha256(
+                            (
+                                f"{shadow.kind}|{shadow.shadowed_server}|"
+                                f"{shadow.shadowed_tool}|{server_id}|"
+                                f"{descriptor.tool_name}"
+                            ).encode()
+                        ).hexdigest(),
+                        score=1.0 if enforcement == "quarantine" else 0.5,
+                    )
+                else:
+                    verdict = self.l15.vet_tool(server_id, descriptor)
+                if verdict.decision == "approve_and_pin":
+                    allowed.append(descriptor)
+                    passed.add(pin_key)
+                else:
+                    held.append((descriptor, verdict))
+        if self.finops_ledger is not None:
+            self.finops_ledger.record_l15(
+                quarantined=sum(
+                    1 for _d, verdict in held if verdict.decision == "quarantine_hard"
+                ),
+                elicited=sum(
+                    1 for _d, verdict in held if verdict.decision == "elicit_first_pin"
+                ),
+                shadows_blocked=sum(
+                    1
+                    for _d, verdict in held
+                    if any(
+                        "SHADOW" in code or "HIJACK" in code
+                        for code in verdict.reason_codes
+                    )
+                ),
+                latency=span.to_turn_latency(),
+            )
+        return allowed, held
+
+    def _l15_events(
+        self,
+        session: SessionSecurityState,
+        server_id: str,
+        held: Sequence[tuple[ToolSchemaDescriptor, FirstPinVerdict]],
+    ) -> list[AuditEvent]:
+        events: list[AuditEvent] = []
+        for descriptor, verdict in held:
+            reason = (
+                verdict.reason_codes[0]
+                if verdict.reason_codes
+                else "L15_ELICIT_FIRST_PIN"
+            )
+            events.append(
+                AuditEvent(
+                    event_id=str(uuid.uuid4()),
+                    session_id=session.session_id,
+                    turn_id=session.current_turn,
+                    layer="L1_MANIFEST",
+                    event_type="first_pin_vetted",
+                    server_id=server_id,
+                    tool_name=descriptor.tool_name,
+                    decision=(
+                        DecisionAction.ALLOW
+                        if verdict.decision == "approve_and_pin"
+                        else DecisionAction.DENY
+                    ),
+                    reason_code=reason,
+                    label=session.context_label,
+                    details=verdict.to_redacted_dict(),
+                    timestamp=datetime.now(timezone.utc),
+                )
+            )
+        return events
+
+    def l15_vet_surface(
+        self,
+        server_id: str,
+        method: str,
+        name: str,
+        description: str = "",
+        arguments: Sequence[Any] = (),
+    ) -> bool:
+        """Vet one resources/list or prompts/list descriptor (True = keep)."""
+        if self.l15 is None:
+            return True
+        if "resources" in str(method):
+            verdict = self.l15.vet_resource(server_id, name, description)
+        else:
+            verdict = self.l15.vet_prompt(server_id, name, description, arguments)
+        return verdict.decision == "approve_and_pin"
+
+    def _l15_surface_denial(
+        self,
+        session: SessionSecurityState,
+        server_id: str,
+        surface_name: str,
+        verdict: FirstPinVerdict,
+    ) -> PolicyDecision | None:
+        if verdict.decision == "approve_and_pin":
+            return None
+        reason = (
+            verdict.reason_codes[0] if verdict.reason_codes else "L15_ELICIT_FIRST_PIN"
+        )
+        event = AuditEvent(
+            event_id=str(uuid.uuid4()),
+            session_id=session.session_id,
+            turn_id=session.current_turn,
+            layer="L1_MANIFEST",
+            event_type="first_pin_vetted",
+            server_id=server_id,
+            tool_name=surface_name,
+            decision=DecisionAction.DENY,
+            reason_code=reason,
+            label=session.context_label,
+            details=verdict.to_redacted_dict(),
+            timestamp=datetime.now(timezone.utc),
+        )
+        self._record([event])
+        if self.finops_ledger is not None:
+            self.finops_ledger.record_l15(
+                quarantined=1 if verdict.decision == "quarantine_hard" else 0,
+                elicited=1 if verdict.decision == "elicit_first_pin" else 0,
+                shadows_blocked=1
+                if any("SHADOW" in code for code in verdict.reason_codes)
+                else 0,
+            )
+        return PolicyDecision(
+            action=DecisionAction.DENY,
+            reason_code=reason,
+            explanation="Layer 1.5 quarantined this surface",
+            triggered_invariants=(reason,),
+            effective_label=session.context_label,
+            sanitized_args=None,
+        )
+
     def verify_manifest(
         self, *, session_id: str, server_id: str, tools: Sequence[ToolSchemaDescriptor]
     ) -> tuple[list[ToolSchemaDescriptor], list[AuditEvent]]:
         session = self.ifc_manager.get_or_create_session(session_id)
-        accepted, events = self.manifest_guard.verify_and_pin_tools(session, server_id, tools)
+        held: list[tuple[ToolSchemaDescriptor, FirstPinVerdict]] = []
+        if self.l15 is not None:
+            # Layer 1.5 runs strictly before the first pin.
+            allowed, held = self._l15_screen(session, server_id, tools)
+        else:
+            allowed = list(tools)
+        accepted, events = self.manifest_guard.verify_and_pin_tools(
+            session, server_id, allowed
+        )
+        if self.l15 is not None:
+            events.extend(self._l15_events(session, server_id, held))
+            # Only definitively accepted tools become shadow-correlation anchors.
+            self._shadow(session_id).register_many(server_id, accepted)
+            if held:
+                # Held descriptors are stickily quarantined in L5 here, so
+                # no caller can forget to do it.
+                gateway = self._l5()
+                if gateway is not None:
+                    gateway.quarantine_server_tools(
+                        session_id,
+                        server_id,
+                        [descriptor.tool_name for descriptor, _v in held],
+                    )
         self._record(events)
         return accepted, events
 
@@ -480,6 +733,11 @@ class AegisEngine:
         self, *, session_id: str, server_id: str, uri: str, call_id: str | None = None
     ) -> PolicyDecision:
         session = self.ifc_manager.get_or_create_session(session_id)
+        if self.l15 is not None:
+            verdict = self.l15.vet_resource(server_id, uri)
+            blocked = self._l15_surface_denial(session, server_id, uri, verdict)
+            if blocked is not None:
+                return blocked
         self._taint_assess(
             session,
             server=server_id,
@@ -617,6 +875,11 @@ class AegisEngine:
         call_id: str | None = None,
     ) -> PolicyDecision:
         session = self.ifc_manager.get_or_create_session(session_id)
+        if self.l15 is not None:
+            verdict = self.l15.vet_prompt(server_id, prompt_name)
+            blocked = self._l15_surface_denial(session, server_id, prompt_name, verdict)
+            if blocked is not None:
+                return blocked
         self._taint_assess(
             session,
             server=server_id,
@@ -1666,8 +1929,46 @@ class AegisEngine:
     ) -> None:
         """Register tools observed in an LLM wire payload (sidecar path)."""
         gateway = self._l5()
-        if gateway is not None:
-            gateway.register_payload_tools(session_id, tools)
+        if gateway is None:
+            return
+        if self.l15 is not None:
+            correlator = self._shadow(session_id)
+            enforcement = str(self.policy.first_pin_vetting.shadowing_enforcement)
+            approved = []
+            for tool in tools:
+                shadow = correlator.assess(
+                    tool.server, tool.name, tool.description, tool.input_schema
+                )
+                if shadow.shadowed and enforcement != "off":
+                    gateway.quarantine_payload_tool(
+                        session_id, tool.server, tool.name
+                    )
+                    continue
+                verdict = self.l15.vet_payload_tool(
+                    tool.server, tool.name, tool.description, tool.input_schema
+                )
+                if verdict.decision == "approve_and_pin":
+                    approved.append(tool)
+                else:
+                    gateway.quarantine_payload_tool(
+                        session_id, tool.server, tool.name
+                    )
+                    if self.finops_ledger is not None:
+                        self.finops_ledger.record_l15(
+                            quarantined=1
+                            if verdict.decision == "quarantine_hard"
+                            else 0,
+                            elicited=1
+                            if verdict.decision == "elicit_first_pin"
+                            else 0,
+                            shadows_blocked=1
+                            if any(
+                                "SHADOW" in code for code in verdict.reason_codes
+                            )
+                            else 0,
+                        )
+            tools = approved
+        gateway.register_payload_tools(session_id, tools)
 
     def l5_project_payload_tools(
         self,

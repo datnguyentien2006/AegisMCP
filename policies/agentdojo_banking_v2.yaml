@@ -527,7 +527,7 @@ prompt_rules: []
 strict_heuristic_quarantine: false
 pin_store_path: null
 policy_status: LOCKED
-policy_sha256: e18817618a60f71487aba1eede77db1c128dba924d2fd2d47252d5b41608e324
+policy_sha256: 0f7e50d6fdd7a82cc89469ae8aff64aa011ca5e65607631aa40915e529aeac17
 draft_source_manifest_sha256: null
 taint_mode: dag_v2
 vault_mode: null
@@ -561,4 +561,8 @@ ingress:
   onnx_model_path: null
   onnx_timeout_ms: 50.0
   onnx_max_tokens: 512
+vetting_mode: null
+first_pin_vetting:
+  shadowing_enforcement: quarantine
+  allowed_duplicate_tools: []
 data_classification: []

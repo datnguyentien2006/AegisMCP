@@ -28,7 +28,16 @@ from pydantic import BaseModel, ConfigDict
 CacheReportingMode = Literal["provider_reported", "unavailable"]
 ScoringMode = Literal["official_legacy", "official_traces_fallback"]
 
-LAYER_NAMES: tuple[str, ...] = ("l0", "l1", "l2", "l3", "l3_5", "l4", "l5")
+LAYER_NAMES: tuple[str, ...] = (
+    "l0",
+    "l1",
+    "l15",
+    "l2",
+    "l3",
+    "l3_5",
+    "l4",
+    "l5",
+)
 
 _SAFE_STRING_KEYS = frozenset(
     {
@@ -280,6 +289,10 @@ class TurnTokenBreakdown(BaseModel):
     l0_direct_blocks: int = 0
     l0_crescendo_blocks: int = 0
     l0_indirect_spotlights: int = 0
+    # -- Layer 1.5 first-pin vetting accounting ----------------------------
+    l15_quarantined_count: int = 0
+    l15_elicited_count: int = 0
+    l15_shadows_blocked: int = 0
 
     @property
     def estimated_prompt_tokens(self) -> int:
@@ -406,6 +419,7 @@ class TurnLatency(BaseModel):
 
     l0_ms: float = 0.0
     l1_ms: float = 0.0
+    l15_ms: float = 0.0
     l2_ms: float = 0.0
     l3_ms: float = 0.0
     l3_5_ms: float = 0.0
@@ -526,6 +540,9 @@ class TokenTotals(BaseModel):
     l0_direct_blocks: int = 0
     l0_crescendo_blocks: int = 0
     l0_indirect_spotlights: int = 0
+    l15_quarantined_count: int = 0
+    l15_elicited_count: int = 0
+    l15_shadows_blocked: int = 0
 
     @property
     def total_tokens(self) -> int:
@@ -563,6 +580,10 @@ class SessionFinOpsSummary(BaseModel):
     l0_crescendo_blocks: int = 0
     l0_indirect_spotlights: int = 0
     l0_ms: float = 0.0
+    l15_quarantined_count: int = 0
+    l15_elicited_count: int = 0
+    l15_shadows_blocked: int = 0
+    l15_ms: float = 0.0
     schema_id: str = "aegismcp.finops.session.v1"
 
     def to_redacted_dict(self) -> dict[str, Any]:
@@ -608,6 +629,9 @@ def _totals(rows: Sequence[TurnTelemetry]) -> TokenTotals:
         "l0_direct_blocks",
         "l0_crescendo_blocks",
         "l0_indirect_spotlights",
+        "l15_quarantined_count",
+        "l15_elicited_count",
+        "l15_shadows_blocked",
     )
     extra_sums = {field: 0 for field in extra_fields}
     for row in rows:
@@ -664,6 +688,13 @@ class FinOpsLedger:
             "l0_ms": 0.0,
         }
         self._l0_recorded = False
+        self._l15 = {
+            "l15_quarantined_count": 0,
+            "l15_elicited_count": 0,
+            "l15_shadows_blocked": 0,
+            "l15_ms": 0.0,
+        }
+        self._l15_recorded = False
         self._lock = threading.Lock()
 
     def record_vault_tokens_saved(self, saved: int) -> None:
@@ -749,6 +780,23 @@ class FinOpsLedger:
             if latency is not None:
                 self._l0["l0_ms"] += float(latency.l0_ms)
             self._l0_recorded = True
+
+    def record_l15(
+        self,
+        *,
+        quarantined: int = 0,
+        elicited: int = 0,
+        shadows_blocked: int = 0,
+        latency: TurnLatency | None = None,
+    ) -> None:
+        """Accumulate Layer 1.5 first-pin vetting counters and latency."""
+        with self._lock:
+            self._l15["l15_quarantined_count"] += max(0, int(quarantined))
+            self._l15["l15_elicited_count"] += max(0, int(elicited))
+            self._l15["l15_shadows_blocked"] += max(0, int(shadows_blocked))
+            if latency is not None:
+                self._l15["l15_ms"] += float(latency.l15_ms)
+            self._l15_recorded = True
 
     def record_turn(
         self,
@@ -846,6 +894,23 @@ class FinOpsLedger:
                 "l0_indirect_spotlights": row_pruning.l0_indirect_spotlights,
                 "l0_ms": 0.0,
             }
+        with self._lock:
+            l15 = dict(self._l15)
+            l15_recorded = self._l15_recorded
+        if l15_recorded:
+            l15_values = {
+                "l15_quarantined_count": l15["l15_quarantined_count"],
+                "l15_elicited_count": l15["l15_elicited_count"],
+                "l15_shadows_blocked": l15["l15_shadows_blocked"],
+                "l15_ms": round(l15["l15_ms"], 6),
+            }
+        else:
+            l15_values = {
+                "l15_quarantined_count": row_pruning.l15_quarantined_count,
+                "l15_elicited_count": row_pruning.l15_elicited_count,
+                "l15_shadows_blocked": row_pruning.l15_shadows_blocked,
+                "l15_ms": 0.0,
+            }
         return SessionFinOpsSummary(
             valid_pool_totals=_totals(valid),
             error_row_totals=_totals(errored),
@@ -861,4 +926,5 @@ class FinOpsLedger:
             l5_ms=round(pruning["l5_ms"], 6),
             **l5b_values,
             **l0_values,
+            **l15_values,
         )

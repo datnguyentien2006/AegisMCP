@@ -479,6 +479,31 @@ class FinOpsGateway:
             if changed:
                 self._rebuild_toolset(state)
 
+    def quarantine_server_tools(
+        self, session_id: str, server_id: str, tool_names: Sequence[str]
+    ) -> None:
+        """Stickily quarantine specific MCP tools (L1.5 held descriptors)."""
+        with self._lock:
+            state = self._state(session_id)
+            for name in tool_names:
+                key = (server_id, str(name))
+                state.quarantined.add(key)
+                state.revoked.add(key)
+            self._rebuild_toolset(state)
+
+    def quarantine_payload_tool(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> None:
+        """Stickily quarantine one payload-only tool (L1.5 rejection)."""
+        with self._lock:
+            state = self._state(session_id)
+            key = (server_id, tool_name)
+            state.registered.pop(key, None)
+            state.payload_only.discard(key)
+            state.quarantined.add(key)
+            state.revoked.add(key)
+            self._rebuild_toolset(state)
+
     def project_payload_tools(
         self,
         session_id: str,

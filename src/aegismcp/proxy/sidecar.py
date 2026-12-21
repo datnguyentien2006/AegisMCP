@@ -985,12 +985,16 @@ def create_sidecar_app(
                     )
             else:
                 description = ""
+            annotations = item.get("annotations")
             descriptors.append(
                 ToolSchemaDescriptor(
                     server_id=item_server_id,
                     tool_name=tool_name,
                     description=description,
                     input_schema=schema,
+                    annotations=(
+                        annotations if isinstance(annotations, dict) else None
+                    ),
                 )
             )
         accepted, events = engine.verify_manifest(
@@ -1132,12 +1136,16 @@ def create_sidecar_app(
                     )
             else:
                 schema = {}
+            annotations = item.get("annotations")
             descriptors.append(
                 ToolSchemaDescriptor(
                     server_id=server,
                     tool_name=name,
                     description=description,
                     input_schema=schema,
+                    annotations=(
+                        annotations if isinstance(annotations, dict) else None
+                    ),
                 )
             )
         return descriptors

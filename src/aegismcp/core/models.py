@@ -435,6 +435,15 @@ class IngressFirewallConfig(BaseModel):
     onnx_max_tokens: int = 512
 
 
+class FirstPinVettingConfig(BaseModel):
+    """Layer 1.5 first-pin vetting and cross-server shadowing controls."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    shadowing_enforcement: Literal["quarantine", "elicit", "off"] = "quarantine"
+    allowed_duplicate_tools: tuple[str, ...] = ()
+
+
 class FinOpsPolicyConfig(BaseModel):
     """Layer 5A controls (tool pruning and prefix pinning)."""
 
@@ -705,6 +714,10 @@ class EnterprisePolicyConfig(BaseModel):
     ingress: IngressFirewallConfig = Field(
         default_factory=lambda: IngressFirewallConfig()
     )
+    vetting_mode: Literal["off", "v2_first_pin"] | None = None
+    first_pin_vetting: FirstPinVettingConfig = Field(
+        default_factory=lambda: FirstPinVettingConfig()
+    )
     data_classification: tuple[DataClassificationRule, ...] = ()
 
     @property
@@ -744,6 +757,15 @@ class EnterprisePolicyConfig(BaseModel):
             return "off"
         if self.ingress_mode is not None:
             return self.ingress_mode
+        return "off"
+
+    @property
+    def effective_vetting_mode(self) -> Literal["off", "v2_first_pin"]:
+        """Layer 1.5 is off for v1 policies, always (byte-identical)."""
+        if str(self.policy_version).startswith("1"):
+            return "off"
+        if self.vetting_mode is not None:
+            return self.vetting_mode
         return "off"
 
     @field_validator("declassification_schemas", mode="after")

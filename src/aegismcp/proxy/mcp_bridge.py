@@ -325,6 +325,18 @@ class LocalEngineBackend:
     ) -> None:
         self.engine.l5b_cache_store(session_id, server_id, tool_name, args, value)
 
+    async def l1_5_vet_surface(
+        self,
+        server_id: str,
+        method: str,
+        name: str,
+        description: str = "",
+        arguments: Sequence[Any] = (),
+    ) -> bool:
+        return self.engine.l15_vet_surface(
+            server_id, method, name, description, arguments
+        )
+
     async def redact_text(self, session_id: str, text: str) -> str:
         session = self.engine.get_or_create_session(session_id)
         entries = sorted(
@@ -1353,6 +1365,8 @@ class MCPBridge:
                     raise
                 return _error_response(req_id, -32003, "upstream error")
 
+        if method in {"resources/list", "prompts/list"}:
+            return await self._handle_surface_list(request, req_id, forward_fn, method)
         if method in {"resources/read", "prompts/get"}:
             return await self._handle_surface(request, req_id, forward_fn, method)
 
@@ -1379,6 +1393,55 @@ class MCPBridge:
                 raise
             return _error_response(req_id, -32003, "upstream error")
 
+
+    async def _handle_surface_list(
+        self, request: dict, req_id: Any, forward_fn: ForwardFn, method: str
+    ) -> dict | None:
+        """Vet resources/list and prompts/list descriptors before return."""
+        try:
+            resp = await forward_fn(copy.deepcopy(request))
+        except Exception as exc:
+            if _should_propagate(exc):
+                raise
+            return _error_response(req_id, -32003, "upstream error")
+        if resp is None or not isinstance(resp, dict):
+            return _error_response(req_id, -32003, "upstream error")
+        if _upstream_id_mismatch(resp, req_id):
+            return _error_response(req_id, -32003, "upstream id mismatch")
+        response = copy.deepcopy(resp)
+        result = response.get("result")
+        vet_fn = getattr(self.backend, "l1_5_vet_surface", None)
+        if callable(vet_fn) and isinstance(result, dict):
+            key = "resources" if method == "resources/list" else "prompts"
+            items = result.get(key)
+            if isinstance(items, list):
+                kept: list[Any] = []
+                for item in items:
+                    if not isinstance(item, dict):
+                        kept.append(item)
+                        continue
+                    name = str(item.get("uri") or item.get("name") or "")
+                    description = str(item.get("description") or "")
+                    arguments = item.get("arguments")
+                    try:
+                        approved = await vet_fn(
+                            self.server_id,
+                            method,
+                            name,
+                            description,
+                            arguments if isinstance(arguments, list) else [],
+                        )
+                    except Exception:
+                        approved = False
+                    if approved:
+                        kept.append(item)
+                result[key] = kept
+        try:
+            return await self._redact_entire_response(response, req_id, {})
+        except Exception as exc:
+            if _should_propagate(exc):
+                raise
+            return _error_response(req_id, -32003, "upstream error")
 
     async def _handle_surface(
         self, request: dict, req_id: Any, forward_fn: ForwardFn, method: str
@@ -1557,6 +1620,7 @@ class MCPBridge:
             raw_schema = entry.get("inputSchema", entry.get("input_schema", {}))
             if not isinstance(raw_schema, dict):
                 continue
+            annotations = entry.get("annotations")
             try:
                 descriptors.append(
                     ToolSchemaDescriptor(
@@ -1564,6 +1628,11 @@ class MCPBridge:
                         tool_name=name,
                         description=description,
                         input_schema=copy.deepcopy(raw_schema),
+                        annotations=(
+                            copy.deepcopy(annotations)
+                            if isinstance(annotations, dict)
+                            else None
+                        ),
                     )
                 )
             except Exception:
