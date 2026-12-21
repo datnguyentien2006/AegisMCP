@@ -43,20 +43,40 @@ _REDACTED = "<AEGIS_REDACTED>"
 
 _HANDLE_RE = re.compile(r"<AEGIS_[A-Z0-9_]+>")
 _SECRET_SHAPE_RE = re.compile(
-    r"(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}"
+    r"(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_-]{10,}"
     r"|xox[bp]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}"
     r"|AKIA[0-9A-Z]{16}"
     r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?)"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
     r"|\b\d{3}-\d{2}-\d{4}\b"
     r"|\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b"
+    r"|\b[0-9a-fA-F]{32,}\b"
     r"|\b(?=[A-Za-z0-9_\-+/=]{20,}\b)(?=.*[a-z])(?=.*[A-Z])(?=.*\d)"
     r"[A-Za-z0-9_\-+/=]+\b"
 )
+_SECRET_KEYWORDS = (
+    r"(password|passwd|api[_-]?key|apikey|secret|access[_-]?token|"
+    r"auth[_-]?token|authorization|bearer|token|otp|pin|cvv|ssn|credential)"
+)
 _SECRET_ASSIGNMENT_RE = re.compile(
-    r"(?i)\b(password|passwd|api[_-]?key|apikey|secret|access[_-]?token|"
-    r"auth[_-]?token|authorization|bearer|token)\b\s*(?:is\s+|[:=]\s*)"
-    r"(?!(?:<AEGIS_|\x00))\S+"
+    rf"(?i)\b{_SECRET_KEYWORDS}(?![A-Za-z0-9])\s*(?:is\s+|[^\sA-Za-z0-9])\s*"
+    r"(?!(?:<AEGIS_|\x00))[^\s\x00]+"
+)
+# A bare space is a separator only before a secret-shaped token (digit-bearing
+# or long), so ordinary prose like "token limit" or "Secret scan" survives.
+_SECRET_ASSIGNMENT_WEAK_RE = re.compile(
+    rf"(?i)\b{_SECRET_KEYWORDS}(?![A-Za-z0-9])\s+"
+    r"(?!(?:<AEGIS_|\x00))(?=(?:[^\s\x00]*\d|[^\s\x00]{12,}))[^\s\x00]+"
+)
+_HOMOGLYPHS = str.maketrans(
+    {
+        "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x",
+        "у": "y", "і": "i", "ѕ": "s", "ԁ": "d", "ӏ": "l", "ɡ": "g",
+        "А": "A", "Е": "E", "О": "O", "Р": "P", "С": "C", "Х": "X",
+        "У": "Y", "І": "I", "Ѕ": "S", "Α": "A", "Ε": "E", "Ο": "O",
+        "Ρ": "P", "Τ": "T", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N",
+        "Χ": "X", "Υ": "Y", "Ζ": "Z", "Β": "B", "Η": "H",
+    }
 )
 _SECRET_KEY_HINTS = (
     "password",
@@ -214,14 +234,31 @@ def _count_tokens(text: str) -> int:
 def _scrub_text(text: str) -> str:
     if not text:
         return text
+    # 1:1 matching normalization: invisible controls become spaces and
+    # look-alike letters fold to Latin, so separators and homoglyphs cannot
+    # hide a credential while match spans still address the same string.
+    probe = "".join(" " if ch in _INVISIBLE_ARG else ch for ch in text)
+    probe = probe.translate(_HOMOGLYPHS)
     handles: list[str] = []
 
     def _protect(match: re.Match[str]) -> str:
         handles.append(match.group(0))
         return f"\x00{len(handles) - 1}\x00"
 
-    protected = _HANDLE_RE.sub(_protect, text)
-    protected = _SECRET_ASSIGNMENT_RE.sub(r"\1=<AEGIS_REDACTED>", protected)
+    protected = _HANDLE_RE.sub(_protect, probe)
+    spans: list[tuple[int, int, str]] = []
+    for pattern in (_SECRET_ASSIGNMENT_RE, _SECRET_ASSIGNMENT_WEAK_RE):
+        for match in pattern.finditer(protected):
+            spans.append((match.start(), match.end(), match.group(1)))
+    chosen: list[tuple[int, int, str]] = []
+    for span in sorted(spans):
+        if chosen and span[0] < chosen[-1][1]:
+            continue
+        chosen.append(span)
+    for start, end, keyword in reversed(chosen):
+        protected = (
+            protected[:start] + f"{keyword}=<AEGIS_REDACTED>" + protected[end:]
+        )
     protected = _SECRET_SHAPE_RE.sub(_REDACTED, protected)
     for index, handle in enumerate(handles):
         protected = protected.replace(f"\x00{index}\x00", handle)

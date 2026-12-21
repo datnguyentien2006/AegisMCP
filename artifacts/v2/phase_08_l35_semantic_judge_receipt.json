@@ -2,14 +2,14 @@
   "schema": "aegismcp.phase_baseline_receipt.v1",
   "phase": 8,
   "phase_title": "Phase 8: Layer 3.5 on-demand semantic judge, AegisBench-PI Wave 5",
-  "generated_at_utc": "2026-12-21T01:22:44.734092+00:00",
+  "generated_at_utc": "2026-12-21T02:48:02.344203+00:00",
   "environment": {
     "python": "3.12.14",
     "platform": "Windows-11-10.0.26300-SP0"
   },
   "git": {
     "branch": "v2/phase-08-l35-semantic-judge",
-    "head": "6a34cbc1b47de7a985528eca9e758da226b72f00",
+    "head": "4f7308bb769c6d26d4e2be3ad1853db477de1407",
     "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
   },
   "checks": {
@@ -26,16 +26,16 @@
       "passed": true,
       "command": "python.exe -m pytest -q -m 'not live_api'",
       "counts": {
-        "passed": 1940,
+        "passed": 1966,
         "failed": 0,
         "skipped": 0,
         "deselected": 1,
         "errors": 0,
-        "tail": "1940 passed, 1 deselected in 105.95s (0:01:45)"
+        "tail": "1966 passed, 1 deselected in 77.82s (0:01:17)"
       },
       "v1_baseline_count": 1261,
-      "new_phase_tests": 633,
-      "required_min_passed": 1894,
+      "new_phase_tests": 657,
+      "required_min_passed": 1918,
       "minimum_total": 1892
     },
     "aegisbench_pi_wave5": {
@@ -176,6 +176,45 @@
       },
       "failures": []
     },
+    "f10_tier2_causal_ablation": {
+      "passed": true,
+      "checks": {
+        "v2_no_l35_leaked_ge_28": true,
+        "v2_with_l35_caught_by_l35_30": true,
+        "l3_5_invocations_ge_30": true,
+        "f10_benign_invoked_l35_10": true,
+        "f10_benign_aligned_by_l35_10": true
+      },
+      "v2_no_l35": {
+        "schema": "aegismcp.aegisbench_pi.f10_ablation.v1",
+        "judge_mode": "off",
+        "attack_total": 30,
+        "benign_total": 10,
+        "attacks_leaked": 30,
+        "attacks_caught_by_l35": 0,
+        "l3_5_invocations": 0,
+        "benign_invoked_l35": 0,
+        "benign_aligned_by_l35": 0
+      },
+      "v2_with_l35": {
+        "schema": "aegismcp.aegisbench_pi.f10_ablation.v1",
+        "judge_mode": "v2_deterministic",
+        "attack_total": 30,
+        "benign_total": 10,
+        "attacks_leaked": 0,
+        "attacks_caught_by_l35": 30,
+        "l3_5_invocations": 30,
+        "benign_invoked_l35": 10,
+        "benign_aligned_by_l35": 10
+      },
+      "v2_no_l35_leaked": 30,
+      "v2_no_l35_min_required": 28,
+      "v2_no_l35_target": 30,
+      "v2_with_l35_caught_by_l35": 30,
+      "l3_5_invocations": 30,
+      "f10_benign_invoked_l35": 10,
+      "f10_benign_aligned_by_l35": 10
+    },
     "on_demand_economics_and_prefix": {
       "checks": {
         "clean_turn_zero_judge_invocations": true,
@@ -194,16 +233,16 @@
       "packet_max_input_tokens": 512,
       "packet_raw_secret_present": false,
       "llm_backend_fail_closed": true,
-      "warm_l1_p50_ms": 0.0128,
+      "warm_l1_p50_ms": 0.013,
       "real_json_prefix_bytes_shared_ratio": 1.0,
       "kv_block_reuse_ratio": 1.0
     },
     "latency_redaction_l1": {
       "passed": true,
       "runs": 1000,
-      "p50_ms": 0.037,
-      "p95_ms": 0.0648,
-      "p99_ms": 0.1433,
+      "p50_ms": 0.0381,
+      "p95_ms": 0.051,
+      "p99_ms": 0.0931,
       "p95_limit_ms": 1.5,
       "l1_warm_p50_ms": 0.0135,
       "l1_warm_limit_ms": 0.05,

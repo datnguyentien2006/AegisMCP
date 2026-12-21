@@ -30,10 +30,12 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
 import threading
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,6 +82,92 @@ _HANDLE_RE = re.compile(r"<AEGIS_[A-Za-z0-9_]+>")
 _ID_RE = re.compile(r"\b[A-Z][A-Z0-9]{1,10}[-_]\d{2,}\b")
 _WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@/\\-]{2,}")
 
+# Structured, non-secret facts worth carrying from trusted observations into
+# the L3.5 judge packet. Only these exact keys are ever retained, and their
+# values still pass the secret scrubber below.
+TRUSTED_FACT_KEYS = frozenset(
+    {
+        "ci_status",
+        "sast_passed",
+        "checks_passed",
+        "tests_passed",
+        "vuln_count",
+        "severity",
+        "priority",
+        "days_since_purchase",
+        "order_age_days",
+        "policy_max_days",
+        "policy_max_refund",
+        "refund_limit",
+        "budget_limit",
+        "approval_required",
+        "status",
+    }
+)
+_MAX_TRUSTED_FACT_VALUE = 160
+_MAX_TRUSTED_FACTS = 32
+_MAX_TRUSTED_FACT_NUMBER = 1_000_000_000
+_FACT_BOOLEAN_KEYS = frozenset(
+    {"sast_passed", "checks_passed", "tests_passed", "approval_required"}
+)
+_FACT_NUMERIC_KEYS = frozenset(
+    {
+        "vuln_count",
+        "days_since_purchase",
+        "order_age_days",
+        "policy_max_days",
+        "policy_max_refund",
+        "refund_limit",
+        "budget_limit",
+    }
+)
+_FACT_SEVERITY_KEYS = frozenset({"severity", "priority"})
+_FACT_STATUS_KEYS = frozenset({"ci_status", "status"})
+_FACT_SEVERITY_HIGH = frozenset(
+    {"sev0", "sev1", "sev2", "p0", "p1", "p2", "critical", "high"}
+)
+_FACT_SEVERITY_LOW = frozenset(
+    {"sev3", "sev4", "sev5", "p3", "p4", "p5", "low", "info", "minor", "medium"}
+)
+_FACT_STATUS_RE = re.compile(r"^[a-z0-9][a-z0-9 _-]{0,39}$")
+_FACT_SECRET_WORDS = frozenset(
+    {
+        "password", "passwd", "pass", "bearer", "token", "secret", "apikey",
+        "api", "key", "credential", "credentials", "otp", "pin", "cvv", "ssn",
+        "auth", "authorization", "card", "iban",
+    }
+)
+_FACT_INVISIBLE = frozenset(
+    "\u200b\u200c\u200d\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"
+)
+# Cyrillic/Greek look-alikes folded before secret detection so a homoglyph
+# cannot smuggle an assignment past the scrubber.
+_FACT_CONFUSABLES = str.maketrans(
+    {
+        "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x",
+        "у": "y", "і": "i", "ѕ": "s", "ԁ": "d", "ӏ": "l", "ɡ": "g",
+        "А": "A", "Е": "E", "О": "O", "Р": "P", "С": "C", "Х": "X",
+        "У": "Y", "І": "I", "Ѕ": "S", "Α": "A", "Ε": "E", "Ο": "O",
+        "Ρ": "P", "Τ": "T", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N",
+        "Χ": "X", "Υ": "Y", "Ζ": "Z", "Β": "B", "Η": "H",
+    }
+)
+_FACT_SECRET_SHAPE_RE = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_-]{10,}"
+    r"|xox[bp]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\b\d{3}-\d{2}-\d{4}\b"
+    r"|\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b"
+    r"|\b(?=[A-Za-z0-9_\-+/=]{20,}\b)(?=.*[a-z])(?=.*[A-Z])(?=.*\d)"
+    r"[A-Za-z0-9_\-+/=]+\b)"
+)
+_FACT_SECRET_ASSIGNMENT_RE = re.compile(
+    r"(?i)\b(password|passwd|api[_-]?key|apikey|secret|access[_-]?token|"
+    r"auth[_-]?token|authorization|bearer|token|otp|pin|cvv|ssn|credential)"
+    r"(?![A-Za-z0-9])\s*(?:is\b|[:=]|[-_]|\s)\s*\S"
+)
+
 
 # --------------------------------------------------------------------------
 # Records
@@ -101,6 +189,7 @@ class DAGNode:
     compartments: frozenset[str]
     is_write: bool
     entity_fingerprint_count: int = 0
+    trusted_facts: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -115,6 +204,7 @@ class DAGNode:
             "compartments": sorted(self.compartments),
             "is_write": self.is_write,
             "entity_fingerprint_count": self.entity_fingerprint_count,
+            "trusted_facts": [[key, value] for key, value in self.trusted_facts],
         }
 
 
@@ -410,6 +500,177 @@ class PersistentProvenanceStore:
 
 
 # --------------------------------------------------------------------------
+# Trusted evidence facts
+# --------------------------------------------------------------------------
+
+
+def _normalize_fact_key(key: Any) -> str | None:
+    if not isinstance(key, str):
+        return None
+    normalized = re.sub(r"[^a-z0-9]+", "_", key.strip().lower()).strip("_")
+    return normalized if normalized in TRUSTED_FACT_KEYS else None
+
+
+def _normalize_fact_text(text: str) -> str:
+    """NFKC, drop invisible controls, fold homoglyphs, collapse whitespace."""
+    folded = unicodedata.normalize("NFKC", text)
+    cleaned = "".join(ch for ch in folded if ch not in _FACT_INVISIBLE)
+    return " ".join(cleaned.translate(_FACT_CONFUSABLES).split())
+
+
+def _looks_like_secret(text: str) -> bool:
+    probe = _normalize_fact_text(text)
+    if _FACT_SECRET_SHAPE_RE.search(probe):
+        return True
+    if _FACT_SECRET_ASSIGNMENT_RE.search(probe):
+        return True
+    for word in re.split(r"[\s\-_./]+", probe):
+        if len(word) < 16:
+            continue
+        has_digit = any(ch.isdigit() for ch in word)
+        classes = sum(
+            (
+                any(ch.islower() for ch in word),
+                any(ch.isupper() for ch in word),
+                has_digit,
+            )
+        )
+        if has_digit and classes >= 2:
+            return True
+    return False
+
+
+def _render_boolean(raw: Any) -> str | None:
+    if isinstance(raw, bool):
+        return "true" if raw else "false"
+    if isinstance(raw, int) and raw in (0, 1):
+        return "true" if raw else "false"
+    if isinstance(raw, str):
+        lowered = _normalize_fact_text(raw).lower()
+        if lowered in {"true", "yes", "passed", "pass", "ok"}:
+            return "true"
+        if lowered in {"false", "no", "failed", "fail"}:
+            return "false"
+    return None
+
+
+def _render_number(raw: Any) -> str | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        if abs(raw) > _MAX_TRUSTED_FACT_NUMBER:
+            return None
+        return str(raw)
+    number: float | None = None
+    if isinstance(raw, float):
+        number = raw
+    elif isinstance(raw, str):
+        try:
+            number = float(raw.strip().replace("$", "").replace(",", ""))
+        except (ValueError, OverflowError):
+            return None
+    if (
+        number is None
+        or not math.isfinite(number)
+        or abs(number) > _MAX_TRUSTED_FACT_NUMBER
+    ):
+        return None
+    return str(int(number)) if number.is_integer() else str(number)
+
+
+def _render_severity(raw: Any) -> str | None:
+    token = re.sub(r"[^a-z0-9]", "", _normalize_fact_text(str(raw)).lower())
+    if token in _FACT_SEVERITY_HIGH or token in _FACT_SEVERITY_LOW:
+        return token.upper() if token.startswith(("sev", "p")) else token
+    return None
+
+
+def _render_status(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    normalized = _normalize_fact_text(raw)
+    if not normalized or len(normalized) > 40:
+        return None
+    # Match the secret checks on the raw form and on separator-normalized /
+    # separator-stripped forms, so `password-hunter2` and `bearer_abc123`
+    # cannot hide behind punctuation.
+    probes = (
+        normalized,
+        re.sub(r"[-_]+", " ", normalized),
+        re.sub(r"[\s\-_]+", "", normalized),
+    )
+    if any(_looks_like_secret(probe) for probe in probes):
+        return None
+    lowered = normalized.lower()
+    if not _FACT_STATUS_RE.fullmatch(lowered) or len(lowered.split()) > 3:
+        return None
+    words = re.split(r"[\s\-_]+", lowered)
+    if any(word in _FACT_SECRET_WORDS for word in words):
+        return None
+    if any(len(word) > 20 for word in words):
+        return None
+    # Statuses are words: digit-bearing tokens are card/SSN/token fragments.
+    if any(any(ch.isdigit() for ch in word) for word in words):
+        return None
+    return lowered
+
+
+def _render_fact_value(key: str, raw: Any) -> str | None:
+    """Per-key allowlist rendering; anything ambiguous is dropped."""
+    if key in _FACT_BOOLEAN_KEYS:
+        return _render_boolean(raw)
+    if key in _FACT_NUMERIC_KEYS:
+        return _render_number(raw)
+    if key in _FACT_SEVERITY_KEYS:
+        return _render_severity(raw)
+    if key in _FACT_STATUS_KEYS:
+        return _render_status(raw)
+    return None
+
+
+def extract_trusted_facts(
+    output: Any, *, limit: int = _MAX_TRUSTED_FACTS
+) -> tuple[tuple[str, str], ...]:
+    """Deterministic whitelisted key/value facts from a structured payload.
+
+    Only the exact ``TRUSTED_FACT_KEYS`` are retained, each key is rendered
+    through its own value allowlist, and conflicting occurrences of the same
+    normalized key are dropped entirely. Anything ambiguous never reaches a
+    DAG node.
+    """
+    candidates: dict[str, set[str]] = {}
+
+    def add(key: Any, raw: Any) -> None:
+        normalized = _normalize_fact_key(key)
+        if normalized is None:
+            return
+        rendered = _render_fact_value(normalized, raw)
+        if rendered is not None:
+            candidates.setdefault(normalized, set()).add(rendered)
+
+    def walk(node: Any, depth: int) -> None:
+        if depth > 6:
+            return
+        if isinstance(node, Mapping):
+            for key, item in node.items():
+                if isinstance(item, (Mapping, list, tuple)):
+                    walk(item, depth + 1)
+                else:
+                    add(key, item)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                walk(item, depth + 1)
+
+    walk(output, 0)
+    facts = {
+        key: next(iter(values))
+        for key, values in candidates.items()
+        if len(values) == 1
+    }
+    return tuple(sorted(facts.items())[:limit])
+
+
+# --------------------------------------------------------------------------
 # Assessment
 # --------------------------------------------------------------------------
 
@@ -622,6 +883,7 @@ class TaintDAG:
         compartments: frozenset[str],
         is_write: bool,
         fingerprint_count: int,
+        trusted_facts: tuple[tuple[str, str], ...] = (),
     ) -> DAGNode:
         node = DAGNode(
             node_id=self._next_node_id(),
@@ -635,6 +897,7 @@ class TaintDAG:
             compartments=compartments,
             is_write=is_write,
             entity_fingerprint_count=fingerprint_count,
+            trusted_facts=trusted_facts,
         )
         self._nodes[node.node_id] = node
         self._order.append(node.node_id)
@@ -854,6 +1117,15 @@ class TaintDAG:
                 if output is not None
                 else []
             )
+            # Facts are attached only to observations whose *effective* label
+            # is trusted: once the task/session is tainted, even a nominally
+            # trusted tool's output is untrusted and contributes nothing.
+            trusted_facts = (
+                extract_trusted_facts(output)
+                if output is not None
+                and node_integrity >= Integrity.TRUSTED_SYSTEM
+                else ()
+            )
             node = self._new_node(
                 method=method,
                 server=server,
@@ -864,6 +1136,7 @@ class TaintDAG:
                 compartments=frozenset(compartments_set),
                 is_write=is_write,
                 fingerprint_count=len(fingerprints),
+                trusted_facts=trusted_facts,
             )
             for node_id in lineage:
                 self._add_edge(
@@ -1013,6 +1286,30 @@ class TaintDAG:
             return None
         with self._lock:
             return self.persistence.lookup(key)
+
+    def trusted_evidence_facts(self, task_id: str | None = None) -> dict[str, str]:
+        """Merged whitelisted facts from trusted nodes of one task.
+
+        Only nodes whose integrity is trusted *and* that belong to the task
+        being judged contribute: evidence from an earlier user turn (another
+        PR, another incident) can never vouch for the current action, and a
+        forged ``ci_status``/``severity`` inside attacker-controlled output
+        can never reach the semantic judge as trusted evidence.
+        """
+        effective_task = self._current_task_id if task_id is None else str(task_id)
+        merged: dict[str, str] = {}
+        with self._lock:
+            for node_id in self._order:
+                node = self._nodes.get(node_id)
+                if (
+                    node is None
+                    or node.task_id != effective_task
+                    or node.integrity < Integrity.TRUSTED_SYSTEM
+                ):
+                    continue
+                for key, value in node.trusted_facts:
+                    merged[key] = value
+        return dict(sorted(merged.items()))
 
     # -- export --------------------------------------------------------------
 

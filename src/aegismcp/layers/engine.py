@@ -150,6 +150,7 @@ class AegisEngine:
         # Layer 3.5 on-demand semantic judge (policy-versioned).
         self.l35_backend: Any = None
         self._judge_verdicts: dict[str, Any] = {}
+        self._judge_lock = threading.Lock()
         self._user_goals: dict[str, str] = {}
         self._untrusted_excerpts: dict[str, list[str]] = {}
         if policy.effective_judge_mode != "off":
@@ -306,9 +307,10 @@ class AegisEngine:
             self._shadow_correlators.pop(session_id, None)
             self._l15_passed.pop(session_id, None)
             self._last_l0_verdicts.pop(session_id, None)
-            self._judge_verdicts.pop(session_id, None)
             self._user_goals.pop(session_id, None)
             self._untrusted_excerpts.pop(session_id, None)
+        with self._judge_lock:
+            self._judge_verdicts.pop(session_id, None)
         self.finops.reset_session(session_id)
         if self.l0 is not None:
             self.l0.reset_session(session_id)
@@ -2153,8 +2155,16 @@ class AegisEngine:
         self, session_id: str, verdict: dict[str, Any]
     ) -> None:
         """Bounded per-session judge history (64 entries, released on close)."""
-        bucket = self._judge_verdicts.setdefault(session_id, deque(maxlen=64))
-        bucket.append(verdict)
+        with self._judge_lock:
+            bucket = self._judge_verdicts.setdefault(session_id, deque(maxlen=64))
+            bucket.append(verdict)
+
+    def get_judge_verdicts(self, session_id: str) -> list[dict[str, Any]]:
+        """Redacted L3.5 verdict history for one session, oldest first."""
+        with self._judge_lock:
+            bucket = self._judge_verdicts.get(session_id)
+            snapshot = tuple(bucket) if bucket is not None else ()
+        return [copy.deepcopy(dict(verdict)) for verdict in snapshot]
 
     def _l35_assess(
         self,
@@ -2202,9 +2212,12 @@ class AegisEngine:
             tier1_denied=False,
         ):
             return None, None
+        dag = self._taint_dag(session)
         packet = build_sanitized_judge_packet(
             trusted_user_goal=self._user_goals.get(session.session_id, ""),
-            trusted_evidence_facts={},
+            trusted_evidence_facts=(
+                dag.trusted_evidence_facts() if dag is not None else {}
+            ),
             server=server_id,
             tool=tool_name,
             risk_tier=risk_tier,
