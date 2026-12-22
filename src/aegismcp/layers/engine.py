@@ -319,6 +319,35 @@ class AegisEngine:
             dag = session.taint_dag
             if dag is not None:
                 dag.reset_task_boundary(control_signal="operator")
+        self.ifc_manager.remove_session(session_id)
+
+    def close_all_sessions(self) -> int:
+        """Close every live session across all per-session registries.
+
+        Returns how many sessions were torn down. One failing session never
+        aborts the teardown of the rest.
+        """
+        with self._judge_lock:
+            judge_ids = set(self._judge_verdicts)
+        with self._l5_lock:
+            goal_ids = (
+                set(self._user_goals)
+                | set(self._untrusted_excerpts)
+                | set(self._shadow_correlators)
+                | set(self._l15_passed)
+                | set(self._last_l0_verdicts)
+            )
+        session_ids = sorted(
+            set(self.ifc_manager.session_ids()) | judge_ids | goal_ids
+        )
+        closed = 0
+        for session_id in session_ids:
+            try:
+                self.close_session(session_id)
+            except Exception:
+                continue
+            closed += 1
+        return closed
 
     def _l15_screen(
         self,

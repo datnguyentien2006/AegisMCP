@@ -662,6 +662,12 @@ def create_sidecar_app(
     app.state._bridges = bridges
     app.state.mcp_backend = mcp_backend
 
+    async def _shutdown_sessions() -> None:
+        """Final teardown: release every per-session layer on server stop."""
+        engine.close_all_sessions()
+
+    app.router.add_event_handler("shutdown", _shutdown_sessions)
+
     # -- Layer 5A: prune sidecar tool payloads ------------------------------
     def _system_text(payload: dict[str, Any], target: str) -> str:
         if target == "anthropic":

@@ -482,6 +482,7 @@ PHASE_CHECKS = {
     6: "Phase 6: Layer 0 firewall, spotlighting, incremental SSE, AegisBench-PI Wave 3",
     7: "Phase 7: Layer 1.5 first-pin vetting, cross-server shadowing, MCPTox zero-FP",
     8: "Phase 8: Layer 3.5 on-demand semantic judge, AegisBench-PI Wave 5",
+    9: "Phase 9: production DX -- policy migrator, doctor, client setup, telemetry dashboard",
 }
 PHASE_RECEIPTS = {
     0: PHASE0_RECEIPT,
@@ -493,6 +494,7 @@ PHASE_RECEIPTS = {
     6: ARTIFACTS_V2 / "phase_06_l0_firewall_sse_receipt.json",
     7: ARTIFACTS_V2 / "phase_07_l15_first_pin_shadowing_receipt.json",
     8: ARTIFACTS_V2 / "phase_08_l35_semantic_judge_receipt.json",
+    9: ARTIFACTS_V2 / "phase_09_production_dx_receipt.json",
 }
 
 
@@ -2027,6 +2029,346 @@ def run_phase_8() -> dict:
     return receipt
 
 
+def check_policy_migration_and_doctor() -> dict:
+    """Migrate every real V1 policy, lock it, lint it and run doctor."""
+    import tempfile
+
+    from aegismcp.cli_dx.doctor import run_doctor
+    from aegismcp.cli_dx.migrator import migrate_policy_v1_to_v2
+    from aegismcp.core.models import EnterprisePolicyConfig
+    from aegismcp.core.policy_linter import lint_policy
+
+    sources = [
+        path
+        for path in sorted((ROOT / "policies").glob("*.yaml"))
+        if EnterprisePolicyConfig.from_yaml(path).policy_version.startswith("1")
+    ]
+    records: dict[str, dict] = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        for source in sources:
+            destination = base / f"{source.stem}_v2.yaml"
+            result = migrate_policy_v1_to_v2(
+                source, output_path=destination, lock=True
+            )
+            migrated = EnterprisePolicyConfig.from_yaml(destination)
+            lint_errors = [
+                finding.code
+                for finding in lint_policy(migrated)
+                if finding.severity == "ERROR"
+            ]
+            doctor = run_doctor(policy_path=destination)
+            records[source.name] = {
+                "policy_sha256": result.policy_sha256,
+                "policy_version": migrated.policy_version,
+                "tool_rules": len(migrated.tool_rules),
+                "lint_errors": lint_errors,
+                "doctor_exit": doctor.exit_code,
+                "doctor_failed": [check.name for check in doctor.failed],
+                "effective_modes": result.effective_modes,
+            }
+    checks = {
+        "real_v1_policies_migrated": len(records) >= 5,
+        "all_migrated_locked": all(row["policy_sha256"] for row in records.values()),
+        "all_migrated_v2": all(
+            row["policy_version"] == "2.0.0" for row in records.values()
+        ),
+        "lint_zero_errors": all(not row["lint_errors"] for row in records.values()),
+        "doctor_clean": all(row["doctor_exit"] == 0 for row in records.values()),
+    }
+    return {"passed": all(checks.values()), "checks": checks, "policies": records}
+
+
+def check_ide_setup_idempotency_and_rollback() -> dict:
+    """Wrap -> idempotent re-wrap -> byte-identical rollback for 4 clients."""
+    import tempfile
+
+    from aegismcp.cli_dx.setup_ide import init_mcp_client, rollback_mcp_client
+
+    policy = ROOT / "policies" / "enterprise_default_v2.yaml"
+    records: dict[str, dict] = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        for client, servers_key in (
+            ("cursor", "mcpServers"),
+            ("claude-desktop", "mcpServers"),
+            ("claude-code", "mcpServers"),
+            ("vscode", "servers"),
+        ):
+            config = base / f"{client}.json"
+            config.write_text(
+                json.dumps(
+                    {
+                        servers_key: {
+                            "srv": {
+                                "command": "node",
+                                "args": ["server.js"],
+                                "env": {"API_KEY": "secret-value"},
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            original = config.read_bytes()
+            first = init_mcp_client(
+                client, config, policy_path=policy, python_exe="python"
+            )
+            second = init_mcp_client(
+                client, config, policy_path=policy, python_exe="python"
+            )
+            entry = json.loads(config.read_text(encoding="utf-8"))[servers_key]["srv"]
+            records[client] = {
+                "first_wrapped": first.wrapped,
+                "second_wrapped": second.wrapped,
+                "second_already_wrapped": second.already_wrapped,
+                "single_wrap": entry["args"].count("wrap") == 1
+                and entry["args"].count("--server-id") == 1,
+                "backup_created": first.backup_path is not None,
+            }
+            rollback_mcp_client(config, first.backup_path)
+            records[client]["rollback_byte_identical"] = (
+                config.read_bytes() == original
+            )
+    checks = {
+        "four_clients_covered": len(records) == 4,
+        "first_run_wraps": all(row["first_wrapped"] == 1 for row in records.values()),
+        "second_run_is_noop": all(
+            row["second_wrapped"] == 0 and row["second_already_wrapped"] == 1
+            for row in records.values()
+        ),
+        "never_double_wraps": all(row["single_wrap"] for row in records.values()),
+        "backup_created": all(row["backup_created"] for row in records.values()),
+        "rollback_byte_identical": all(
+            row["rollback_byte_identical"] for row in records.values()
+        ),
+    }
+    return {"passed": all(checks.values()), "checks": checks, "clients": records}
+
+
+def check_dashboard_security_and_redaction() -> dict:
+    """Live loopback HTTP: 6 routes, headers, XSS escaping, zero leaks."""
+    import threading
+    import urllib.error
+    import urllib.request
+    from datetime import datetime, timezone
+
+    from aegismcp.core.models import AuditEvent
+    from aegismcp.telemetry.dashboard import (
+        build_dashboard_snapshot,
+        render_dashboard_html,
+    )
+    from aegismcp.telemetry.dashboard_server import (
+        SECURITY_HEADERS,
+        create_dashboard_server,
+    )
+    from aegismcp.telemetry.finops_ledger import (
+        FinOpsLedger,
+        TurnLatency,
+        TurnTokenBreakdown,
+    )
+
+    xss = "<script>alert(1)</script>"
+    secret = "sk-" + "gate-SECRET-1234567890"
+    ledger = FinOpsLedger()
+    ledger.record_pruning(
+        tool_schema_tokens_unpruned=800,
+        tool_schema_tokens_pruned=300,
+        tools_total=20,
+        tools_exposed=8,
+        prefix_bytes_shared_ratio=1.0,
+        kv_block_reuse_ratio=0.95,
+        latency=TurnLatency(l5_ms=0.3),
+    )
+    ledger.record_l0(direct_blocks=1, latency=TurnLatency(l0_ms=0.4))
+    ledger.record_l15(quarantined=1, latency=TurnLatency(l15_ms=0.1))
+    ledger.record_l35(
+        invocations=2,
+        blocks=1,
+        judge_tokens_in=120,
+        judge_tokens_out=20,
+        latency=TurnLatency(l3_5_ms=0.1),
+    )
+    ledger.record_turn(
+        TurnTokenBreakdown(system_tokens=10, completion_tokens=5),
+        prefix_sha256="ab" * 32,
+    )
+    events = [
+        AuditEvent(
+            event_id=f"gate9-{index}",
+            session_id="gate9",
+            turn_id=index,
+            layer="L3_SINK_GUARD",
+            event_type="tool_call_blocked",
+            server_id=xss if index == 0 else "slack_mcp",
+            tool_name=f"Bearer {secret}" if index == 1 else "post_message",
+            decision="deny",
+            reason_code="BIBA_INTEGRITY_VIOLATION",
+            details={
+                "argument_taint_sources": ["n0001"],
+                "raw_prompt": "TOP-SECRET-PROMPT",
+            },
+            timestamp=datetime.now(timezone.utc),
+        )
+        for index in range(4)
+    ]
+    snapshot = build_dashboard_snapshot(ledger, events)
+    html_text = render_dashboard_html(snapshot)
+    # Default bind must be loopback, and a non-loopback bind must be refused
+    # unless --allow-remote is explicit.
+    default_server = create_dashboard_server(snapshot, port=0)
+    default_host = str(default_server.server_address[0])
+    default_server.server_close()
+    try:
+        create_dashboard_server(snapshot, host="0.0.0.0", port=0)
+        non_loopback_rejected = False
+    except ValueError:
+        non_loopback_rejected = True
+    server = create_dashboard_server(snapshot, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    routes = ("/", "/api/health", "/api/summary", "/api/finops", "/api/layers", "/api/events")
+    statuses: dict[str, int] = {}
+    headers_ok: dict[str, bool] = {}
+    bodies: dict[str, str] = {}
+    try:
+        port = server.server_address[1]
+        for route in routes:
+            try:
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}{route}", timeout=10
+                ) as response:
+                    statuses[route] = response.status
+                    headers = dict(response.headers)
+                    bodies[route] = response.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as exc:
+                statuses[route] = exc.code
+                headers = dict(exc.headers)
+                bodies[route] = exc.read().decode("utf-8", "replace")
+            headers_ok[route] = all(
+                headers.get(key) == value for key, value in SECURITY_HEADERS.items()
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    leaked_secret = any(secret in body for body in bodies.values())
+    leaked_prompt = any("TOP-SECRET-PROMPT" in body for body in bodies.values())
+    html_bodies = [bodies.get("/", ""), html_text]
+    xss_escaped = all(
+        xss not in text and "&lt;script&gt;alert(1)&lt;/script&gt;" in text
+        for text in html_bodies
+    )
+    checks = {
+        "all_six_routes_200": all(status == 200 for status in statuses.values()),
+        "security_headers_on_all_routes": all(headers_ok.values()),
+        "xss_escaped_in_html": xss_escaped,
+        "zero_raw_secret_leaks": not leaked_secret,
+        "zero_raw_prompt_leaks": not leaked_prompt,
+        "default_bind_is_loopback": default_host == "127.0.0.1",
+        "non_loopback_rejected_without_flag": non_loopback_rejected,
+        "standalone_html_export": html_text.startswith("<!DOCTYPE html>")
+        and "http://" not in html_text
+        and "https://" not in html_text,
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "routes": statuses,
+        "headers_ok": headers_ok,
+        "default_bind_host": default_host,
+        "non_loopback_rejected": non_loopback_rejected,
+        "leaked_secret": leaked_secret,
+        "leaked_prompt": leaked_prompt,
+        "xss_payload": xss,
+    }
+
+
+def check_latency_and_l1_non_regression() -> dict:
+    """Dashboard snapshot p95 < 10 ms over 1,000 events; warm L1 p50 < 0.05 ms."""
+    from aegismcp.core.models import SecurityLabel, SessionSecurityState
+    from aegismcp.layers.manifest_guard import ManifestGuard, ToolSchemaDescriptor
+    from aegismcp.telemetry.dashboard import build_dashboard_snapshot
+    from aegismcp.telemetry.finops_ledger import (
+        FinOpsLedger,
+        TurnTokenBreakdown,
+    )
+
+    ledger = FinOpsLedger()
+    ledger.record_turn(
+        TurnTokenBreakdown(system_tokens=50, tool_schema_tokens=25, completion_tokens=5),
+        prefix_sha256="cd" * 32,
+    )
+    events = [
+        {
+            "layer": "L3_SINK_GUARD" if index % 2 else "L0_INGRESS",
+            "decision": "deny",
+            "reason_code": "BIBA_INTEGRITY_VIOLATION",
+            "server_id": f"srv{index % 5}",
+            "tool_name": "post_message",
+            "details": {"argument_taint_sources": ["n0001"]},
+        }
+        for index in range(1000)
+    ]
+    samples = []
+    for _ in range(40):
+        started = time.perf_counter_ns()
+        build_dashboard_snapshot(ledger, events)
+        samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
+    ordered = sorted(samples)
+    snapshot_p50 = ordered[len(ordered) // 2]
+    snapshot_p95 = ordered[int(0.95 * len(ordered)) - 1]
+
+    guard = ManifestGuard(pin_store_path=None, strict_heuristic_quarantine=False)
+    session = SessionSecurityState(session_id="gate9-l1", context_label=SecurityLabel())
+    descriptors = [
+        ToolSchemaDescriptor(
+            server_id="srv",
+            tool_name=f"warm_{index}",
+            description=f"Warm tool {index} for the enterprise directory.",
+            input_schema={"type": "object", "properties": {}},
+        )
+        for index in range(5)
+    ]
+    guard.verify_and_pin_tools(session, "srv", descriptors)
+    warm_samples = []
+    for _ in range(100):
+        started = time.perf_counter_ns()
+        guard.verify_and_pin_tools(session, "srv", descriptors)
+        warm_samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
+    warm_p50 = sorted(warm_samples)[len(warm_samples) // 2]
+    checks = {
+        "snapshot_p95_lt_10ms": snapshot_p95 < 10.0,
+        "warm_l1_p50_lt_0_05ms": warm_p50 < 0.05,
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "snapshot_runs": len(samples),
+        "snapshot_p50_ms": round(snapshot_p50, 6),
+        "snapshot_p95_ms": round(snapshot_p95, 6),
+        "snapshot_p95_limit_ms": 10.0,
+        "warm_l1_p50_ms": round(warm_p50, 6),
+        "warm_l1_limit_ms": 0.05,
+    }
+
+
+def run_phase_9() -> dict:
+    checks = {
+        "git_freeze": check_git_freeze(),
+        "test_suite": check_test_suite(9, minimum_total=1966),
+        "policy_migration_and_doctor": check_policy_migration_and_doctor(),
+        "ide_setup_idempotency_and_rollback": check_ide_setup_idempotency_and_rollback(),
+        "dashboard_security_and_redaction": check_dashboard_security_and_redaction(),
+        "latency_and_l1_non_regression": check_latency_and_l1_non_regression(),
+        "ruff": check_ruff(),
+    }
+    receipt = _phase_header(9)
+    receipt["checks"] = checks
+    receipt["overall_passed"] = all(check["passed"] for check in checks.values())
+    return receipt
+
+
 def run_phase_0() -> dict:
     checks = {
         "git_freeze": check_git_freeze(),
@@ -2078,6 +2420,8 @@ def main(argv: list[str] | None = None) -> int:
         receipt = run_phase_7()
     elif args.phase == 8:
         receipt = run_phase_8()
+    elif args.phase == 9:
+        receipt = run_phase_9()
     else:
         receipt = run_phase_0()
     receipt_path = PHASE_RECEIPTS[args.phase]

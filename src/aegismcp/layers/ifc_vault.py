@@ -561,6 +561,17 @@ class SessionIFCManager:
         session, _lock = self._ensure_session_and_lock(session_id)
         return session
 
+    def session_ids(self) -> tuple[str, ...]:
+        """Ids of every live session (for shutdown teardown)."""
+        with self._locks_guard:
+            return tuple(sorted(self._sessions))
+
+    def remove_session(self, session_id: str) -> bool:
+        """Drop one session and its lock; returns whether it existed."""
+        with self._locks_guard:
+            self._locks.pop(session_id, None)
+            return self._sessions.pop(session_id, None) is not None
+
     def get_session_lock(self, session_id: str) -> _LockType:
         """Return the per-session lock, creating the session if needed."""
         _session, lock = self._ensure_session_and_lock(session_id)

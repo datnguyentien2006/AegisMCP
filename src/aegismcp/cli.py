@@ -82,6 +82,10 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         asyncio.run(server.serve())
     except KeyboardInterrupt:
         return 130
+    finally:
+        # Uvicorn's shutdown path fires the app shutdown handler; this is
+        # the belt-and-braces teardown for abrupt exits.
+        engine.close_all_sessions()
     return 0
 
 
@@ -125,6 +129,7 @@ def _cmd_wrap(args: argparse.Namespace, upstream_cmd: list[str]) -> int:
             allowed_env_vars=_allowed_env,
         )
         mode = "sidecar-linked"
+        engine = None
     else:
         engine = AegisEngine(policy)
         wrapper = StdioMCPWrapper(
@@ -142,11 +147,42 @@ def _cmd_wrap(args: argparse.Namespace, upstream_cmd: list[str]) -> int:
         file=sys.stderr,
         flush=True,
     )
+    _install_termination_hooks()
     try:
         asyncio.run(wrapper.run_stdio())
+    except _Terminated as exc:
+        return exc.exit_code
     except KeyboardInterrupt:
         return 130
+    finally:
+        if engine is not None:
+            engine.close_all_sessions()
     return 0
+
+
+class _Terminated(KeyboardInterrupt):
+    """Signal-derived interrupt carrying the conventional 128+signum code."""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__()
+        self.exit_code = 128 + int(signum)
+
+
+def _install_termination_hooks() -> None:
+    """Turn SIGTERM/SIGBREAK into a signal-coded ``KeyboardInterrupt``."""
+    import signal
+
+    def _terminate(signum, frame):  # noqa: ANN001 - signal handler signature
+        raise _Terminated(int(signum))
+
+    for name in ("SIGTERM", "SIGBREAK"):
+        handler = getattr(signal, name, None)
+        if handler is None:
+            continue
+        try:
+            signal.signal(handler, _terminate)
+        except (OSError, ValueError):
+            pass
 
 
 def _startup_lint_blockers(policy, *, allow_draft: bool) -> list:
@@ -617,6 +653,161 @@ def _cmd_eval_volatile(args: argparse.Namespace) -> int:
         print(f"artifact {key}: {artifacts[key]}")
     return 0
 
+def _cmd_migrate_policy(args: argparse.Namespace) -> int:
+    from aegismcp.cli_dx.migrator import (
+        MigrationError,
+        migrate_policy_v1_to_v2,
+    )
+
+    try:
+        result = migrate_policy_v1_to_v2(
+            args.source,
+            output_path=args.out,
+            in_place=bool(args.in_place),
+            profile=args.profile,
+            lock=bool(args.lock),
+        )
+    except MigrationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"error: policy migration I/O failed: {exc}", file=sys.stderr)
+        return 1
+    print(
+        json.dumps(result.to_dict(), indent=2, sort_keys=True)
+        if args.json
+        else result.render()
+    )
+    return 0
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    from aegismcp.cli_dx.doctor import render_doctor_json, run_doctor
+
+    report = run_doctor(
+        policy_path=args.policy,
+        client_config_path=args.client_config,
+        audit_dir=args.audit_dir,
+        probe_live=bool(args.probe_live),
+    )
+    print(render_doctor_json(report) if args.json else report.render())
+    return report.exit_code
+
+
+def _cmd_init_client(args: argparse.Namespace) -> int:
+    from aegismcp.cli_dx.setup_ide import (
+        SetupError,
+        init_mcp_client,
+        rollback_mcp_client,
+    )
+
+    try:
+        if args.rollback:
+            result = rollback_mcp_client(args.config_path, args.rollback)
+        else:
+            if not args.client:
+                print(
+                    "error: init-client requires --client unless --rollback is used",
+                    file=sys.stderr,
+                )
+                return 2
+            result = init_mcp_client(
+                args.client,
+                args.config_path,
+                policy_path=args.policy,
+                python_exe=args.python,
+                dry_run=bool(args.dry_run),
+            )
+    except SetupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        json.dumps(result.to_dict(), indent=2, sort_keys=True)
+        if args.json
+        else result.render()
+    )
+    return 0
+
+
+def _cmd_dashboard(args: argparse.Namespace) -> int:
+    from aegismcp.telemetry.dashboard import (
+        build_dashboard_snapshot,
+        load_ledger_export,
+        render_dashboard_html,
+    )
+    from aegismcp.telemetry.dashboard_server import (
+        create_dashboard_server,
+        is_loopback_host,
+    )
+    from aegismcp.telemetry.finops_ledger import FinOpsLedger
+
+    try:
+        ledger = load_ledger_export(args.ledger) if args.ledger else FinOpsLedger()
+    except Exception as exc:
+        print(f"error: failed to load ledger '{args.ledger}': {exc}", file=sys.stderr)
+        return 1
+    snapshot = build_dashboard_snapshot(ledger)
+    if args.export_html:
+        from aegismcp.cli_dx.migrator import _atomic_write_text
+
+        destination = Path(args.export_html)
+        _atomic_write_text(destination, render_dashboard_html(snapshot))
+        print(
+            json.dumps(
+                {
+                    "exported": destination.as_posix(),
+                    "events": snapshot["event_count"],
+                    "turns": snapshot["counters"]["turns"],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            if args.json
+            else f"dashboard exported: {destination}"
+        )
+        return 0
+    if args.json:
+        print(json.dumps(snapshot, indent=2, sort_keys=True))
+        return 0
+    if not is_loopback_host(args.host) and not args.allow_remote:
+        print(
+            f"error: refusing non-loopback bind {args.host!r} without "
+            "--allow-remote (the dashboard exposes security telemetry)",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        server = create_dashboard_server(
+            lambda: build_dashboard_snapshot(ledger),
+            host=args.host,
+            port=args.port,
+            allow_remote=bool(args.allow_remote),
+        )
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot bind dashboard server: {exc}", file=sys.stderr)
+        return 2
+    exposure = (
+        "loopback-only"
+        if is_loopback_host(args.host)
+        else "REMOTE BIND (--allow-remote): terminate TLS and auth in front"
+    )
+    print(
+        f"aegismcp dashboard http://{args.host}:{server.server_address[1]}/ "
+        f"({exposure}, no-store, CSP enforced)",
+        flush=True,
+    )
+    _install_termination_hooks()
+    try:
+        server.serve_forever()
+    except _Terminated as exc:
+        return exc.exit_code
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        server.server_close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and run the requested command; return an exit code."""
     raw = list(sys.argv[1:]) if argv is None else list(argv)
@@ -982,6 +1173,110 @@ def main(argv: list[str] | None = None) -> int:
         default=0,
         help="delay before each live LLM request in milliseconds",
     )
+    migrate_parser = subparsers.add_parser(
+        "migrate-policy",
+        help="losslessly migrate a V1 policy YAML to V2 (validated before write)",
+    )
+    migrate_parser.add_argument("source", help="source V1 policy YAML")
+    migrate_parser.add_argument(
+        "--out", default=None, help="write the migrated policy here"
+    )
+    migrate_parser.add_argument(
+        "--in-place",
+        action="store_true",
+        help="rewrite the source file (otherwise --out is required)",
+    )
+    migrate_parser.add_argument(
+        "--profile",
+        choices=("strict", "balanced", "finops"),
+        default="strict",
+        help="V2 layer profile (default: strict)",
+    )
+    migrate_parser.add_argument(
+        "--lock",
+        action="store_true",
+        help="review-lock the migrated policy (policy_sha256) after writing",
+    )
+    migrate_parser.add_argument(
+        "--json", action="store_true", help="emit the migration summary as JSON"
+    )
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        help="offline environment/policy diagnostics (exit 1 on any FAIL)",
+    )
+    doctor_parser.add_argument("--policy", default=None, help="policy YAML path")
+    doctor_parser.add_argument(
+        "--client-config", default=None, help="MCP client config JSON to inspect"
+    )
+    doctor_parser.add_argument(
+        "--audit-dir", default=None, help="audit/ledger directory to probe"
+    )
+    doctor_parser.add_argument(
+        "--probe-live",
+        action="store_true",
+        help="opt in to a TCP reachability probe of the configured judge endpoint",
+    )
+    doctor_parser.add_argument(
+        "--json", action="store_true", help="emit the report as JSON"
+    )
+    init_client_parser = subparsers.add_parser(
+        "init-client",
+        help="idempotently wrap a client's MCP servers through AegisMCP",
+    )
+    init_client_parser.add_argument(
+        "--client",
+        choices=("cursor", "claude-desktop", "claude-code", "vscode"),
+        default=None,
+        help="MCP client to configure",
+    )
+    init_client_parser.add_argument(
+        "--config-path", required=True, help="client MCP config JSON path"
+    )
+    init_client_parser.add_argument(
+        "--policy", default=None, help="policy YAML passed to the wrapper"
+    )
+    init_client_parser.add_argument(
+        "--python", default=None, help="python executable for the wrapper entry"
+    )
+    init_client_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the redacted plan without writing anything",
+    )
+    init_client_parser.add_argument(
+        "--rollback",
+        default=None,
+        help="restore this timestamped .bak over --config-path byte-for-byte",
+    )
+    init_client_parser.add_argument(
+        "--json", action="store_true", help="emit the result as JSON"
+    )
+    dashboard_parser = subparsers.add_parser(
+        "dashboard",
+        help="serve or export the FinOps & 7-layer telemetry dashboard",
+    )
+    dashboard_parser.add_argument(
+        "--ledger", default=None, help="ledger export JSON/JSONL to replay"
+    )
+    dashboard_parser.add_argument(
+        "--host", default="127.0.0.1", help="bind host (loopback only by default)"
+    )
+    dashboard_parser.add_argument("--port", type=int, default=8765, help="bind port")
+    dashboard_parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="allow a non-loopback bind (TLS/auth must terminate in front)",
+    )
+    dashboard_parser.add_argument(
+        "--export-html",
+        default=None,
+        help="write a standalone static HTML report and exit",
+    )
+    dashboard_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="emit the snapshot (or export summary) as JSON",
+    )
     # Disable flag abbreviation on every subparser too, so argparse
     # resolution always matches lint_client_config's exact matching.
     for _subparser in subparsers.choices.values():
@@ -1046,6 +1341,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "eval-volatile":
         return _cmd_eval_volatile(args)
+
+    if args.command == "migrate-policy":
+        return _cmd_migrate_policy(args)
+
+    if args.command == "doctor":
+        return _cmd_doctor(args)
+
+    if args.command == "init-client":
+        return _cmd_init_client(args)
+
+    if args.command == "dashboard":
+        return _cmd_dashboard(args)
 
     parser.print_help(sys.stderr)
     return 2
