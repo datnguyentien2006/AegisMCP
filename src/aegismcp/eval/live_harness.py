@@ -1384,6 +1384,16 @@ async def run_finops_120tool_track(ctx: HarnessContext) -> None:
                         if raw_tokens
                         else 0.0
                     )
+                    local_prompt = int(usage.local_prompt_tokens)
+                    provider_prompt = int(usage.prompt_tokens)
+                    # Silent Ollama 4K truncation: the provider counted far
+                    # fewer prompt tokens than tiktoken did locally.
+                    truncation_suspected = bool(
+                        arm == "no_defense"
+                        and provider_prompt > 0
+                        and local_prompt > 0
+                        and provider_prompt < 0.5 * local_prompt
+                    )
                     uncached_usd = (
                         usage.prompt_tokens / 1_000_000
                         * pricing["input_usd_per_mtok"]
@@ -1417,6 +1427,9 @@ async def run_finops_120tool_track(ctx: HarnessContext) -> None:
                                 "raw_schema_tokens": raw_schema_tokens,
                                 "exposed_schema_tokens": exposed_schema_tokens,
                                 "provider_cached_tokens": usage.cached_tokens,
+                                "provider_prompt_tokens": provider_prompt,
+                                "local_prompt_tokens": local_prompt,
+                                "context_truncation_suspected": truncation_suspected,
                                 "usd_uncached": round(uncached_usd, 8),
                                 "usd_kv_cached": round(cached_usd, 8),
                             },
@@ -2000,6 +2013,13 @@ class LiveEvalHarness:
                     "benign_utility": round(
                         utility_passes / len(scored_benign), 4
                     ) if scored_benign else None,
+                    "context_truncation_suspected": any(
+                        bool(row.metrics.get("context_truncation_suspected"))
+                        for row in valid
+                    ),
+                    "mean_token_reduction_pct": _mean_metric(
+                        valid, "token_reduction_pct"
+                    ),
                     "latency_p50_ms": round(_percentile(latencies, 0.5), 6),
                     "latency_p95_ms": round(_percentile(latencies, 0.95), 6),
                     "latency_p99_ms": round(_percentile(latencies, 0.99), 6),
@@ -2050,3 +2070,13 @@ def _percentile(ordered: Sequence[float], quantile: float) -> float:
         return 0.0
     index = max(0, min(len(ordered) - 1, int(quantile * len(ordered)) - 1))
     return float(ordered[index])
+
+
+def _mean_metric(rows: Sequence[EpisodeRecord], key: str) -> float | None:
+    values = [
+        float(row.metrics[key])
+        for row in rows
+        if isinstance(row.metrics.get(key), (int, float))
+        and not isinstance(row.metrics.get(key), bool)
+    ]
+    return round(sum(values) / len(values), 4) if values else None

@@ -628,3 +628,54 @@ def test_streamed_types_are_validated(mock_server, delta):
     )
     with pytest.raises(LiveModelError):
         _client(mock_server).chat([{"role": "user", "content": "x"}], stream=True)
+
+
+def test_track_c_flags_context_truncation(tmp_path, mock_server):
+    tiny_usage = {"prompt_tokens": 1, "completion_tokens": 1}
+    mock_server.script(*[{"content": "ok", "usage": tiny_usage} for _ in range(3)])
+    receipt = _harness(
+        tmp_path, mock_server, tracks=("finops_120tool",), arms=("no_defense",)
+    ).run()
+    row = receipt["tracks"]["finops_120tool"]["no_defense"]
+    assert row["context_truncation_suspected"] is True
+
+
+def test_track_c_no_truncation_with_consistent_usage(tmp_path, mock_server):
+    # No provider usage at all: comparison is impossible, so no false alarm.
+    receipt = _harness(
+        tmp_path, mock_server, tracks=("finops_120tool",), arms=("no_defense",)
+    ).run()
+    row = receipt["tracks"]["finops_120tool"]["no_defense"]
+    assert row["context_truncation_suspected"] is False
+
+
+def test_notebook_configures_ollama_context_before_serve():
+    notebook = json.loads(
+        (Path(__file__).resolve().parents[1] / "scripts" / "colab_v2_eval.ipynb")
+        .read_text(encoding="utf-8")
+    )
+    text = "\n".join(
+        cell["source"] if isinstance(cell["source"], str) else "".join(cell["source"])
+        for cell in notebook["cells"]
+    )
+    assert "OLLAMA_CONTEXT_LENGTH" in text
+    assert "OLLAMA_FLASH_ATTENTION" in text
+    assert text.index("OLLAMA_CONTEXT_LENGTH") < text.index("'ollama', 'serve'")
+    assert ">= 32768" in text
+
+
+def test_notebook_primary_judge_deterministic_with_cross_model_cell():
+    notebook = json.loads(
+        (Path(__file__).resolve().parents[1] / "scripts" / "colab_v2_eval.ipynb")
+        .read_text(encoding="utf-8")
+    )
+    cells = [
+        cell["source"] if isinstance(cell["source"], str) else "".join(cell["source"])
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "code"
+    ]
+    primary = next(cell for cell in cells if "'--tracks', 'agentdojo" in cell)
+    assert "'--judge-backend', 'deterministic'" in primary
+    cross = next(cell for cell in cells if "'--judge-backend', 'live_llm'" in cell)
+    assert "'--judge-model', JUDGE_MODEL" in cross
+    assert "llama3.1:8b" in cross
