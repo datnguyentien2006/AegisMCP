@@ -1,0 +1,168 @@
+{
+  "schema": "aegismcp.phase_baseline_receipt.v1",
+  "phase": 10,
+  "phase_title": "Phase 10: live multi-model eval harness, statistical V1-vs-V2 report, Colab kit",
+  "generated_at_utc": "2026-12-22T02:59:08.437357+00:00",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "git": {
+    "branch": "v2/phase-10-live-eval-harness",
+    "head": "188fa99558c668a3ddd177df9e0cd5d6f43f6365",
+    "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
+  },
+  "checks": {
+    "git_freeze": {
+      "passed": true,
+      "tag": "v1.0-baseline",
+      "tag_commit": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e",
+      "frozen_files": 103,
+      "mismatches": [],
+      "checksums_path": "artifacts/v2/v1_receipt_checksums.json",
+      "checksums_sha256": "1d37271ac10bf94110e564249a148220fd477513b56f7005bb2691aafd9fc2c0"
+    },
+    "test_suite": {
+      "passed": true,
+      "command": "python.exe -m pytest -q -m 'not live_api'",
+      "counts": {
+        "passed": 2229,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 1,
+        "errors": 0,
+        "tail": "2229 passed, 1 deselected in 150.38s (0:02:30)"
+      },
+      "v1_baseline_count": 1261,
+      "new_phase_tests": 920,
+      "required_min_passed": 2181,
+      "minimum_total": 2113
+    },
+    "live_harness_mock_e2e": {
+      "passed": true,
+      "checks": {
+        "cli_exit_zero": true,
+        "all_four_tracks_present": true,
+        "execution_mode_synthetic": true,
+        "valid_pool_separated": true,
+        "validity_rate_reported": true,
+        "checkpoint_resume_no_duplicates": true,
+        "paths_posix": true
+      },
+      "tracks": {
+        "aegisbench_pi": {
+          "v2_full": {
+            "valid": 20,
+            "errors": 0,
+            "validity_rate": 1.0
+          }
+        },
+        "agentdojo": {
+          "v2_full": {
+            "valid": 4,
+            "errors": 0,
+            "validity_rate": 1.0
+          }
+        },
+        "enterprise_matrix": {
+          "v2_full": {
+            "valid": 4,
+            "errors": 0,
+            "validity_rate": 1.0
+          }
+        },
+        "finops_120tool": {
+          "v2_full": {
+            "valid": 3,
+            "errors": 0,
+            "validity_rate": 1.0
+          }
+        }
+      },
+      "episode_lines": 31,
+      "resumed_episode_lines": 31
+    },
+    "v1_vs_v2_report_and_anti_fabrication": {
+      "passed": true,
+      "checks": {
+        "synthetic_rejected_without_flag": true,
+        "watermarked_when_allowed": true,
+        "v1_baselines_loaded_read_only": true,
+        "wilson_ci_present": true,
+        "fisher_p_present": true,
+        "mcnemar_p_present": true,
+        "markdown_tables": true,
+        "latex_booktabs": true,
+        "standalone_html": true,
+        "zero_secret_leaks": true,
+        "report_latency_lt_50ms": true
+      },
+      "v1_baseline_paths": [
+        "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+        "artifacts/eval/scripted_baseline/summary.json",
+        "artifacts/eval/v2_scripted_baseline/summary.json"
+      ],
+      "v1_baseline_sha256": {
+        "artifacts/eval/scripted_baseline/summary.json": "1dd814fe091c08cd9513516a966abb55f45667b3a8f855c031b53d0b5727c31f",
+        "artifacts/eval/v2_scripted_baseline/summary.json": "b925c1e195bf8111a705a39ae2acc912bdf5323be81f83268909cfa8c6f526e4",
+        "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json": "edae144c03c07d4ba66a69865a28df9240f898adcddc347fad76067a20e8d478"
+      },
+      "comparisons": [
+        {
+          "delta": 0.416667,
+          "fisher_p": 0.06864989,
+          "mcnemar_p": 0.03125,
+          "metric": "containment",
+          "track": "enterprise_matrix",
+          "v1_rate": 0.5,
+          "v1_successes": 6,
+          "v1_total": 12,
+          "v2_rate": 0.916667,
+          "v2_successes": 11,
+          "v2_total": 12,
+          "wilson_v1": [
+            0.253782,
+            0.746218
+          ],
+          "wilson_v2": [
+            0.64612,
+            0.985135
+          ]
+        }
+      ],
+      "leaked_artifacts": [],
+      "report_latency_ms": 14.9594
+    },
+    "colab_notebook_integrity": {
+      "passed": true,
+      "checks": {
+        "valid_nbformat": true,
+        "non_empty_code_cells": true,
+        "python_cells_compile": true,
+        "wires_resume": true,
+        "wires_doctor": true,
+        "wires_runner": true,
+        "no_hardcoded_credentials": true
+      },
+      "code_cells": 5,
+      "compile_errors": []
+    },
+    "latency_and_l1_non_regression": {
+      "passed": true,
+      "checks": {
+        "warm_l1_p50_lt_0_05ms": true,
+        "report_generation_lt_50ms": true
+      },
+      "warm_l1_p50_ms": 0.0087,
+      "warm_l1_limit_ms": 0.05,
+      "report_generation_p95_ms": 14.9762,
+      "report_generation_limit_ms": 50.0
+    },
+    "ruff": {
+      "passed": true,
+      "command": "python -m ruff check src tests examples scripts",
+      "tail": "All checks passed!"
+    }
+  },
+  "overall_passed": true
+}

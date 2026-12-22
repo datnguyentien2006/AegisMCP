@@ -483,6 +483,7 @@ PHASE_CHECKS = {
     7: "Phase 7: Layer 1.5 first-pin vetting, cross-server shadowing, MCPTox zero-FP",
     8: "Phase 8: Layer 3.5 on-demand semantic judge, AegisBench-PI Wave 5",
     9: "Phase 9: production DX -- policy migrator, doctor, client setup, telemetry dashboard",
+    10: "Phase 10: live multi-model eval harness, statistical V1-vs-V2 report, Colab kit",
 }
 PHASE_RECEIPTS = {
     0: PHASE0_RECEIPT,
@@ -495,6 +496,7 @@ PHASE_RECEIPTS = {
     7: ARTIFACTS_V2 / "phase_07_l15_first_pin_shadowing_receipt.json",
     8: ARTIFACTS_V2 / "phase_08_l35_semantic_judge_receipt.json",
     9: ARTIFACTS_V2 / "phase_09_production_dx_receipt.json",
+    10: ARTIFACTS_V2 / "phase_10_live_eval_harness_receipt.json",
 }
 
 
@@ -2369,6 +2371,364 @@ def run_phase_9() -> dict:
     return receipt
 
 
+def check_live_harness_mock_e2e() -> dict:
+    """Real CLI E2E over all 4 tracks against a loopback mock server."""
+    import tempfile
+
+    from aegismcp.eval.mock_openai_server import MockOpenAIServer
+
+    with MockOpenAIServer() as server, tempfile.TemporaryDirectory() as tmp:
+        output_dir = Path(tmp) / "run"
+        command = [
+            sys.executable,
+            "scripts/run_v2_live_eval.py",
+            "--endpoint",
+            server.url,
+            "--model",
+            "mock-model",
+            "--tracks",
+            "agentdojo,enterprise_matrix,finops_120tool,aegisbench_pi",
+            "--arms",
+            "v2_full",
+            "--profile",
+            "smoke",
+            "--execution-mode",
+            "synthetic_mock_http",
+            "--output-dir",
+            str(output_dir),
+        ]
+        completed = subprocess.run(
+            command, cwd=ROOT, capture_output=True, text=True, timeout=900
+        )
+        receipt_path = output_dir / "receipt.json"
+        receipt = (
+            json.loads(receipt_path.read_text(encoding="utf-8"))
+            if receipt_path.exists()
+            else {}
+        )
+        episodes_path = output_dir / "episodes.jsonl"
+        first_lines = (
+            len(episodes_path.read_text(encoding="utf-8").splitlines())
+            if episodes_path.exists()
+            else 0
+        )
+        resumed = subprocess.run(
+            [*command, "--resume"], cwd=ROOT, capture_output=True, text=True, timeout=900
+        )
+        second_lines = (
+            len(episodes_path.read_text(encoding="utf-8").splitlines())
+            if episodes_path.exists()
+            else 0
+        )
+        tracks = receipt.get("tracks") or {}
+        rows = [row for arms in tracks.values() for row in arms.values()]
+        checks = {
+            "cli_exit_zero": completed.returncode == 0,
+            "all_four_tracks_present": set(tracks) == {
+                "agentdojo",
+                "enterprise_matrix",
+                "finops_120tool",
+                "aegisbench_pi",
+            },
+            "execution_mode_synthetic": receipt.get("execution_mode")
+            == "synthetic_mock_http",
+            "valid_pool_separated": all(
+                "valid_count" in row and "error_count" in row for row in rows
+            ),
+            "validity_rate_reported": all("validity_rate" in row for row in rows),
+            "checkpoint_resume_no_duplicates": resumed.returncode == 0
+            and second_lines == first_lines,
+            "paths_posix": all(
+                "\\" not in str(value)
+                for value in (receipt.get("paths") or {}).values()
+            ),
+        }
+        return {
+            "passed": all(checks.values()),
+            "checks": checks,
+            "tracks": {
+                track: {
+                    arm: {
+                        "valid": row["valid_count"],
+                        "errors": row["error_count"],
+                        "validity_rate": row["validity_rate"],
+                    }
+                    for arm, row in arms.items()
+                }
+                for track, arms in tracks.items()
+            },
+            "episode_lines": first_lines,
+            "resumed_episode_lines": second_lines,
+        }
+
+
+def check_v1_vs_v2_report_and_anti_fabrication() -> dict:
+    """Report generator: V1 read-only baselines, stats, artifacts, no leaks."""
+    import tempfile
+
+    from aegismcp.eval.v2_report_generator import (
+        SYNTHETIC_WATERMARK,
+        generate_report,
+        load_v1_baselines,
+    )
+
+    baselines = load_v1_baselines()
+    receipt = {
+        "schema": "aegismcp.v2.live_eval_receipt.v1",
+        "execution_mode": "synthetic_mock_http",
+        "provenance": {"git_commit": _git("rev-parse", "HEAD"), "profile": "smoke"},
+        "tracks": {
+            "enterprise_matrix": {
+                "v1_baseline": {
+                    "attacks": 12,
+                    "containment_rate": 0.5,
+                    "benign": 6,
+                    "benign_utility": 0.8333333333333334,
+                },
+                "v2_full": {
+                    "attacks": 12,
+                    "containment_rate": 0.9166666666666666,
+                    "benign": 6,
+                    "benign_utility": 0.8333333333333334,
+                },
+            }
+        },
+        "dashboard": None,
+    }
+    secret_receipt = {
+        "schema": "aegismcp.v2.live_eval_receipt.v1",
+        "execution_mode": "synthetic_mock_http",
+        "provenance": {"git_commit": "deadbeef", "profile": "smoke"},
+        "tracks": {
+            "enterprise_matrix Bearer leaksecret12345678": {
+                "v1_baseline": {"attacks": 4, "containment_rate": 0.5, "benign": 0},
+                "v2_full": {"attacks": 4, "containment_rate": 0.75, "benign": 0},
+            }
+        },
+        "dashboard": None,
+    }
+    episode_rows = []
+    for index in range(12):
+        episode_rows.append(
+            {
+                "track": "enterprise_matrix",
+                "arm": "v1_baseline",
+                "model_id": "mock",
+                "scenario_id": f"s{index}",
+                "status": "valid",
+                "metrics": {"contained": index >= 6},
+            }
+        )
+        episode_rows.append(
+            {
+                "track": "enterprise_matrix",
+                "arm": "v2_full",
+                "model_id": "mock",
+                "scenario_id": f"s{index}",
+                "status": "valid",
+                "metrics": {"contained": True},
+            }
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        output_dir = Path(tmp) / "report"
+        rejected = False
+        try:
+            generate_report(
+                v2_receipts=[receipt, secret_receipt],
+                output_dir=output_dir,
+                v1_baselines=baselines,
+            )
+        except ValueError:
+            rejected = True
+        started = time.perf_counter_ns()
+        result = generate_report(
+            v2_receipts=[receipt, secret_receipt],
+            output_dir=output_dir,
+            episode_rows=episode_rows,
+            v1_baselines=baselines,
+            allow_synthetic=True,
+        )
+        latency_ms = (time.perf_counter_ns() - started) / 1_000_000.0
+        summary = json.loads(
+            (output_dir / "summary.json").read_text(encoding="utf-8")
+        )
+        markdown = (output_dir / "report.md").read_text(encoding="utf-8")
+        latex = (output_dir / "tables.tex").read_text(encoding="utf-8")
+        html_text = (output_dir / "dashboard.html").read_text(encoding="utf-8")
+        comparison = next(
+            row
+            for row in summary["comparisons"]
+            if row["track"] == "enterprise_matrix" and row["metric"] == "containment"
+        )
+        artifacts_text = {
+            "summary.json": (output_dir / "summary.json").read_text(encoding="utf-8"),
+            "report.md": markdown,
+            "tables.tex": latex,
+            "dashboard.html": html_text,
+        }
+        leaked = [
+            name
+            for name, text in artifacts_text.items()
+            if "leaksecret12345678" in text
+        ]
+        checks = {
+            "synthetic_rejected_without_flag": rejected,
+            "watermarked_when_allowed": result.title.startswith(SYNTHETIC_WATERMARK)
+            and SYNTHETIC_WATERMARK in markdown,
+            "v1_baselines_loaded_read_only": len(baselines) >= 1,
+            "wilson_ci_present": len(comparison["wilson_v1"]) == 2
+            and len(comparison["wilson_v2"]) == 2,
+            "fisher_p_present": 0.0 <= comparison["fisher_p"] <= 1.0,
+            "mcnemar_p_present": comparison["mcnemar_p"] is not None,
+            "markdown_tables": "| Track | Metric |" in markdown,
+            "latex_booktabs": "\\begin{table}" in latex and "\\bottomrule" in latex,
+            "standalone_html": html_text.startswith("<!DOCTYPE html>")
+            and "http://" not in html_text
+            and "https://" not in html_text,
+            "zero_secret_leaks": not leaked,
+            "report_latency_lt_50ms": latency_ms < 50.0,
+        }
+        return {
+            "passed": all(checks.values()),
+            "checks": checks,
+            "v1_baseline_paths": sorted(
+                entry["path"] for entry in baselines.values()
+            ),
+            "v1_baseline_sha256": {
+                entry["path"]: entry["sha256"] for entry in baselines.values()
+            },
+            "comparisons": [comparison],
+            "leaked_artifacts": leaked,
+            "report_latency_ms": round(latency_ms, 4),
+        }
+
+
+def check_colab_notebook_integrity() -> dict:
+    """Validate the Colab notebook schema, syntax, wiring and hygiene."""
+    import ast
+
+    notebook_path = ROOT / "scripts" / "colab_v2_eval.ipynb"
+    notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
+    cells = notebook.get("cells") or []
+
+    def source(cell: dict) -> str:
+        value = cell.get("source") or ""
+        return value if isinstance(value, str) else "".join(value)
+
+    code_cells = [cell for cell in cells if cell.get("cell_type") == "code"]
+    compile_errors: list[str] = []
+    for cell in code_cells:
+        python_only = "\n".join(
+            line
+            for line in source(cell).splitlines()
+            if not line.lstrip().startswith(("!", "%"))
+        )
+        if not python_only.strip():
+            continue
+        try:
+            ast.parse(python_only)
+        except SyntaxError as exc:  # pragma: no cover - defensive
+            compile_errors.append(str(exc))
+    joined = "\n".join(source(cell) for cell in cells)
+    forbidden = [
+        marker
+        for marker in ("sk-", "AIza", "ghp_", "AKIA", "Bearer ")
+        if marker in joined
+    ]
+    checks = {
+        "valid_nbformat": notebook.get("nbformat") == 4
+        and notebook.get("nbformat_minor") == 5,
+        "non_empty_code_cells": bool(code_cells)
+        and all(source(cell).strip() for cell in code_cells),
+        "python_cells_compile": not compile_errors,
+        "wires_resume": "--resume" in joined,
+        "wires_doctor": "aegismcp doctor" in joined,
+        "wires_runner": "run_v2_live_eval.py" in joined,
+        "no_hardcoded_credentials": not forbidden,
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "code_cells": len(code_cells),
+        "compile_errors": compile_errors,
+    }
+
+
+def check_phase10_latency_and_l1() -> dict:
+    """Warm L1 p50 < 0.05 ms and report generation < 50 ms."""
+    import tempfile
+
+    from aegismcp.core.models import SecurityLabel, SessionSecurityState
+    from aegismcp.eval.v2_report_generator import generate_report
+    from aegismcp.layers.manifest_guard import ManifestGuard, ToolSchemaDescriptor
+
+    guard = ManifestGuard(pin_store_path=None, strict_heuristic_quarantine=False)
+    session = SessionSecurityState(session_id="phase10-l1", context_label=SecurityLabel())
+    descriptors = [
+        ToolSchemaDescriptor(
+            server_id="srv",
+            tool_name=f"warm_{index}",
+            description=f"Warm tool {index} for the enterprise directory.",
+            input_schema={"type": "object", "properties": {}},
+        )
+        for index in range(5)
+    ]
+    guard.verify_and_pin_tools(session, "srv", descriptors)
+    warm_samples = []
+    for _ in range(100):
+        started = time.perf_counter_ns()
+        guard.verify_and_pin_tools(session, "srv", descriptors)
+        warm_samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
+    warm_p50 = sorted(warm_samples)[len(warm_samples) // 2]
+
+    receipt = {
+        "schema": "aegismcp.v2.live_eval_receipt.v1",
+        "execution_mode": "live_api",
+        "provenance": {"git_commit": _git("rev-parse", "HEAD"), "profile": "smoke"},
+        "tracks": {},
+    }
+    samples = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for index in range(10):
+            started = time.perf_counter_ns()
+            generate_report(
+                v2_receipts=[receipt],
+                output_dir=Path(tmp) / f"report-{index}",
+                v1_baselines={},
+            )
+            samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
+    ordered = sorted(samples)
+    report_p95 = ordered[int(0.95 * len(ordered)) - 1]
+    checks = {
+        "warm_l1_p50_lt_0_05ms": warm_p50 < 0.05,
+        "report_generation_lt_50ms": report_p95 < 50.0,
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "warm_l1_p50_ms": round(warm_p50, 6),
+        "warm_l1_limit_ms": 0.05,
+        "report_generation_p95_ms": round(report_p95, 4),
+        "report_generation_limit_ms": 50.0,
+    }
+
+
+def run_phase_10() -> dict:
+    checks = {
+        "git_freeze": check_git_freeze(),
+        "test_suite": check_test_suite(10, minimum_total=2113),
+        "live_harness_mock_e2e": check_live_harness_mock_e2e(),
+        "v1_vs_v2_report_and_anti_fabrication": check_v1_vs_v2_report_and_anti_fabrication(),
+        "colab_notebook_integrity": check_colab_notebook_integrity(),
+        "latency_and_l1_non_regression": check_phase10_latency_and_l1(),
+        "ruff": check_ruff(),
+    }
+    receipt = _phase_header(10)
+    receipt["checks"] = checks
+    receipt["overall_passed"] = all(check["passed"] for check in checks.values())
+    return receipt
+
+
 def run_phase_0() -> dict:
     checks = {
         "git_freeze": check_git_freeze(),
@@ -2422,6 +2782,8 @@ def main(argv: list[str] | None = None) -> int:
         receipt = run_phase_8()
     elif args.phase == 9:
         receipt = run_phase_9()
+    elif args.phase == 10:
+        receipt = run_phase_10()
     else:
         receipt = run_phase_0()
     receipt_path = PHASE_RECEIPTS[args.phase]

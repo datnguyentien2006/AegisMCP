@@ -35,6 +35,7 @@ __all__ = [
     "layer_group",
     "load_ledger_export",
     "redact_dashboard_payload",
+    "redact_text",
     "render_dashboard_html",
 ]
 
@@ -219,6 +220,11 @@ def _redact_value(value: Any, key: str = "") -> Any:
 def redact_dashboard_payload(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Final mandatory barrier: strip forbidden fields, scrub every string."""
     return _redact_value(snapshot)
+
+
+def redact_text(text: str) -> str:
+    """Public generic-credential scrubber (reused by report generators)."""
+    return _redact_text(str(text))
 
 
 # ---------------------------------------------------------------------------
