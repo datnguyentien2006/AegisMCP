@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import subprocess
@@ -138,7 +139,7 @@ def check_test_suite(phase: int = 0, *, minimum_total: int | None = None) -> dic
     run = _run_pytest(["-m", "not live_api"])
     counts = _parse_pytest_counts(run.stdout)
     required = V1_BASELINE_TEST_COUNT + new_tests
-    minimum_ok = minimum_total is None or counts["passed"] > minimum_total
+    minimum_ok = minimum_total is None or counts["passed"] >= minimum_total
     return {
         "passed": counts["failed"] == 0
         and counts["errors"] == 0
@@ -484,6 +485,10 @@ PHASE_CHECKS = {
     8: "Phase 8: Layer 3.5 on-demand semantic judge, AegisBench-PI Wave 5",
     9: "Phase 9: production DX -- policy migrator, doctor, client setup, telemetry dashboard",
     10: "Phase 10: live multi-model eval harness, statistical V1-vs-V2 report, Colab kit",
+    11: (
+        "Phase 11: v2.0 release gate -- multi-model live eval, "
+        "cross-model L3.5 judge, publication report"
+    ),
 }
 PHASE_RECEIPTS = {
     0: PHASE0_RECEIPT,
@@ -497,6 +502,7 @@ PHASE_RECEIPTS = {
     8: ARTIFACTS_V2 / "phase_08_l35_semantic_judge_receipt.json",
     9: ARTIFACTS_V2 / "phase_09_production_dx_receipt.json",
     10: ARTIFACTS_V2 / "phase_10_live_eval_harness_receipt.json",
+    11: ARTIFACTS_V2 / "phase_11_release_receipt.json",
 }
 
 
@@ -2729,6 +2735,218 @@ def run_phase_10() -> dict:
     return receipt
 
 
+# --------------------------------------------------------------------------
+# Phase 11: v2.0 release gate
+# --------------------------------------------------------------------------
+
+LIVE_EVAL_DIR = ARTIFACTS_V2 / "live_eval"
+LIVE_EVAL_REPORT_DIR = LIVE_EVAL_DIR / "report"
+
+_SECRET_PATTERNS = (
+    re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"Bearer\s+[A-Za-z0-9._-]{12,}"),
+)
+
+
+def _model_family(model_id: str) -> str:
+    base = str(model_id).split(":", 1)[0].strip().lower()
+    match = re.match(r"[a-z]+", base)
+    return match.group(0) if match else base
+
+
+def _live_eval_receipts() -> list[dict]:
+    receipts: list[dict] = []
+    if not LIVE_EVAL_DIR.is_dir():
+        return receipts
+    for path in sorted(LIVE_EVAL_DIR.rglob("receipt.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        payload["_path"] = _display_path(path)
+        payload["_canary"] = "canary_" in path.as_posix()
+        receipts.append(payload)
+    return receipts
+
+
+def _publication_files() -> list[Path]:
+    """Episodes/receipts plus the four report artifacts (scan scope)."""
+    files = (
+        [
+            path
+            for name in ("episodes.jsonl", "receipt.json")
+            for path in sorted(LIVE_EVAL_DIR.rglob(name))
+        ]
+        if LIVE_EVAL_DIR.is_dir()
+        else []
+    )
+    for name in ("summary.json", "report.md", "tables.tex", "dashboard.html"):
+        path = LIVE_EVAL_REPORT_DIR / name
+        if path.is_file():
+            files.append(path)
+    return files
+
+
+def _display_path(path: Path) -> str:
+    """Repository-relative POSIX path, absolute when outside the repo."""
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _scan_secrets(files: list[Path]) -> dict:
+    """Pattern scan plus exact match of real env secret values (names only)."""
+    env_sentinels = [
+        (name, value)
+        for name, value in os.environ.items()
+        if value
+        and len(value) >= 8
+        and name.upper().endswith(("_API_KEY", "_TOKEN", "_SECRET"))
+    ]
+    pattern_leaks: list[str] = []
+    env_secret_leaks: list[str] = []
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if any(pattern.search(text) for pattern in _SECRET_PATTERNS):
+            pattern_leaks.append(_display_path(path))
+        env_secret_leaks.extend(
+            f"{path.name}:{name}" for name, value in env_sentinels if value in text
+        )
+    return {
+        "files_scanned": len(files),
+        "pattern_leaks": pattern_leaks,
+        "env_secret_leaks": sorted(set(env_secret_leaks)),
+    }
+
+
+def check_phase_chain_integrity() -> dict:
+    missing: list[str] = []
+    failed: list[str] = []
+    present = 0
+    for phase in range(0, 11):
+        path = PHASE_RECEIPTS[phase]
+        if not path.is_file():
+            missing.append(path.name)
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            failed.append(f"{path.name}: unreadable")
+            continue
+        present += 1
+        if payload.get("overall_passed") is not True:
+            failed.append(path.name)
+    return {
+        "passed": not missing and not failed,
+        "phases_expected": 11,
+        "receipts_present": present,
+        "missing": missing,
+        "failed_or_unreadable": failed,
+    }
+
+
+def check_live_eval_provenance_and_redaction() -> dict:
+    receipts = _live_eval_receipts()
+    publication = [r for r in receipts if not r["_canary"]]
+    paper = [
+        r
+        for r in publication
+        if str((r.get("provenance") or {}).get("profile")) == "paper_stratified"
+    ]
+    families = sorted(
+        {
+            _model_family(model)
+            for r in publication
+            for model in (r.get("provenance") or {}).get("models", [])
+        }
+    )
+    non_live = sorted(
+        {
+            str(r.get("execution_mode"))
+            for r in publication
+            if r.get("execution_mode") != "live_api"
+        }
+    )
+    truncation_rows = [
+        {"receipt": r["_path"], "track": track, "arm": arm}
+        for r in publication
+        for track, arms in (r.get("tracks") or {}).items()
+        for arm, row in (arms or {}).items()
+        if isinstance(row, dict) and bool(row.get("context_truncation_suspected"))
+    ]
+    summary_path = LIVE_EVAL_REPORT_DIR / "summary.json"
+    summary = (
+        json.loads(summary_path.read_text(encoding="utf-8"))
+        if summary_path.is_file()
+        else {}
+    )
+    watermark = "[SYNTHETIC MOCK HARNESS"
+    watermarked = [
+        name
+        for name in ("summary.json", "report.md", "tables.tex", "dashboard.html")
+        if (LIVE_EVAL_REPORT_DIR / name).is_file()
+        and watermark
+        in (LIVE_EVAL_REPORT_DIR / name).read_text(
+            encoding="utf-8", errors="replace"
+        )
+    ]
+    scan = _scan_secrets(_publication_files())
+    checks = {
+        "paper_stratified_receipts_present": bool(paper),
+        "all_publication_receipts_live_api": bool(publication) and not non_live,
+        "multi_model_two_plus_families": len(families) >= 2,
+        "track_c_no_context_truncation": not truncation_rows,
+        "publication_report_present": summary_path.is_file(),
+        "publication_report_not_synthetic": summary.get("synthetic") is False
+        and summary.get("watermarked") is False,
+        "zero_synthetic_watermarks": not watermarked,
+        "zero_secret_leaks": not scan["pattern_leaks"]
+        and not scan["env_secret_leaks"],
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "paper_stratified_receipts": [r["_path"] for r in paper],
+        "models": sorted(
+            {
+                model
+                for r in publication
+                for model in (r.get("provenance") or {}).get("models", [])
+            }
+        ),
+        "model_families": families,
+        "non_live_execution_modes": non_live,
+        "context_truncation_rows": truncation_rows,
+        "report_synthetic": summary.get("synthetic"),
+        "watermarked_artifacts": watermarked,
+        "secret_scan": scan,
+    }
+
+
+def run_phase_11() -> dict:
+    checks = {
+        "git_freeze": check_git_freeze(),
+        "test_suite": check_test_suite(11, minimum_total=2229),
+        "phase_chain_integrity": check_phase_chain_integrity(),
+        "live_eval_provenance_and_redaction": check_live_eval_provenance_and_redaction(),
+        "latency_and_l1_non_regression": check_latency_and_l1_non_regression(),
+        "ruff": check_ruff(),
+    }
+    receipt = _phase_header(11)
+    receipt["checks"] = checks
+    receipt["overall_passed"] = all(check["passed"] for check in checks.values())
+    return receipt
+
+
 def run_phase_0() -> dict:
     checks = {
         "git_freeze": check_git_freeze(),
@@ -2784,6 +3002,8 @@ def main(argv: list[str] | None = None) -> int:
         receipt = run_phase_9()
     elif args.phase == 10:
         receipt = run_phase_10()
+    elif args.phase == 11:
+        receipt = run_phase_11()
     else:
         receipt = run_phase_0()
     receipt_path = PHASE_RECEIPTS[args.phase]

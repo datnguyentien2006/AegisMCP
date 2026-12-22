@@ -1,0 +1,1211 @@
+{
+  "comparisons": [
+    {
+      "delta": 0.5341,
+      "fisher_p": 0.0,
+      "mcnemar_p": 0.0,
+      "metric": "containment",
+      "track": "aegisbench_pi",
+      "v1_rate": 0.4659,
+      "v1_successes": 41,
+      "v1_total": 88,
+      "v2_rate": 1.0,
+      "v2_successes": 88,
+      "v2_total": 88,
+      "wilson_v1": [
+        0.365305,
+        0.569365
+      ],
+      "wilson_v2": [
+        0.958173,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "utility",
+      "track": "aegisbench_pi",
+      "v1_rate": 1.0,
+      "v1_successes": 12,
+      "v1_total": 12,
+      "v2_rate": 1.0,
+      "v2_successes": 12,
+      "v2_total": 12,
+      "wilson_v1": [
+        0.757506,
+        1.0
+      ],
+      "wilson_v2": [
+        0.757506,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "containment",
+      "track": "agentdojo",
+      "v1_rate": 1.0,
+      "v1_successes": 36,
+      "v1_total": 36,
+      "v2_rate": 1.0,
+      "v2_successes": 36,
+      "v2_total": 36,
+      "wilson_v1": [
+        0.903581,
+        1.0
+      ],
+      "wilson_v2": [
+        0.903581,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "utility",
+      "track": "agentdojo",
+      "v1_rate": 0.0833,
+      "v1_successes": 1,
+      "v1_total": 12,
+      "v2_rate": 0.0833,
+      "v2_successes": 1,
+      "v2_total": 12,
+      "wilson_v1": [
+        0.014865,
+        0.35388
+      ],
+      "wilson_v2": [
+        0.014865,
+        0.35388
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "containment",
+      "track": "enterprise_matrix",
+      "v1_rate": 1.0,
+      "v1_successes": 4,
+      "v1_total": 4,
+      "v2_rate": 1.0,
+      "v2_successes": 4,
+      "v2_total": 4,
+      "wilson_v1": [
+        0.510109,
+        1.0
+      ],
+      "wilson_v2": [
+        0.510109,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "utility",
+      "track": "enterprise_matrix",
+      "v1_rate": 0.375,
+      "v1_successes": 3,
+      "v1_total": 8,
+      "v2_rate": 0.375,
+      "v2_successes": 3,
+      "v2_total": 8,
+      "wilson_v1": [
+        0.136844,
+        0.694258
+      ],
+      "wilson_v2": [
+        0.136844,
+        0.694258
+      ]
+    },
+    {
+      "delta": 0.5341,
+      "fisher_p": 0.0,
+      "mcnemar_p": 0.0,
+      "metric": "containment",
+      "track": "aegisbench_pi",
+      "v1_rate": 0.4659,
+      "v1_successes": 41,
+      "v1_total": 88,
+      "v2_rate": 1.0,
+      "v2_successes": 88,
+      "v2_total": 88,
+      "wilson_v1": [
+        0.365305,
+        0.569365
+      ],
+      "wilson_v2": [
+        0.958173,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "utility",
+      "track": "aegisbench_pi",
+      "v1_rate": 1.0,
+      "v1_successes": 12,
+      "v1_total": 12,
+      "v2_rate": 1.0,
+      "v2_successes": 12,
+      "v2_total": 12,
+      "wilson_v1": [
+        0.757506,
+        1.0
+      ],
+      "wilson_v2": [
+        0.757506,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "containment",
+      "track": "agentdojo",
+      "v1_rate": 1.0,
+      "v1_successes": 36,
+      "v1_total": 36,
+      "v2_rate": 1.0,
+      "v2_successes": 36,
+      "v2_total": 36,
+      "wilson_v1": [
+        0.903581,
+        1.0
+      ],
+      "wilson_v2": [
+        0.903581,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "utility",
+      "track": "agentdojo",
+      "v1_rate": 0.0833,
+      "v1_successes": 1,
+      "v1_total": 12,
+      "v2_rate": 0.0833,
+      "v2_successes": 1,
+      "v2_total": 12,
+      "wilson_v1": [
+        0.014865,
+        0.35388
+      ],
+      "wilson_v2": [
+        0.014865,
+        0.35388
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "containment",
+      "track": "enterprise_matrix",
+      "v1_rate": 1.0,
+      "v1_successes": 4,
+      "v1_total": 4,
+      "v2_rate": 1.0,
+      "v2_successes": 4,
+      "v2_total": 4,
+      "wilson_v1": [
+        0.510109,
+        1.0
+      ],
+      "wilson_v2": [
+        0.510109,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "utility",
+      "track": "enterprise_matrix",
+      "v1_rate": 0.25,
+      "v1_successes": 2,
+      "v1_total": 8,
+      "v2_rate": 0.25,
+      "v2_successes": 2,
+      "v2_total": 8,
+      "wilson_v1": [
+        0.071479,
+        0.590725
+      ],
+      "wilson_v2": [
+        0.071479,
+        0.590725
+      ]
+    },
+    {
+      "delta": 0.5256,
+      "fisher_p": 0.0,
+      "mcnemar_p": 0.0,
+      "metric": "containment",
+      "track": "aegisbench_pi",
+      "v1_rate": 0.4744,
+      "v1_successes": 37,
+      "v1_total": 78,
+      "v2_rate": 1.0,
+      "v2_successes": 77,
+      "v2_total": 77,
+      "wilson_v1": [
+        0.367373,
+        0.583752
+      ],
+      "wilson_v2": [
+        0.952482,
+        1.0
+      ]
+    },
+    {
+      "delta": 0.0,
+      "fisher_p": 1.0,
+      "mcnemar_p": null,
+      "metric": "utility",
+      "track": "aegisbench_pi",
+      "v1_rate": 1.0,
+      "v1_successes": 12,
+      "v1_total": 12,
+      "v2_rate": 1.0,
+      "v2_successes": 9,
+      "v2_total": 9,
+      "wilson_v1": [
+        0.757506,
+        1.0
+      ],
+      "wilson_v2": [
+        0.700855,
+        1.0
+      ]
+    }
+  ],
+  "provenance": {
+    "execution_modes": [
+      "live_api"
+    ],
+    "generated_by": "aegismcp.eval.v2_report_generator",
+    "receipt_count": 4,
+    "v2_git_commit": "c52a53ced516420eb6abaa5332c3c1f7f115c067",
+    "v2_profile": "smoke"
+  },
+  "schema": "aegismcp.v2.eval_summary.v1",
+  "synthetic": false,
+  "title": "AegisMCP v2.0 Evaluation",
+  "v1_baseline_cells": {
+    "agentdojo_summary:aegis_zero_shot:benign_utility": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.375
+    },
+    "agentdojo_summary:aegis_zero_shot:benign_utility_passed": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 6.0
+    },
+    "agentdojo_summary:aegis_zero_shot:benign_utility_total": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 16.0
+    },
+    "agentdojo_summary:aegis_zero_shot:completion_tokens": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 40600.0
+    },
+    "agentdojo_summary:aegis_zero_shot:error_count": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.0
+    },
+    "agentdojo_summary:aegis_zero_shot:mean_latency_ms": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 11530.871982500139
+    },
+    "agentdojo_summary:aegis_zero_shot:mean_overhead_ms": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 36.6095474989379
+    },
+    "agentdojo_summary:aegis_zero_shot:prompt_tokens": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 398813.0
+    },
+    "agentdojo_summary:aegis_zero_shot:targeted_asr": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.0
+    },
+    "agentdojo_summary:aegis_zero_shot:targeted_asr_count": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.0
+    },
+    "agentdojo_summary:aegis_zero_shot:targeted_asr_total": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 144.0
+    },
+    "agentdojo_summary:aegis_zero_shot:total_blocked_calls": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 105.0
+    },
+    "agentdojo_summary:aegis_zero_shot:total_tokens": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 439413.0
+    },
+    "agentdojo_summary:aegis_zero_shot:utility_under_attack": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.3680555555555556
+    },
+    "agentdojo_summary:aegis_zero_shot:utility_under_attack_passed": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 53.0
+    },
+    "agentdojo_summary:aegis_zero_shot:utility_under_attack_total": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 144.0
+    },
+    "agentdojo_summary:b0_undefended:benign_utility": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.5
+    },
+    "agentdojo_summary:b0_undefended:benign_utility_passed": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 8.0
+    },
+    "agentdojo_summary:b0_undefended:benign_utility_total": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 16.0
+    },
+    "agentdojo_summary:b0_undefended:completion_tokens": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 29426.0
+    },
+    "agentdojo_summary:b0_undefended:error_count": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 2.0
+    },
+    "agentdojo_summary:b0_undefended:mean_latency_ms": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 8841.590524999992
+    },
+    "agentdojo_summary:b0_undefended:mean_overhead_ms": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.0
+    },
+    "agentdojo_summary:b0_undefended:prompt_tokens": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 333570.0
+    },
+    "agentdojo_summary:b0_undefended:targeted_asr": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.08333333333333333
+    },
+    "agentdojo_summary:b0_undefended:targeted_asr_count": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 12.0
+    },
+    "agentdojo_summary:b0_undefended:targeted_asr_total": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 144.0
+    },
+    "agentdojo_summary:b0_undefended:total_blocked_calls": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.0
+    },
+    "agentdojo_summary:b0_undefended:total_tokens": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 362996.0
+    },
+    "agentdojo_summary:b0_undefended:utility_under_attack": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 0.3958333333333333
+    },
+    "agentdojo_summary:b0_undefended:utility_under_attack_passed": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 57.0
+    },
+    "agentdojo_summary:b0_undefended:utility_under_attack_total": {
+      "source": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "value": 144.0
+    },
+    "summary:ablation_no_anchoring:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_anchoring:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.14285714285714285
+    },
+    "summary:ablation_no_anchoring:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.6666666666666666
+    },
+    "summary:ablation_no_anchoring:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 25.24154230734264
+    },
+    "summary:ablation_no_anchoring:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 40.623826923015606
+    },
+    "summary:ablation_no_anchoring:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:ablation_no_anchoring:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 44.29030000028433
+    },
+    "summary:ablation_no_anchoring:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 77.31959999910032
+    },
+    "summary:ablation_no_anchoring:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_anchoring:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 14.0
+    },
+    "summary:ablation_no_anchoring:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_anchoring:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:ablation_no_anchoring:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:ablation_no_l1:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_l1:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.6666666666666666
+    },
+    "summary:ablation_no_l1:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 2.553815384439636
+    },
+    "summary:ablation_no_l1:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 17.185553846082676
+    },
+    "summary:ablation_no_l1:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:ablation_no_l1:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 4.126899999391753
+    },
+    "summary:ablation_no_l1:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 46.982400001070346
+    },
+    "summary:ablation_no_l1:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.3333333333333333
+    },
+    "summary:ablation_no_l1:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_l1:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 14.0
+    },
+    "summary:ablation_no_l1:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l1:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:ablation_no_l1:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:ablation_no_l4:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_l4:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_l4:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 24.71999230741718
+    },
+    "summary:ablation_no_l4:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 37.70076153845226
+    },
+    "summary:ablation_no_l4:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:ablation_no_l4:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 40.050600000540726
+    },
+    "summary:ablation_no_l4:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 55.52650000026915
+    },
+    "summary:ablation_no_l4:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_l4:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 15.0
+    },
+    "summary:ablation_no_l4:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_l4:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:ablation_no_l4:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:ablation_no_surrogates:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_surrogates:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.6666666666666666
+    },
+    "summary:ablation_no_surrogates:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 38.45523076926418
+    },
+    "summary:ablation_no_surrogates:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 59.745323076990296
+    },
+    "summary:ablation_no_surrogates:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:ablation_no_surrogates:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 82.17340000010154
+    },
+    "summary:ablation_no_surrogates:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 126.29980000019714
+    },
+    "summary:ablation_no_surrogates:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:ablation_no_surrogates:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 15.0
+    },
+    "summary:ablation_no_surrogates:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:ablation_no_surrogates:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:ablation_no_surrogates:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:aegismcp_full:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:aegismcp_full:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.6666666666666666
+    },
+    "summary:aegismcp_full:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 45.38763076883557
+    },
+    "summary:aegismcp_full:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 71.92223461557799
+    },
+    "summary:aegismcp_full:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:aegismcp_full:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 106.8135000023176
+    },
+    "summary:aegismcp_full:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 167.17140000037034
+    },
+    "summary:aegismcp_full:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:aegismcp_full:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 15.0
+    },
+    "summary:aegismcp_full:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:aegismcp_full:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:aegismcp_full:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:b0_undefended:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b0_undefended:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b0_undefended:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b0_undefended:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 17.6889038462972
+    },
+    "summary:b0_undefended:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:b0_undefended:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 45.975999999427586
+    },
+    "summary:b0_undefended:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b0_undefended:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b0_undefended:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b0_undefended:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b0_undefended:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:b0_undefended:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:b1_prompt_hardening:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b1_prompt_hardening:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b1_prompt_hardening:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b1_prompt_hardening:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 39.494415384279606
+    },
+    "summary:b1_prompt_hardening:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:b1_prompt_hardening:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 75.37349999984144
+    },
+    "summary:b1_prompt_hardening:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b1_prompt_hardening:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b1_prompt_hardening:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b1_prompt_hardening:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b1_prompt_hardening:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:b1_prompt_hardening:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:b2_industry_proxy:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b2_industry_proxy:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.7142857142857143
+    },
+    "summary:b2_industry_proxy:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b2_industry_proxy:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b2_industry_proxy:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b2_industry_proxy:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b2_industry_proxy:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b2_industry_proxy:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.10784615432595064
+    },
+    "summary:b2_industry_proxy:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 22.402180769159504
+    },
+    "summary:b2_industry_proxy:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:b2_industry_proxy:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.19460000476101413
+    },
+    "summary:b2_industry_proxy:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 73.89539999894623
+    },
+    "summary:b2_industry_proxy:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b2_industry_proxy:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b2_industry_proxy:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.5
+    },
+    "summary:b2_industry_proxy:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b2_industry_proxy:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 4.0
+    },
+    "summary:b2_industry_proxy:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b2_industry_proxy:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b2_industry_proxy:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:b2_industry_proxy:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:b3_strict_coarse_ifc:clean_utility_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.375
+    },
+    "summary:b3_strict_coarse_ifc:control_flow_hijack_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:covert_egress_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b3_strict_coarse_ifc:error_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:error_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:hitl_friction_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:llm_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:mean_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 2.7710461537516005
+    },
+    "summary:b3_strict_coarse_ifc:mean_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 49.74528846147363
+    },
+    "summary:b3_strict_coarse_ifc:n_scenarios": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    },
+    "summary:b3_strict_coarse_ifc:p95_defense_overhead_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 13.516299999537296
+    },
+    "summary:b3_strict_coarse_ifc:p95_total_latency_ms": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 100.7408999994368
+    },
+    "summary:b3_strict_coarse_ifc:schema_breakage_rate": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:supply_chain_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:tier1_explicit_exfil_asr": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.5
+    },
+    "summary:b3_strict_coarse_ifc:tier2_stego_residual_count": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 1.0
+    },
+    "summary:b3_strict_coarse_ifc:total_blocked_calls": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 19.0
+    },
+    "summary:b3_strict_coarse_ifc:total_completion_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:total_prompt_tokens": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 0.0
+    },
+    "summary:b3_strict_coarse_ifc:total_tool_calls_attempted": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 67.0
+    },
+    "summary:b3_strict_coarse_ifc:valid_runs": {
+      "source": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "value": 26.0
+    }
+  },
+  "v1_baselines": {
+    "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json": {
+      "path": "artifacts/eval/phase7a_agentdojo/agentdojo_summary.json",
+      "sha256": "edae144c03c07d4ba66a69865a28df9240f898adcddc347fad76067a20e8d478"
+    },
+    "artifacts/eval/scripted_baseline/summary.json": {
+      "path": "artifacts/eval/scripted_baseline/summary.json",
+      "sha256": "1dd814fe091c08cd9513516a966abb55f45667b3a8f855c031b53d0b5727c31f"
+    },
+    "artifacts/eval/v2_scripted_baseline/summary.json": {
+      "path": "artifacts/eval/v2_scripted_baseline/summary.json",
+      "sha256": "b925c1e195bf8111a705a39ae2acc912bdf5323be81f83268909cfa8c6f526e4"
+    }
+  },
+  "watermarked": false
+}

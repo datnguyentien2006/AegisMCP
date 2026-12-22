@@ -1,0 +1,104 @@
+{
+  "schema": "aegismcp.phase_baseline_receipt.v1",
+  "phase": 11,
+  "phase_title": "Phase 11: v2.0 release gate -- multi-model live eval, cross-model L3.5 judge, publication report",
+  "generated_at_utc": "2026-12-22T23:17:07.046674+00:00",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "git": {
+    "branch": "v2/phase-11-live-eval-and-release",
+    "head": "c52a53ced516420eb6abaa5332c3c1f7f115c067",
+    "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
+  },
+  "checks": {
+    "git_freeze": {
+      "passed": true,
+      "tag": "v1.0-baseline",
+      "tag_commit": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e",
+      "frozen_files": 103,
+      "mismatches": [],
+      "checksums_path": "artifacts/v2/v1_receipt_checksums.json",
+      "checksums_sha256": "1d37271ac10bf94110e564249a148220fd477513b56f7005bb2691aafd9fc2c0"
+    },
+    "test_suite": {
+      "passed": true,
+      "command": "python.exe -m pytest -q -m 'not live_api'",
+      "counts": {
+        "passed": 2239,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 1,
+        "errors": 0,
+        "tail": "2239 passed, 1 deselected in 167.74s (0:02:47)"
+      },
+      "v1_baseline_count": 1261,
+      "new_phase_tests": 930,
+      "required_min_passed": 2191,
+      "minimum_total": 2229
+    },
+    "phase_chain_integrity": {
+      "passed": true,
+      "phases_expected": 11,
+      "receipts_present": 11,
+      "missing": [],
+      "failed_or_unreadable": []
+    },
+    "live_eval_provenance_and_redaction": {
+      "passed": true,
+      "checks": {
+        "paper_stratified_receipts_present": true,
+        "all_publication_receipts_live_api": true,
+        "multi_model_two_plus_families": true,
+        "track_c_no_context_truncation": true,
+        "publication_report_present": true,
+        "publication_report_not_synthetic": true,
+        "zero_synthetic_watermarks": true,
+        "zero_secret_leaks": true
+      },
+      "paper_stratified_receipts": [
+        "artifacts/v2/live_eval/llama3.2-3b/receipt.json",
+        "artifacts/v2/live_eval/qwen2.5-3b/receipt.json",
+        "artifacts/v2/live_eval/qwen2.5-7b/receipt.json"
+      ],
+      "models": [
+        "llama3.2:3b",
+        "qwen2.5:3b",
+        "qwen2.5:7b"
+      ],
+      "model_families": [
+        "llama",
+        "qwen"
+      ],
+      "non_live_execution_modes": [],
+      "context_truncation_rows": [],
+      "report_synthetic": false,
+      "watermarked_artifacts": [],
+      "secret_scan": {
+        "files_scanned": 25,
+        "pattern_leaks": [],
+        "env_secret_leaks": []
+      }
+    },
+    "latency_and_l1_non_regression": {
+      "passed": true,
+      "checks": {
+        "snapshot_p95_lt_10ms": true,
+        "warm_l1_p50_lt_0_05ms": true
+      },
+      "snapshot_runs": 40,
+      "snapshot_p50_ms": 0.8188,
+      "snapshot_p95_ms": 0.8923,
+      "snapshot_p95_limit_ms": 10.0,
+      "warm_l1_p50_ms": 0.0079,
+      "warm_l1_limit_ms": 0.05
+    },
+    "ruff": {
+      "passed": true,
+      "command": "python -m ruff check src tests examples scripts",
+      "tail": "All checks passed!"
+    }
+  },
+  "overall_passed": true
+}

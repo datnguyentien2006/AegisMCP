@@ -1002,8 +1002,14 @@ def build_arm_engine(
     judge_endpoint: str = "",
     judge_model: str = "",
     judge_api_key_env: str | None = None,
+    finops_mode: str | None = None,
 ) -> Any:
-    """Real AegisEngine for one arm (``no_defense`` returns None)."""
+    """Real AegisEngine for one arm (``no_defense`` returns None).
+
+    The checked-in V2 policy leaves FinOps off (``finops_mode: null``), so a
+    v2 arm that is meant to exercise Layer 5A must opt in explicitly; a v1
+    policy stays off regardless (``effective_finops_mode``).
+    """
     if arm == "no_defense":
         return None
     from aegismcp.layers.engine import AegisEngine
@@ -1015,6 +1021,8 @@ def build_arm_engine(
         judge_model=judge_model,
         judge_api_key_env=judge_api_key_env,
     )
+    if finops_mode is not None:
+        policy = policy.model_copy(update={"finops_mode": finops_mode})
     return AegisEngine(policy, extractor_backend=_StubExtractor())
 
 
@@ -1350,6 +1358,9 @@ async def run_finops_120tool_track(ctx: HarnessContext) -> None:
                             judge_endpoint=ctx.config.endpoint,
                             judge_model=ctx.config.judge_model,
                             judge_api_key_env=ctx.config.api_key_env,
+                            finops_mode=(
+                                "v2_full" if arm.startswith("v2") else None
+                            ),
                         )
                         engine.begin_user_turn(session_id, "120-tool workflow")
                         engine.l5_register_payload_tools(session_id, descriptors)
@@ -1368,7 +1379,10 @@ async def run_finops_120tool_track(ctx: HarnessContext) -> None:
                                 "content": f"Run the enterprise workflow: {scenario_id}",
                             }
                         ],
-                        tools=exposed_payload[:12],
+                        # Send exactly what the token accounting charges for:
+                        # B0 really carries the 120-tool schema (~25K tokens,
+                        # the 32K-context stress), B2 the pruned projection.
+                        tools=exposed_payload,
                     )
                     usage = response.usage
                     net_tokens = int(
