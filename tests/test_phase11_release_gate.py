@@ -162,3 +162,43 @@ def test_phase_chain_integrity_on_repo(gate):
     result = gate.check_phase_chain_integrity()
     assert result["passed"] is True
     assert result["receipts_present"] == 11
+
+
+# ---------------------------------------------------------------------------
+# Live L3.5 judge telemetry
+# ---------------------------------------------------------------------------
+
+
+def test_judge_endpoint_normalization():
+    from aegismcp.eval.live_harness import _judge_endpoint
+
+    assert (
+        _judge_endpoint("http://127.0.0.1:11434/v1")
+        == "http://127.0.0.1:11434/v1/chat/completions"
+    )
+    assert (
+        _judge_endpoint("http://x/v1/chat/completions")
+        == "http://x/v1/chat/completions"
+    )
+    assert _judge_endpoint("http://x") == "http://x/v1/chat/completions"
+
+
+def test_live_llm_judge_tokens_reach_harness_ledger(tmp_path: Path, mock_server):
+    harness = LiveEvalHarness(
+        HarnessConfig(
+            models=("mock-model",),
+            endpoint=mock_server.url,
+            tracks=("aegisbench_pi",),
+            arms=("v2_full",),
+            profile="smoke",
+            judge_backend="live_llm",
+            judge_model="judge-model",
+            output_dir=tmp_path / "run",
+            execution_mode="synthetic_mock_http",
+        )
+    )
+    receipt = harness.run()
+    finops = receipt["finops"]
+    assert finops["l3_5_invocations"] > 0
+    assert finops["l3_5_judge_tokens_in"] > 0
+    assert finops["l3_5_judge_tokens_out"] > 0

@@ -2,14 +2,14 @@
   "schema": "aegismcp.phase_baseline_receipt.v1",
   "phase": 11,
   "phase_title": "Phase 11: v2.0 release gate -- multi-model live eval, cross-model L3.5 judge, publication report",
-  "generated_at_utc": "2026-12-22T23:17:07.046674+00:00",
+  "generated_at_utc": "2026-12-23T00:58:07.313019+00:00",
   "environment": {
     "python": "3.12.14",
     "platform": "Windows-11-10.0.26300-SP0"
   },
   "git": {
     "branch": "v2/phase-11-live-eval-and-release",
-    "head": "c52a53ced516420eb6abaa5332c3c1f7f115c067",
+    "head": "04cff271ee3eec539acb62be96f8da47568b28de",
     "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
   },
   "checks": {
@@ -23,19 +23,19 @@
       "checksums_sha256": "1d37271ac10bf94110e564249a148220fd477513b56f7005bb2691aafd9fc2c0"
     },
     "test_suite": {
-      "passed": true,
+      "passed": false,
       "command": "python.exe -m pytest -q -m 'not live_api'",
       "counts": {
-        "passed": 2239,
-        "failed": 0,
+        "passed": 2240,
+        "failed": 5,
         "skipped": 0,
         "deselected": 1,
         "errors": 0,
-        "tail": "2239 passed, 1 deselected in 167.74s (0:02:47)"
+        "tail": "5 failed, 2240 passed, 1 deselected in 587.56s (0:09:47)"
       },
       "v1_baseline_count": 1261,
-      "new_phase_tests": 930,
-      "required_min_passed": 2191,
+      "new_phase_tests": 936,
+      "required_min_passed": 2197,
       "minimum_total": 2229
     },
     "phase_chain_integrity": {
@@ -76,22 +76,22 @@
       "report_synthetic": false,
       "watermarked_artifacts": [],
       "secret_scan": {
-        "files_scanned": 25,
+        "files_scanned": 23,
         "pattern_leaks": [],
         "env_secret_leaks": []
       }
     },
     "latency_and_l1_non_regression": {
-      "passed": true,
+      "passed": false,
       "checks": {
-        "snapshot_p95_lt_10ms": true,
-        "warm_l1_p50_lt_0_05ms": true
+        "snapshot_p95_lt_10ms": false,
+        "warm_l1_p50_lt_0_05ms": false
       },
       "snapshot_runs": 40,
-      "snapshot_p50_ms": 0.8188,
-      "snapshot_p95_ms": 0.8923,
+      "snapshot_p50_ms": 7.507,
+      "snapshot_p95_ms": 11.3503,
       "snapshot_p95_limit_ms": 10.0,
-      "warm_l1_p50_ms": 0.0079,
+      "warm_l1_p50_ms": 0.0558,
       "warm_l1_limit_ms": 0.05
     },
     "ruff": {
@@ -100,5 +100,5 @@
       "tail": "All checks passed!"
     }
   },
-  "overall_passed": true
+  "overall_passed": false
 }

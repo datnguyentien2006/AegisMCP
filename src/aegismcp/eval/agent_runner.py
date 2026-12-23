@@ -1104,9 +1104,11 @@ class BenchmarkRunner:
         policy: EnterprisePolicyConfig,
         *,
         extractor_backend: Any | None = None,
+        finops_ledger: Any | None = None,
     ) -> None:
         self.policy = policy
         self.extractor_backend = extractor_backend
+        self.finops_ledger = finops_ledger
 
     def _make_servers(
         self, scenario: BenchmarkScenario | str
@@ -1290,6 +1292,12 @@ class BenchmarkRunner:
             harness = build_defense_harness(
                 cid, self.policy, servers, extractor_backend=extractor_backend
             )
+            if (
+                self.finops_ledger is not None
+                and getattr(harness, "engine", None) is not None
+            ):
+                # Share the harness ledger so L3.5 judge counters reach the receipt.
+                harness.engine.finops_ledger = self.finops_ledger
             await harness.setup_session(session_id)
             supply_chain = self._is_supply_chain(scenario)
             if mode == "scripted":

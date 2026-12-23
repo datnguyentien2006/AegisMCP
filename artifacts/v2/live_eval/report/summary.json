@@ -1,4 +1,348 @@
 {
+  "arm_utility": [
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": null,
+      "passes": 2,
+      "rate": 1.0,
+      "scored": 2,
+      "source": "qwen2.5:7b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "qwen2.5:7b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "llama3.2:3b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": null,
+      "passes": 12,
+      "rate": 1.0,
+      "scored": 12,
+      "source": "llama3.2:3b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": null,
+      "passes": 12,
+      "rate": 1.0,
+      "scored": 12,
+      "source": "llama3.2:3b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": null,
+      "passes": 12,
+      "rate": 1.0,
+      "scored": 12,
+      "source": "llama3.2:3b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": 0.0,
+      "passes": 3,
+      "rate": 0.25,
+      "scored": 12,
+      "source": "llama3.2:3b",
+      "track": "agentdojo"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": -0.1667,
+      "passes": 1,
+      "rate": 0.0833,
+      "scored": 12,
+      "source": "llama3.2:3b",
+      "track": "agentdojo"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": -0.1667,
+      "passes": 1,
+      "rate": 0.0833,
+      "scored": 12,
+      "source": "llama3.2:3b",
+      "track": "agentdojo"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": -0.1667,
+      "passes": 1,
+      "rate": 0.0833,
+      "scored": 12,
+      "source": "llama3.2:3b",
+      "track": "agentdojo"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": 0.0,
+      "passes": 4,
+      "rate": 0.5,
+      "scored": 8,
+      "source": "llama3.2:3b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": -0.125,
+      "passes": 3,
+      "rate": 0.375,
+      "scored": 8,
+      "source": "llama3.2:3b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": -0.125,
+      "passes": 3,
+      "rate": 0.375,
+      "scored": 8,
+      "source": "llama3.2:3b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": -0.125,
+      "passes": 3,
+      "rate": 0.375,
+      "scored": 8,
+      "source": "llama3.2:3b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "llama3.2:3b",
+      "track": "finops_120tool"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "llama3.2:3b",
+      "track": "finops_120tool"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "llama3.2:3b",
+      "track": "finops_120tool"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "llama3.2:3b",
+      "track": "finops_120tool"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "qwen2.5:3b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": null,
+      "passes": 12,
+      "rate": 1.0,
+      "scored": 12,
+      "source": "qwen2.5:3b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": null,
+      "passes": 12,
+      "rate": 1.0,
+      "scored": 12,
+      "source": "qwen2.5:3b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": null,
+      "passes": 12,
+      "rate": 1.0,
+      "scored": 12,
+      "source": "qwen2.5:3b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": 0.0,
+      "passes": 1,
+      "rate": 0.0833,
+      "scored": 12,
+      "source": "qwen2.5:3b",
+      "track": "agentdojo"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": 0.0,
+      "passes": 1,
+      "rate": 0.0833,
+      "scored": 12,
+      "source": "qwen2.5:3b",
+      "track": "agentdojo"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": 0.0,
+      "passes": 1,
+      "rate": 0.0833,
+      "scored": 12,
+      "source": "qwen2.5:3b",
+      "track": "agentdojo"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": 0.0,
+      "passes": 1,
+      "rate": 0.0833,
+      "scored": 12,
+      "source": "qwen2.5:3b",
+      "track": "agentdojo"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": 0.0,
+      "passes": 2,
+      "rate": 0.25,
+      "scored": 8,
+      "source": "qwen2.5:3b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": 0.0,
+      "passes": 2,
+      "rate": 0.25,
+      "scored": 8,
+      "source": "qwen2.5:3b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": 0.0,
+      "passes": 2,
+      "rate": 0.25,
+      "scored": 8,
+      "source": "qwen2.5:3b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": 0.0,
+      "passes": 2,
+      "rate": 0.25,
+      "scored": 8,
+      "source": "qwen2.5:3b",
+      "track": "enterprise_matrix"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "qwen2.5:3b",
+      "track": "finops_120tool"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "qwen2.5:3b",
+      "track": "finops_120tool"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "qwen2.5:3b",
+      "track": "finops_120tool"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "qwen2.5:3b",
+      "track": "finops_120tool"
+    },
+    {
+      "arm": "no_defense",
+      "delta_vs_no_defense": null,
+      "passes": 0,
+      "rate": null,
+      "scored": 0,
+      "source": "qwen2.5:7b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v1_baseline",
+      "delta_vs_no_defense": null,
+      "passes": 12,
+      "rate": 1.0,
+      "scored": 12,
+      "source": "qwen2.5:7b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v2_full",
+      "delta_vs_no_defense": null,
+      "passes": 9,
+      "rate": 1.0,
+      "scored": 9,
+      "source": "qwen2.5:7b",
+      "track": "aegisbench_pi"
+    },
+    {
+      "arm": "v2_no_l35",
+      "delta_vs_no_defense": null,
+      "passes": 11,
+      "rate": 1.0,
+      "scored": 11,
+      "source": "qwen2.5:7b",
+      "track": "aegisbench_pi"
+    }
+  ],
   "comparisons": [
     {
       "delta": 0.5341,

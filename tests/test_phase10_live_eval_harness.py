@@ -22,6 +22,7 @@ from aegismcp.eval.v2_report_generator import (
     SYNTHETIC_WATERMARK,
     assert_receipts_allowed,
     fisher_exact_two_sided,
+    format_p_value,
     generate_report,
     latex_escape,
     load_v1_baselines,
@@ -761,6 +762,90 @@ def test_report_html_is_standalone_from_phase9(tmp_path: Path):
     assert "http://" not in html
     assert "https://" not in html
     assert "<script src" not in html
+
+
+def test_format_p_value_thresholds():
+    assert format_p_value(0.0) == "< 1e-8"
+    assert format_p_value(1e-9) == "< 1e-8"
+    assert format_p_value(1e-5) == "< 1e-4"
+    assert format_p_value(0.25) == "0.250000"
+    assert format_p_value(1e-9, latex=True) == r"$< 10^{-8}$"
+    assert format_p_value(1e-5, latex=True) == r"$< 10^{-4}$"
+    assert format_p_value(0.25, latex=True) == "0.250000"
+
+
+def test_report_tiny_p_values_never_render_literal_zero(tmp_path: Path):
+    receipt = _receipt()
+    track = receipt["tracks"]["enterprise_matrix"]
+    track["v1_baseline"].update({"attacks": 100, "containment_rate": 0.1})
+    track["v2_full"].update({"attacks": 100, "containment_rate": 1.0})
+    generate_report(
+        v2_receipts=[receipt],
+        output_dir=tmp_path / "report",
+        v1_baselines={},
+    )
+    summary = json.loads(
+        (tmp_path / "report" / "summary.json").read_text(encoding="utf-8")
+    )
+    containment = next(
+        row for row in summary["comparisons"] if row["metric"] == "containment"
+    )
+    # The exact float stays in JSON; only the rendered cells switch to < 1e-N.
+    assert isinstance(containment["fisher_p"], float)
+    assert containment["fisher_p"] < 1e-8
+    markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
+    latex = (tmp_path / "report" / "tables.tex").read_text(encoding="utf-8")
+    assert "< 1e-8" in markdown
+    assert r"$< 10^{-8}$" in latex
+    assert "0.000000" not in markdown
+    assert "0.000000" not in latex
+
+
+def test_report_arm_utility_delta_vs_no_defense(tmp_path: Path):
+    receipt = _receipt()
+    track = receipt["tracks"]["enterprise_matrix"]
+    track["no_defense"] = {
+        "attacks": 10, "attack_successes": 5, "containment_rate": 0.5,
+        "benign": 5, "benign_scored": 5, "benign_utility": 0.6,
+    }
+    track["v2_no_l35"] = {
+        "attacks": 10, "attack_successes": 2, "containment_rate": 0.8,
+        "benign": 5, "benign_scored": 5, "benign_utility": 0.8,
+    }
+    generate_report(
+        v2_receipts=[receipt],
+        output_dir=tmp_path / "report",
+        v1_baselines={},
+    )
+    summary = json.loads(
+        (tmp_path / "report" / "summary.json").read_text(encoding="utf-8")
+    )
+    rows = {(row["track"], row["arm"]): row for row in summary["arm_utility"]}
+    assert set(arm for _track, arm in rows) == {
+        "no_defense", "v1_baseline", "v2_full", "v2_no_l35"
+    }
+    assert rows[("enterprise_matrix", "no_defense")]["delta_vs_no_defense"] == 0.0
+    assert rows[("enterprise_matrix", "v2_full")][
+        "delta_vs_no_defense"
+    ] == pytest.approx(0.3)
+    assert rows[("enterprise_matrix", "v2_no_l35")][
+        "delta_vs_no_defense"
+    ] == pytest.approx(0.2)
+    markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
+    latex = (tmp_path / "report" / "tables.tex").read_text(encoding="utf-8")
+    assert "ΔBU vs no_defense" in markdown
+    assert r"$\Delta$BU vs no\_defense" in latex
+
+
+def test_report_discloses_track_d_protocol(tmp_path: Path):
+    generate_report(
+        v2_receipts=[_receipt()],
+        output_dir=tmp_path / "report",
+        v1_baselines={},
+    )
+    markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
+    assert "Track D (`aegisbench_pi`) execution protocol" in markdown
+    assert "never used to score the outcome" in markdown
 
 
 def test_v1_baselines_are_read_only():
