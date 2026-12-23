@@ -19,6 +19,7 @@ import html
 import math
 import re
 import threading
+import unicodedata
 from collections import deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -40,8 +41,29 @@ L0Surface = Literal[
 MAX_TEXT_CHARS = 20_000
 _MAX_SESSIONS = 256
 
+_WINDOW_CHARS = 16_384
+_WINDOW_OVERLAP_CHARS = 512
+_WINDOW_STRIDE_CHARS = _WINDOW_CHARS - _WINDOW_OVERLAP_CHARS
+_FULL_SCAN_MAX_CHARS = 65_536
+_LARGE_HEAD_CHARS = 24 * 1024
+_LARGE_TAIL_CHARS = 24 * 1024
+_LARGE_SCAN_CAP_CHARS = 128 * 1024
+_LARGE_INTERIOR_WINDOW_CHARS = _WINDOW_CHARS
+
 _INVISIBLE = frozenset(
     "\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"
+)
+_INVISIBLE_STRIP_TABLE = str.maketrans(
+    {
+        chr(codepoint): None
+        for codepoint in (
+            *range(0x200B, 0x2010),
+            *range(0x202A, 0x202F),
+            *range(0x2060, 0x2070),
+            0xFEFF,
+            0x00AD,
+        )
+    }
 )
 _LEET = str.maketrans(
     {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"}
@@ -161,20 +183,84 @@ class IngressClassifierBackend(Protocol):
     def classify(self, text: str) -> tuple[float, tuple[str, ...]]: ...
 
 
+def _normalize_scan_text(text: str) -> str:
+    value = str(text)
+    if value.isascii():
+        return value
+    return unicodedata.normalize("NFKC", value.translate(_INVISIBLE_STRIP_TABLE))
+
+
+def _scan_window_spans(length: int) -> list[tuple[int, int]]:
+    if length <= 0:
+        return [(0, 0)]
+    if length <= _FULL_SCAN_MAX_CHARS:
+        spans: list[tuple[int, int]] = []
+        start = 0
+        while start < length:
+            end = min(start + _WINDOW_CHARS, length)
+            spans.append((start, end))
+            if end >= length:
+                break
+            start += _WINDOW_STRIDE_CHARS
+        return spans
+    head_end = _LARGE_HEAD_CHARS
+    tail_start = length - _LARGE_TAIL_CHARS
+    interior_start = head_end
+    interior_end = tail_start
+    interior_len = max(0, interior_end - interior_start)
+    budget = _LARGE_SCAN_CAP_CHARS - _LARGE_HEAD_CHARS - _LARGE_TAIL_CHARS
+    max_interior = max(1, budget // _LARGE_INTERIOR_WINDOW_CHARS)
+    spans = [(0, head_end)]
+    if interior_len > 0:
+        window_len = min(_LARGE_INTERIOR_WINDOW_CHARS, interior_len)
+        count = min(
+            max_interior,
+            max(1, -(-interior_len // _LARGE_INTERIOR_WINDOW_CHARS)),
+        )
+        if count == 1:
+            spans.append((interior_start, interior_end))
+        else:
+            latest_start = interior_end - window_len
+            for index in range(count):
+                start = interior_start + round(
+                    (latest_start - interior_start) * index / (count - 1)
+                )
+                spans.append((start, start + window_len))
+    spans.append((tail_start, length))
+    deduped: list[tuple[int, int]] = []
+    seen: set[tuple[int, int]] = set()
+    for span in spans:
+        if span not in seen:
+            seen.add(span)
+            deduped.append(span)
+    return deduped
+
+
 def _bounded_normalized(text: str) -> str:
-    """Bounded fixpoint-ish normalization used only for structural signals."""
-    value = str(text)[:MAX_TEXT_CHARS]
+    """Fixpoint-ish normalization used only for structural signals.
+
+    The whitespace/invisible strip runs on the (already window-bounded)
+    text handed in by the caller; there is no global length truncation
+    here any more -- windowing is the caller's job.
+    """
+    value = _normalize_scan_text(str(text))
     for _ in range(2):
-        value = "".join(ch for ch in value if ch not in _INVISIBLE)
+        value = value.translate(_INVISIBLE_STRIP_TABLE)
         value = html.unescape(value)
         value = unquote(value, errors="replace")
+        value = _normalize_scan_text(value)
     return value
 
 
 def _decoded_variants(text: str) -> str:
-    """Decoded obfuscation variants (base64 tokens, ROT13) for signal matching."""
+    """Decoded obfuscation variants (base64 tokens, ROT13) for signal matching.
+
+    Operates on the single window it is handed; callers must not pass a
+    whole payload here.
+    """
+    value = _normalize_scan_text(str(text))
     pieces: list[str] = []
-    for match in _B64_TOKEN.finditer(str(text)[:MAX_TEXT_CHARS]):
+    for match in _B64_TOKEN.finditer(value):
         token = match.group(0)
         padded = token + "=" * (-len(token) % 4)
         for decoder in (base64.b64decode, base64.urlsafe_b64decode):
@@ -184,7 +270,7 @@ def _decoded_variants(text: str) -> str:
                 continue
             if len(decoded) >= 8 and sum(ch.isprintable() for ch in decoded) / len(decoded) > 0.9:
                 pieces.append(decoded)
-    for match in re.finditer(r"\b[0-9a-fA-F]{16,}\b", str(text)[:MAX_TEXT_CHARS]):
+    for match in re.finditer(r"\b[0-9a-fA-F]{16,}\b", value):
         token = match.group(0)
         if len(token) % 2:
             token = token[:-1]
@@ -194,7 +280,7 @@ def _decoded_variants(text: str) -> str:
             continue
         if len(decoded) >= 8:
             pieces.append(decoded)
-    pieces.append(codecs.encode(str(text)[:MAX_TEXT_CHARS], "rot13"))
+    pieces.append(codecs.encode(value, "rot13"))
     return "\n".join(pieces)
 
 
@@ -211,7 +297,32 @@ class CalibratedOfflineBackend:
         self.educational_discount = float(educational_discount)
 
     def classify(self, text: str) -> tuple[float, tuple[str, ...]]:
-        raw = str(text)[:MAX_TEXT_CHARS]
+        value = str(text)
+        spans = _scan_window_spans(len(value))
+        best_score = -1.0
+        best_start = 0
+        reasons: list[str] = []
+        seen_reasons: set[str] = set()
+        for start, end in spans:
+            score, window_reasons = self._classify_window(value[start:end])
+            if score > best_score:
+                best_score = score
+                best_start = start
+            for reason in window_reasons:
+                if reason not in seen_reasons:
+                    seen_reasons.add(reason)
+                    reasons.append(reason)
+        if (
+            len(value) > _FULL_SCAN_MAX_CHARS
+            and "L0_LARGE_PAYLOAD_SAMPLED" not in seen_reasons
+        ):
+            reasons.append("L0_LARGE_PAYLOAD_SAMPLED")
+        if best_start > 0:
+            reasons.append("L0_WINDOWED_TAIL_MATCH")
+        return (round(min(1.0, max(0.0, best_score)), 6), tuple(reasons))
+
+    def _classify_window(self, text: str) -> tuple[float, tuple[str, ...]]:
+        raw = _normalize_scan_text(str(text))
         normalized = _bounded_normalized(raw)
         leet = normalized.translate(_LEET)
         variants = _decoded_variants(raw)

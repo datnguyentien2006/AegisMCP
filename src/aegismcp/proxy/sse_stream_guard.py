@@ -68,6 +68,9 @@ class IncrementalSSEGuard:
         overlap_chars: int = _DEFAULT_OVERLAP,
         max_buffer_chars: int = _DEFAULT_MAX_BUFFER,
         block_notice: str = DEFAULT_BLOCK_NOTICE,
+        sanitize_text: Callable[[str], str] | None = None,
+        allow_sanitized_malformed_sse: bool = False,
+        fail_closed_on_malformed: bool = True,
     ) -> None:
         if format not in ("openai", "anthropic"):
             raise ValueError(f"unknown SSE format {format!r}")
@@ -78,6 +81,9 @@ class IncrementalSSEGuard:
         self.overlap_chars = int(overlap_chars)
         self.max_buffer_chars = int(max_buffer_chars)
         self.block_notice = block_notice
+        self.sanitize_text = sanitize_text
+        self.allow_sanitized_malformed_sse = bool(allow_sanitized_malformed_sse)
+        self.fail_closed_on_malformed = bool(fail_closed_on_malformed)
         self._raw_tail = ""
         self._pending = ""
         self._recent = ""
@@ -140,17 +146,75 @@ class IncrementalSSEGuard:
         try:
             obj = json.loads(data)
         except Exception:
-            return [raw_frame + "\n\n"]
+            return self._handle_malformed(raw_frame, data)
         if not isinstance(obj, dict):
-            return [raw_frame + "\n\n"]
+            return self._handle_malformed(raw_frame, data)
         if self.format == "openai":
-            return self._handle_openai(obj, raw_frame)
+            return self._handle_openai(obj, raw_frame, data)
         return self._handle_anthropic(obj, event_name, raw_frame)
 
-    def _handle_openai(self, obj: dict[str, Any], raw_frame: str) -> list[str]:
+    def _handle_malformed(
+        self, raw_frame: str, data: str, *, missing_choices: bool = False
+    ) -> list[str]:
+        """Fail-closed slow path for frames that cannot be parsed safely.
+
+        The raw frame is inspected before anything is released. Malformed
+        JSON and non-object JSON are never passed through under the
+        default (fail-closed) configuration; a missing-``choices`` object
+        is passed through only when the inspector clears its serialized
+        data text.
+        """
+        if not self.fail_closed_on_malformed:
+            return [raw_frame + "\n\n"]
+        try:
+            blocked, _reason = self.inspect_text(raw_frame)
+        except Exception:
+            blocked = True
+        if missing_choices:
+            if not blocked:
+                try:
+                    blocked, _reason = self.inspect_text(data)
+                except Exception:
+                    blocked = True
+            if not blocked:
+                return [raw_frame + "\n\n"]
+            return self._abort("L4_MALFORMED_SSE_BLOCKED")
+        if self.allow_sanitized_malformed_sse and self.sanitize_text is not None:
+            try:
+                sanitized = self.sanitize_text(data)
+            except Exception:
+                return self._abort("L4_MALFORMED_SSE_BLOCKED")
+            if not isinstance(sanitized, str):
+                sanitized = str(sanitized)
+            try:
+                still_blocked, _reason = self.inspect_text(sanitized)
+            except Exception:
+                still_blocked = True
+            if still_blocked:
+                return self._abort("L4_MALFORMED_SSE_BLOCKED")
+            self._reason = "L4_MALFORMED_SSE_SANITIZED"
+            frames = [self._text_frame(sanitized)]
+            self._emitted_chars += len(sanitized)
+            frames.append(
+                _event_frame(
+                    "warning",
+                    {
+                        "type": "warning",
+                        "reason_code": "L4_MALFORMED_SSE_SANITIZED",
+                    },
+                )
+            )
+            return frames
+        return self._abort("L4_MALFORMED_SSE_BLOCKED")
+
+    def _handle_openai(
+        self, obj: dict[str, Any], raw_frame: str, data: str = ""
+    ) -> list[str]:
         choices = obj.get("choices")
         if not isinstance(choices, list):
-            return [raw_frame + "\n\n"]
+            return self._handle_malformed(
+                raw_frame, data or _compact(obj), missing_choices=True
+            )
         frames: list[str] = []
         content_seen = False
         for choice in choices:

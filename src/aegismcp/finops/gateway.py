@@ -165,6 +165,11 @@ class _SessionFinOpsState:
     initialized: bool = False
     starter_admitted: bool = False
     initial_query: str | None = None
+    # L5A trusted-intent anchoring: set from the user turn text at
+    # begin_turn (never from model-supplied discovery arguments).
+    trusted_user_intent: str | None = None
+    context_tainted: bool = False
+    l5a_steering_suppressed_total: int = 0
     # Tools seen only in an LLM payload (never L1-verified): usable for that
     # payload's projection, never returned by the MCP discovery meta-tool.
     payload_only: set[tuple[str, str]] = field(default_factory=set)
@@ -278,9 +283,24 @@ class FinOpsGateway:
             for key, tool in sorted(state.registered.items())
             if key not in state.quarantined and key not in state.revoked
         ]
+        # Per-tool policy risk tiers for least-privilege discovery gating;
+        # any lookup failure falls back to the sceptical default tier.
+        risk_tiers: dict[tuple[str, str], str] = {}
+        get_tool_rule = getattr(self.policy, "get_tool_rule", None)
+        for tool in verified:
+            tier = "medium_external"
+            if callable(get_tool_rule):
+                try:
+                    rule = get_tool_rule(tool.server, tool.name)
+                    if rule is not None:
+                        tier = str(rule.effective_risk_tier)
+                except Exception:
+                    tier = "medium_external"
+            risk_tiers[tool.key] = tier
         index = ToolCatalogIndex(
             verified,
             cluster_boost=float(self.policy.finops.server_cluster_boost),
+            risk_tiers=risk_tiers,
         )
         previous_active: list[ToolDescriptor] = []
         discovery_calls = 0
@@ -383,11 +403,15 @@ class FinOpsGateway:
             for tool in reaccepted:
                 state.toolset.admit(tool)
 
-    def begin_turn(self, session_id: str, user_text: str) -> None:
+    def begin_turn(
+        self, session_id: str, user_text: str, *, context_tainted: bool = False
+    ) -> None:
         with self._lock:
             state = self._state(session_id)
             if user_text:
                 state.initial_query = user_text
+                state.trusted_user_intent = user_text
+            state.context_tainted = bool(context_tainted)
 
     def _ensure_initialized(self, state: _SessionFinOpsState) -> bool:
         """Initialize pinned-only, then append the first query's starter set.
@@ -562,13 +586,30 @@ class FinOpsGateway:
             before_calls = state.toolset.discovery_calls
             span = GatewayLatencySpan()
             with span.measure_layer("l5_ms"):
-                # Payload-only tools are never MCP-discoverable.
+                # Payload-only tools are never MCP-discoverable. Trusted
+                # intent/taint come from session state only: any such keys
+                # inside model-supplied arguments are deliberately ignored.
                 result: DiscoveryResult = state.toolset.discover_tools(
                     query,
                     server_filter=server_filter,
                     top_k=top_k,
                     exclude=sorted(state.payload_only),
+                    trusted_user_intent=state.trusted_user_intent,
+                    context_tainted=state.context_tainted,
+                    model_query=query,
                 )
+            try:
+                suppressed_delta = int(
+                    (result.metadata or {}).get(
+                        "L5A_DISCOVERY_STEERING_SUPPRESSED", 0
+                    )
+                    or 0
+                )
+            except (TypeError, ValueError):
+                suppressed_delta = 0
+            if suppressed_delta > 0:
+                state.l5a_steering_suppressed_total += suppressed_delta
+            steering_suppressed_total = state.l5a_steering_suppressed_total
             latency = span.to_turn_latency()
             self._record(
                 state,
@@ -589,6 +630,7 @@ class FinOpsGateway:
             "discovery_calls": result.discovery_calls,
             "max_discoveries": self.max_discoveries,
             "max_active_tools": self.max_active_tools,
+            "l5a_discovery_steering_suppressed": steering_suppressed_total,
         }
 
     def is_tool_active(self, session_id: str, server_id: str, tool_name: str) -> bool:
@@ -771,6 +813,11 @@ class FinOpsGateway:
         resource_keys: Sequence[str] = (),
         persistent_tag: Any = None,
         l0_fingerprint: str = "off",
+        policy_fingerprint: str | None = None,
+        principal_id: str = "",
+        tool_manifest_hash: str = "",
+        l2_vault_scope: str = "",
+        taint_context_digest: str = "",
     ) -> CacheLookup | None:
         state = self._l5b(self._state(session_id))
         if state is None:
@@ -784,6 +831,11 @@ class FinOpsGateway:
             persistent_tag=persistent_tag,
             resource_keys=resource_keys,
             l0_fingerprint=l0_fingerprint,
+            policy_fingerprint=policy_fingerprint,
+            principal_id=principal_id,
+            tool_manifest_hash=tool_manifest_hash,
+            l2_vault_scope=l2_vault_scope,
+            taint_context_digest=taint_context_digest,
         )
 
     def cache_store(
@@ -800,6 +852,11 @@ class FinOpsGateway:
         compartments: frozenset[str] = frozenset(),
         resource_keys: Sequence[str] = (),
         l0_fingerprint: str = "off",
+        policy_fingerprint: str | None = None,
+        principal_id: str = "",
+        tool_manifest_hash: str = "",
+        l2_vault_scope: str = "",
+        taint_context_digest: str = "",
     ) -> None:
         state = self._l5b(self._state(session_id))
         if state is None:
@@ -821,6 +878,11 @@ class FinOpsGateway:
             resource_keys=tuple(resource_keys),
             revision=revision,
             l0_fingerprint=l0_fingerprint,
+            policy_fingerprint=policy_fingerprint,
+            principal_id=principal_id,
+            tool_manifest_hash=tool_manifest_hash,
+            l2_vault_scope=l2_vault_scope,
+            taint_context_digest=taint_context_digest,
         )
 
     def note_resource_write(self, keys: Sequence[str]) -> None:
@@ -957,6 +1019,7 @@ class FinOpsGateway:
             "tools_total": len(state.registered),
             "tools_exposed": len(exposed),
             "discovery_calls": discovery_calls,
+            "l5a_discovery_steering_suppressed": state.l5a_steering_suppressed_total,
             "tool_schema_tokens_unpruned": unpruned_tokens,
             "tool_schema_tokens_pruned": pruned_tokens,
             "prefix_bytes_shared_ratio": (

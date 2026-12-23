@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import re
+import threading
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -286,6 +287,7 @@ class RedactingAuditSink:
         self._maxlen = maxlen
         self._lines: deque[str] = deque(maxlen=maxlen)
         self._lock = asyncio.Lock()
+        self._sync_lock = threading.Lock()
         self._key_manager = key_manager
         self._mac_key_explicit: bytes | None = (
             bytes(mac_key) if mac_key is not None else None
@@ -382,27 +384,41 @@ class RedactingAuditSink:
             return self._redact(obj)
         return obj
 
+    def _append_locked(self, obj: Mapping[str, Any]) -> str:
+        """Encode one redacted record, append it, and advance the chain.
+
+        Caller must hold ``self._sync_lock``; this is the single shared
+        seq/prev_hash/entry_hash encode+append path for both the async
+        and synchronous writers, preserving the on-disk byte contract.
+        """
+        seq = self._next_seq
+        prev_hash = self._prev_hash
+        entry_hash = _chain_entry_hash(self._get_mac_key(), seq, prev_hash, obj)
+        record = dict(obj)
+        record["seq"] = seq
+        record["prev_hash"] = prev_hash
+        record["entry_hash"] = entry_hash
+        line = json.dumps(record, default=str, ensure_ascii=False)
+        if self._path is not None:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with self._path.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        self._lines.append(line)
+        self._next_seq = seq + 1
+        self._prev_hash = entry_hash
+        return line
+
+    def write_sync(self, event: AuditEvent) -> None:
+        """Redact and record one audit event synchronously (thread-safe)."""
+        obj = self._redact_obj(event.model_dump(mode="python"))
+        with self._sync_lock:
+            self._append_locked(obj)
+
     async def write(self, event: AuditEvent) -> None:
         """Redact and record one audit event (in memory and, if set, file)."""
         obj = self._redact_obj(event.model_dump(mode="python"))
-        async with self._lock:
-            seq = self._next_seq
-            prev_hash = self._prev_hash
-            entry_hash = _chain_entry_hash(
-                self._get_mac_key(), seq, prev_hash, obj
-            )
-            record = dict(obj)
-            record["seq"] = seq
-            record["prev_hash"] = prev_hash
-            record["entry_hash"] = entry_hash
-            line = json.dumps(record, default=str, ensure_ascii=False)
-            if self._path is not None:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                with self._path.open("a", encoding="utf-8") as handle:
-                    handle.write(line + "\n")
-            self._lines.append(line)
-            self._next_seq = seq + 1
-            self._prev_hash = entry_hash
+        with self._sync_lock:
+            self._append_locked(obj)
 
     async def write_many(self, events: Iterable[AuditEvent]) -> None:
         """Write a sequence of audit events in order."""

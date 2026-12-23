@@ -106,6 +106,7 @@ class AegisEngine:
         taint_mode: str | None = None,
         key_manager: KeyManager | None = None,
         taint_store_path: Path | str | None = None,
+        audit_sink: Any | None = None,
     ) -> None:
         # Default from the policy so a v2 deployment cannot silently run the
         # v1 taint path (which would make Layer 3.5 inert).
@@ -145,6 +146,19 @@ class AegisEngine:
         self.egress_guard = EgressGuard(policy)
         self.stateful_egress = StatefulEgressGuard()
         self.audit_log_path = Path(audit_log_path) if audit_log_path is not None else None
+        # Unified audit path: engine events go through the hash-chained
+        # RedactingAuditSink. A pre-existing chain-less audit file now
+        # fails closed here with AuditChainError (intended migration).
+        if audit_sink is not None:
+            self.audit_sink = audit_sink
+        elif self.audit_log_path is not None:
+            from aegismcp.proxy.audit_sink import RedactingAuditSink
+
+            self.audit_sink = RedactingAuditSink(
+                self.audit_log_path, key_manager=self.key_manager
+            )
+        else:
+            self.audit_sink = None
         self._audit_events: list[AuditEvent] = []
         self._audit_lock = threading.Lock()
         # Per-session budgeted/once progressive leases (Phase 4.5 wiring).
@@ -224,7 +238,10 @@ class AegisEngine:
     def _record_locked(self, events: Any) -> None:
         for event in events:
             self._audit_events.append(event)
-            if self.audit_log_path is not None:
+            fn = getattr(getattr(self, "audit_sink", None), "write_sync", None)
+            if callable(fn):
+                fn(event)
+            elif self.audit_log_path is not None:
                 self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
                 with self.audit_log_path.open("a", encoding="utf-8") as handle:
                     handle.write(event.model_dump_json() + "\n")
@@ -2413,7 +2430,10 @@ class AegisEngine:
             persistent_taint_sources=tuple(
                 getattr(assessment, "persistent_taint_sources", ()) or ()
             ),
-            tier1_denied=False,
+            tier1_denied=(decision.action == DecisionAction.DENY),
+            invoke_clean_consequential=(
+                self._is_write_rule(rule) or risk_tier == "high_irreversible"
+            ),
         ):
             return None, None
         dag = self._taint_dag(session)
@@ -2474,6 +2494,23 @@ class AegisEngine:
             json.dumps(dict(args), sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
 
+    def _cache_policy_fingerprint(self) -> str | None:
+        value = getattr(self.policy, "policy_sha256", None)
+        return value if isinstance(value, str) and value else None
+
+    def _taint_context_digest(self, session: SessionSecurityState) -> str:
+        label = session.context_label
+        canonical = json.dumps(
+            {
+                "confidentiality": int(label.confidentiality),
+                "integrity": int(label.integrity),
+                "compartments": sorted(label.compartments),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
     def l5b_cache_lookup(
         self,
         session_id: str,
@@ -2499,6 +2536,8 @@ class AegisEngine:
             resource_keys=resource_keys,
             persistent_tag=(dag.persistent_tag if dag is not None else None),
             l0_fingerprint=self.l0_policy_fingerprint(),
+            policy_fingerprint=self._cache_policy_fingerprint(),
+            taint_context_digest=self._taint_context_digest(session),
         )
         if lookup is None:
             return None
@@ -2581,6 +2620,8 @@ class AegisEngine:
                 self._taint_targets(args, rule) if rule is not None else ()
             ),
             l0_fingerprint=self.l0_policy_fingerprint(),
+            policy_fingerprint=self._cache_policy_fingerprint(),
+            taint_context_digest=self._taint_context_digest(session),
         )
 
     def l5b_read_slice(

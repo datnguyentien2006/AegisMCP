@@ -68,7 +68,7 @@ def _as_compartments(values: frozenset[str] | str | None) -> frozenset[str]:
 
 
 class TaintPreservingReadCache:
-    """Bounded LRU cache keyed by session/server/tool/canonical-args hash.
+    """Bounded LRU cache keyed by session/server/tool/args hash + security context.
 
     ``stats()["evictions"]`` counts entries removed due to capacity, TTL
     expiry, persistent-taint, or resource-revision checks in ``lookup``.
@@ -110,13 +110,41 @@ class TaintPreservingReadCache:
         tool_name: str,
         canonical_args_hash: str,
         l0_fingerprint: str = "off",
+        policy_fingerprint: str = "none",
+        principal_id: str = "",
+        tool_manifest_hash: str = "",
+        l2_vault_scope: str = "",
+        taint_context_digest: str = "",
     ) -> str:
-        # The L0 policy fingerprint is part of the key: a value cached under a
-        # weaker ingress policy can never be served under a stricter one.
-        return (
+        # The L0 and enterprise-policy fingerprints are part of the key: a
+        # value cached under a weaker ingress/policy can never be served
+        # under a stricter one. Optional isolation dimensions are appended
+        # only when non-empty, keeping the single-dimension key shape stable.
+        key = (
             f"{session_id}|{server_id}|{tool_name}|{canonical_args_hash}|"
-            f"l0:{l0_fingerprint}"
+            f"l0:{l0_fingerprint}|pol:{policy_fingerprint}"
         )
+        if principal_id:
+            key += f"|prin:{principal_id}"
+        if tool_manifest_hash:
+            key += f"|tmh:{tool_manifest_hash}"
+        if l2_vault_scope:
+            key += f"|vault:{l2_vault_scope}"
+        if taint_context_digest:
+            key += f"|taint:{taint_context_digest}"
+        return key
+
+    def _resolve_policy_fingerprint(self, policy_fingerprint: str | None) -> str:
+        """Explicit fingerprint wins; else the current policy's SHA-256.
+
+        Resolved on every store/lookup against the *current* ``self._policy``
+        so swapping the policy object isolates previously cached entries
+        even when callers pass no explicit fingerprint.
+        """
+        if policy_fingerprint:
+            return str(policy_fingerprint)
+        current = getattr(self._policy, "policy_sha256", None)
+        return str(current) if current else "none"
 
     def _is_cacheable(self, server_id: str, tool_name: str) -> bool:
         # Fail closed on any missing/malformed policy surface.
@@ -163,6 +191,11 @@ class TaintPreservingReadCache:
         resource_keys: Sequence[str] = (),
         revision: int = 0,
         l0_fingerprint: str = "off",
+        policy_fingerprint: str | None = None,
+        principal_id: str = "",
+        tool_manifest_hash: str = "",
+        l2_vault_scope: str = "",
+        taint_context_digest: str = "",
     ) -> CacheEntry:
         """Store ``value`` under its origin label, evicting LRU entries.
 
@@ -171,7 +204,16 @@ class TaintPreservingReadCache:
         """
         entry = CacheEntry(
             key=self._make_key(
-                session_id, server_id, tool_name, canonical_args_hash, l0_fingerprint
+                session_id,
+                server_id,
+                tool_name,
+                canonical_args_hash,
+                l0_fingerprint,
+                self._resolve_policy_fingerprint(policy_fingerprint),
+                principal_id,
+                tool_manifest_hash,
+                l2_vault_scope,
+                taint_context_digest,
             ),
             value=value,
             origin_node_id=origin_node_id,
@@ -205,6 +247,11 @@ class TaintPreservingReadCache:
         persistent_tag: Callable[[str], Any] | None = None,
         resource_keys: Sequence[str] = (),
         l0_fingerprint: str = "off",
+        policy_fingerprint: str | None = None,
+        principal_id: str = "",
+        tool_manifest_hash: str = "",
+        l2_vault_scope: str = "",
+        taint_context_digest: str = "",
     ) -> CacheLookup:
         """Look up a cached read, applying TTL/taint/revision eviction.
 
@@ -212,7 +259,16 @@ class TaintPreservingReadCache:
         stored entry's keys and ``resource_keys`` (in that order).
         """
         key = self._make_key(
-            session_id, server_id, tool_name, canonical_args_hash, l0_fingerprint
+            session_id,
+            server_id,
+            tool_name,
+            canonical_args_hash,
+            l0_fingerprint,
+            self._resolve_policy_fingerprint(policy_fingerprint),
+            principal_id,
+            tool_manifest_hash,
+            l2_vault_scope,
+            taint_context_digest,
         )
         with self._lock:
             if not self._is_cacheable(server_id, tool_name):

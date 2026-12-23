@@ -1150,6 +1150,11 @@ class MCPBridge:
             events = list(getter(self.session_id) or [])
         except Exception:
             return
+        if getattr(engine, "audit_sink", None) is self.audit_sink:
+            # The engine already writes to this exact sink synchronously;
+            # flushing here would double-write every event.
+            self._audit_flushed[self.session_id] = len(events)
+            return
         start = self._audit_flushed.get(self.session_id, 0)
         written_count = start
         for event in events[start:]:
@@ -2003,12 +2008,35 @@ class MCPBridge:
         # the check itself errors.
         l5_active_fn = getattr(self.backend, "l5_is_tool_active", None)
         if callable(l5_active_fn):
+            l5_error: Exception | None = None
             try:
                 l5_active = await l5_active_fn(
                     self.session_id, self.server_id, tool_name
                 )
-            except Exception:
+            except Exception as exc:
+                l5_error = exc
                 l5_active = False
+            if l5_error is not None:
+                logger.warning(
+                    "L5_DEGRADED_FALLBACK server=%s error=%s",
+                    self.server_id,
+                    type(l5_error).__name__,
+                )
+                denial_hook = getattr(self.backend, "record_l5_tool_denied", None)
+                if callable(denial_hook):
+                    try:
+                        await denial_hook(self.session_id, self.server_id, tool_name)
+                    except Exception:
+                        pass
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_STATE_ERROR",
+                        "explanation": "tool exposure check failed",
+                        "triggered_invariants": ["L5_STATE_ERROR"],
+                    },
+                )
             if l5_active is False:
                 denial_hook = getattr(self.backend, "record_l5_tool_denied", None)
                 if callable(denial_hook):

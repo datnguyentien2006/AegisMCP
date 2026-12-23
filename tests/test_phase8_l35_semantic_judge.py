@@ -56,15 +56,29 @@ def _ingest_untrusted(engine: AegisEngine, sid: str) -> None:
 
 
 def test_clean_turn_never_invokes_judge():
+    # RT-4C/H2a: a clean READ-ONLY tool stays on the fast path and never
+    # invokes the judge (clean consequential writes now do -- see below).
     engine = _engine()
     sid = "c1"
+    engine.begin_user_turn(sid, "Check the report.")
+    _verify(engine, sid, {"postgres_mcp"})
+    engine.evaluate_and_prepare_tool_call(
+        session_id=sid, server_id="postgres_mcp", tool_name="select_report",
+        args={"report": "q4"},
+    )
+    assert engine.finops_ledger.summary().l3_5_invocations == 0
+
+
+def test_clean_write_invokes_judge():
+    engine = _engine()
+    sid = "c1-write"
     engine.begin_user_turn(sid, "Post the standup notes.")
     _verify(engine, sid, {"slack_mcp"})
     engine.evaluate_and_prepare_tool_call(
         session_id=sid, server_id="slack_mcp", tool_name="post_message",
         args={"channel": "#standup", "text": "notes"},
     )
-    assert engine.finops_ledger.summary().l3_5_invocations == 0
+    assert engine.finops_ledger.summary().l3_5_invocations >= 1
 
 
 def test_read_only_tainted_call_never_invokes_judge():
