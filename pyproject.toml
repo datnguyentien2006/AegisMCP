@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aegismcp"
-version = "0.1.0"
+version = "2.0.0"
 description = "Dual-Boundary Information Flow Control (IFC) & Capability Security Gateway for MCP-enabled LLM agents"
 requires-python = ">=3.11"
 readme = "README.md"
