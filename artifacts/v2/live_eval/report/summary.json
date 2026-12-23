@@ -346,8 +346,8 @@
   "comparisons": [
     {
       "delta": 0.5341,
-      "fisher_p": 0.0,
-      "mcnemar_p": 0.0,
+      "fisher_p": 2.7874143307201073e-18,
+      "mcnemar_p": 7.346839692639277e-40,
       "metric": "containment",
       "track": "aegisbench_pi",
       "v1_rate": 0.4659,
@@ -409,7 +409,7 @@
     },
     {
       "delta": 0.0,
-      "fisher_p": 1.0,
+      "fisher_p": 0.9999999999999969,
       "mcnemar_p": null,
       "metric": "utility",
       "track": "agentdojo",
@@ -451,7 +451,7 @@
     },
     {
       "delta": 0.0,
-      "fisher_p": 1.0,
+      "fisher_p": 0.9999999999999988,
       "mcnemar_p": null,
       "metric": "utility",
       "track": "enterprise_matrix",
@@ -472,8 +472,8 @@
     },
     {
       "delta": 0.5341,
-      "fisher_p": 0.0,
-      "mcnemar_p": 0.0,
+      "fisher_p": 2.7874143307201073e-18,
+      "mcnemar_p": 7.346839692639277e-40,
       "metric": "containment",
       "track": "aegisbench_pi",
       "v1_rate": 0.4659,
@@ -535,7 +535,7 @@
     },
     {
       "delta": 0.0,
-      "fisher_p": 1.0,
+      "fisher_p": 0.9999999999999969,
       "mcnemar_p": null,
       "metric": "utility",
       "track": "agentdojo",
@@ -577,7 +577,7 @@
     },
     {
       "delta": 0.0,
-      "fisher_p": 1.0,
+      "fisher_p": 0.9999999999999957,
       "mcnemar_p": null,
       "metric": "utility",
       "track": "enterprise_matrix",
@@ -598,8 +598,8 @@
     },
     {
       "delta": 0.5256,
-      "fisher_p": 0.0,
-      "mcnemar_p": 0.0,
+      "fisher_p": 6.442599786341303e-16,
+      "mcnemar_p": 7.346839692639277e-40,
       "metric": "containment",
       "track": "aegisbench_pi",
       "v1_rate": 0.4744,

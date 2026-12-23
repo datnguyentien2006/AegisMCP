@@ -229,8 +229,10 @@ class ComparisonRow:
             "v2_rate": round(self.v2_rate, 6),
             "wilson_v1": [round(x, 6) for x in self.wilson_v1],
             "wilson_v2": [round(x, 6) for x in self.wilson_v2],
-            "fisher_p": round(self.fisher_p, 8),
-            "mcnemar_p": None if self.mcnemar_p is None else round(self.mcnemar_p, 8),
+            "fisher_p": float(self.fisher_p),
+            "mcnemar_p": (
+                None if self.mcnemar_p is None else float(self.mcnemar_p)
+            ),
             "delta": round(self.delta, 6),
         }
 

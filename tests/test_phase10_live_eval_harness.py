@@ -792,7 +792,7 @@ def test_report_tiny_p_values_never_render_literal_zero(tmp_path: Path):
     )
     # The exact float stays in JSON; only the rendered cells switch to < 1e-N.
     assert isinstance(containment["fisher_p"], float)
-    assert containment["fisher_p"] < 1e-8
+    assert 0.0 < containment["fisher_p"] < 1e-8
     markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
     latex = (tmp_path / "report" / "tables.tex").read_text(encoding="utf-8")
     assert "< 1e-8" in markdown
