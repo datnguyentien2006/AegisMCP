@@ -7,8 +7,12 @@ security headers below; the bind address is refused unless it is loopback
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import json
+import re
+import secrets
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -26,6 +30,7 @@ __all__ = [
     "SECURITY_HEADERS",
     "create_dashboard_server",
     "is_loopback_host",
+    "redact_token_from_log_line",
     "serve_dashboard",
 ]
 
@@ -39,6 +44,22 @@ SECURITY_HEADERS: dict[str, str] = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
 }
+
+_SESSION_COOKIE_NAME = "aegis_dashboard_session"
+_UNAUTHORIZED_BODY = b"unauthorized\n"
+_TOKEN_LOG_RE = re.compile(r"(?i)(token=)[^&\s\"']+")
+
+
+def redact_token_from_log_line(line: str) -> str:
+    """Replace any ``token=...`` query value in a log line with a placeholder."""
+    return _TOKEN_LOG_RE.sub(r"\1[REDACTED]", str(line))
+
+
+def _token_matches(candidate: str | None, expected: str | None) -> bool:
+    if not candidate or not expected:
+        return False
+    return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
 
 SnapshotProvider = Callable[[], Mapping[str, Any]] | Mapping[str, Any]
 
@@ -87,7 +108,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def log_message(self, format: str, *args: Any) -> None:
-        """Keep the dashboard quiet: no request lines on stderr."""
+        """Write the request line with any query token value redacted."""
+        try:
+            line = format % args if args else format
+        except Exception:
+            line = format
+        sys.stderr.write(redact_token_from_log_line(str(line)) + "\n")
 
     def _send(
         self, status: int, body: bytes, content_type: str, extra: Mapping[str, str] | None = None
@@ -135,6 +161,58 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         allowed.add(str(self.server.server_address[0]).lower())
         return host in allowed
 
+    def _bearer_token(self) -> str | None:
+        header = str(self.headers.get("Authorization") or "")
+        parts = header.split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            return parts[1].strip()
+        return None
+
+    def _cookie_token(self) -> str | None:
+        raw = str(self.headers.get("Cookie") or "")
+        for part in raw.split(";"):
+            name, separator, value = part.partition("=")
+            if separator and name.strip() == _SESSION_COOKIE_NAME:
+                return value.strip()
+        return None
+
+    def _is_authenticated(self) -> bool:
+        expected = getattr(self.server, "auth_token", None)
+        if _token_matches(self._bearer_token(), expected):
+            return True
+        return _token_matches(self._cookie_token(), expected)
+
+    def _send_unauthorized(self) -> None:
+        self._send(401, _UNAUTHORIZED_BODY, "text/plain; charset=utf-8")
+
+    def _authorize(self) -> bool:
+        """True when the request may proceed; emits the 302 exchange or a 401."""
+        if not bool(getattr(self.server, "auth_enabled", True)):
+            return True
+        if self._is_authenticated():
+            return True
+        parsed = urlparse(self.path)
+        if parsed.path == "/":
+            token_values = parse_qs(parsed.query).get("token")
+            if token_values:
+                expected = getattr(self.server, "auth_token", None)
+                if _token_matches(token_values[0], expected):
+                    self._send(
+                        302,
+                        b"",
+                        "text/plain; charset=utf-8",
+                        {
+                            "Location": "/",
+                            "Set-Cookie": (
+                                f"{_SESSION_COOKIE_NAME}={expected}; HttpOnly; "
+                                "SameSite=Strict; Path=/"
+                            ),
+                        },
+                    )
+                    return False
+        self._send_unauthorized()
+        return False
+
     def _method_not_allowed(self) -> None:
         self._send_json(405, {"error": "method_not_allowed", "method": self.command})
 
@@ -154,6 +232,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         try:
             if not self._host_header_allowed():
                 self._send_json(403, {"error": "host_not_allowed"})
+                return
+            if not self._authorize():
                 return
             self._route()
         except (BrokenPipeError, ConnectionResetError):
@@ -235,6 +315,8 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         snapshot_provider: SnapshotProvider,
         *,
         allow_remote: bool = False,
+        auth_enabled: bool = True,
+        auth_token: str | None = None,
     ) -> None:
         host = str(address[0])
         probe_host = (
@@ -251,32 +333,50 @@ class DashboardHTTPServer(ThreadingHTTPServer):
             )
         self.snapshot_provider = snapshot_provider
         self.allow_remote = bool(allow_remote)
+        self.auth_enabled = bool(auth_enabled)
+        if self.auth_enabled:
+            self.auth_token = auth_token if auth_token else secrets.token_urlsafe(32)
+        else:
+            self.auth_token = auth_token or None
         super().__init__(address, DashboardRequestHandler)
 
 
 def create_dashboard_server(
     snapshot_provider: SnapshotProvider,
-    *,
     host: str = "127.0.0.1",
     port: int = 8765,
     allow_remote: bool = False,
+    *,
+    auth_enabled: bool = True,
+    auth_token: str | None = None,
 ) -> DashboardHTTPServer:
     """Build (but do not start) the dashboard server."""
     return DashboardHTTPServer(
-        (host, int(port)), snapshot_provider, allow_remote=allow_remote
+        (host, int(port)),
+        snapshot_provider,
+        allow_remote=allow_remote,
+        auth_enabled=auth_enabled,
+        auth_token=auth_token,
     )
 
 
 def serve_dashboard(
     snapshot_provider: SnapshotProvider,
-    *,
     host: str = "127.0.0.1",
     port: int = 8765,
     allow_remote: bool = False,
+    *,
+    auth_enabled: bool = True,
+    auth_token: str | None = None,
 ) -> None:
     """Bind and serve until interrupted (blocking)."""
     server = create_dashboard_server(
-        snapshot_provider, host=host, port=port, allow_remote=allow_remote
+        snapshot_provider,
+        host=host,
+        port=port,
+        allow_remote=allow_remote,
+        auth_enabled=auth_enabled,
+        auth_token=auth_token,
     )
     try:
         server.serve_forever()

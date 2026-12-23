@@ -2232,7 +2232,7 @@ def check_dashboard_security_and_redaction() -> dict:
         non_loopback_rejected = False
     except ValueError:
         non_loopback_rejected = True
-    server = create_dashboard_server(snapshot, host="127.0.0.1", port=0)
+    server = create_dashboard_server(snapshot, host="127.0.0.1", port=0, auth_enabled=False)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     routes = ("/", "/api/health", "/api/summary", "/api/finops", "/api/layers", "/api/events")

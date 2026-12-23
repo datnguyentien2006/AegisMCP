@@ -12,7 +12,9 @@ cross-server mentions.
 """
 
 import hashlib
+import hmac
 import json
+import logging
 import os
 import re
 import tempfile
@@ -26,12 +28,15 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from aegismcp.core.key_manager import KeyManager, default_key_manager
 from aegismcp.core.models import (
     AuditEvent,
     DecisionAction,
     SessionSecurityState,
     ToolManifestPin,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ManifestGuard",
@@ -137,64 +142,157 @@ def _pin_from_dict(
     )
 
 
+class PinStoreIntegrityError(ValueError):
+    """Raised when the on-disk pin store fails integrity checks."""
+
+
+_PIN_STORE_META_KEY = "__aegismcp_meta__"
+_PIN_STORE_SCHEMA_VERSION = 2
+
+
 class ManifestPinStore:
     """Persistent (or in-memory) store of tool manifest pins.
 
-    On-disk shape: {server_id: {tool_name: {description_sha256,
-    schema_sha256, combined_sha256, pinned_at}}} as JSON. Writes are
-    persisted atomically (tempfile in the same directory + os.replace)
-    under a thread lock. With path=None the store is in-memory only.
+    On-disk shape: ``{server_id: {tool_name: {description_sha256,
+    schema_sha256, combined_sha256, pinned_at}}}`` as JSON, plus one
+    reserved metadata entry ``"__aegismcp_meta__"`` carrying the
+    schema version and an HMAC-SHA256 MAC over the canonical JSON of
+    the pins mapping only (reserved key excluded). Writes are
+    persisted atomically (tempfile in the same directory + fsync +
+    os.replace) under a thread lock. With path=None the store is
+    in-memory only and no key material is touched. MAC verification
+    happens only on load/persist, never on cached lookups.
     """
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        key_manager: KeyManager | None = None,
+        mac_key: bytes | None = None,
+    ) -> None:
         self.path: Path | None = Path(path) if path is not None else None
+        self.key_manager = key_manager
+        self._mac_key_explicit: bytes | None = (
+            bytes(mac_key) if mac_key is not None else None
+        )
+        self._mac_key_resolved: bytes | None = None
         self._lock = threading.Lock()
         self._data: dict[str, dict[str, dict[str, Any]]] = {}
         if self.path is not None:
             self._load()
 
+    def _get_mac_key(self) -> bytes:
+        if self._mac_key_resolved is not None:
+            return self._mac_key_resolved
+        if self._mac_key_explicit is not None:
+            resolved = self._mac_key_explicit
+        elif self.key_manager is not None:
+            resolved = self.key_manager.derive_subkey("pin_store_mac")
+        else:
+            resolved = default_key_manager().derive_subkey("pin_store_mac")
+        self._mac_key_resolved = resolved
+        return resolved
+
+    @staticmethod
+    def _compute_mac(mac_key: bytes, pins: Mapping[str, Any]) -> str:
+        canonical = json.dumps(
+            dict(pins), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        return hmac.new(
+            mac_key, canonical.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+
     def _load(self) -> None:
         assert self.path is not None
         try:
-            text = self.path.read_text(encoding="utf-8")
+            raw_bytes = self.path.read_bytes()
         except FileNotFoundError:
             return
         except OSError as exc:
-            raise ValueError(
+            raise PinStoreIntegrityError(
                 f"manifest pin store unreadable: {self.path}"
+            ) from exc
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise PinStoreIntegrityError(
+                f"corrupt manifest pin store (invalid UTF-8): {self.path}"
             ) from exc
         try:
             raw = json.loads(text)
         except Exception as exc:
-            raise ValueError(
+            raise PinStoreIntegrityError(
                 f"corrupt manifest pin store (invalid JSON): {self.path}"
             ) from exc
         if not isinstance(raw, Mapping):
-            raise ValueError(
+            raise PinStoreIntegrityError(
                 f"corrupt manifest pin store (top level not an object): {self.path}"
             )
-        for server_id, tools in raw.items():
-            if not isinstance(server_id, str) or not isinstance(tools, Mapping):
-                raise ValueError(
+        if _PIN_STORE_META_KEY not in raw:
+            raise PinStoreIntegrityError(
+                f"corrupt manifest pin store (missing metadata): {self.path}"
+            )
+        meta = raw[_PIN_STORE_META_KEY]
+        if (
+            not isinstance(meta, Mapping)
+            or isinstance(meta.get("schema_version"), bool)
+            or meta.get("schema_version") != _PIN_STORE_SCHEMA_VERSION
+            or not isinstance(meta.get("mac_sha256"), str)
+        ):
+            raise PinStoreIntegrityError(
+                f"corrupt manifest pin store (bad metadata): {self.path}"
+            )
+        pins: dict[str, Any] = {
+            str(server_id): tools
+            for server_id, tools in raw.items()
+            if server_id != _PIN_STORE_META_KEY
+        }
+        for server_id, tools in pins.items():
+            if not isinstance(tools, Mapping):
+                raise PinStoreIntegrityError(
                     f"corrupt manifest pin store (bad server entry): {self.path}"
                 )
-            server_pins: dict[str, dict[str, Any]] = {}
             for tool_name, pin in tools.items():
                 if not isinstance(tool_name, str) or not isinstance(pin, Mapping):
-                    raise ValueError(
+                    raise PinStoreIntegrityError(
                         f"corrupt manifest pin store (bad tool entry): {self.path}"
                     )
                 if _pin_from_dict(server_id, tool_name, pin) is None:
-                    raise ValueError(
+                    raise PinStoreIntegrityError(
                         f"corrupt manifest pin store (bad pin shape): {self.path}"
                     )
-                server_pins[tool_name] = dict(pin)
+        try:
+            expected = self._compute_mac(self._get_mac_key(), pins)
+            mac_bytes = meta["mac_sha256"].encode("utf-8")
+        except (UnicodeEncodeError, TypeError, ValueError) as exc:
+            raise PinStoreIntegrityError(
+                f"corrupt manifest pin store (MAC malformed): {self.path}"
+            ) from exc
+        if not hmac.compare_digest(expected.encode("ascii"), mac_bytes):
+            raise PinStoreIntegrityError(
+                f"corrupt manifest pin store (MAC mismatch): {self.path}"
+            )
+        for server_id, tools in pins.items():
+            server_pins = {
+                tool_name: dict(pin) for tool_name, pin in tools.items()
+            }
             if server_pins:
                 self._data[server_id] = server_pins
 
     def _persist_locked(self) -> None:
         if self.path is None:
             return
+        pins = {
+            server_id: {tool_name: dict(pin) for tool_name, pin in tools.items()}
+            for server_id, tools in self._data.items()
+            if server_id != _PIN_STORE_META_KEY
+        }
+        payload: dict[str, Any] = dict(pins)
+        payload[_PIN_STORE_META_KEY] = {
+            "schema_version": _PIN_STORE_SCHEMA_VERSION,
+            "mac_sha256": self._compute_mac(self._get_mac_key(), pins),
+        }
         parent = self.path.parent
         parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(
@@ -202,7 +300,7 @@ class ManifestPinStore:
         )
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(self._data, fh, sort_keys=True)
+                json.dump(payload, fh, sort_keys=True)
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_name, self.path)
@@ -215,6 +313,8 @@ class ManifestPinStore:
 
     def get(self, server_id: str, tool_name: str) -> dict[str, Any] | None:
         """Return a copy of the stored pin dict for a tool, or None."""
+        if server_id == _PIN_STORE_META_KEY:
+            return None
         with self._lock:
             pin = self._data.get(server_id, {}).get(tool_name)
             return dict(pin) if pin is not None else None
@@ -223,6 +323,8 @@ class ManifestPinStore:
         self, server_id: str, tool_name: str, pin: Mapping[str, Any]
     ) -> None:
         """Store a pin dict for a tool, persisting to disk atomically."""
+        if server_id == _PIN_STORE_META_KEY:
+            raise ValueError("server_id is reserved for pin store metadata")
         with self._lock:
             self._data.setdefault(server_id, {})[tool_name] = dict(pin)
             self._persist_locked()
@@ -230,7 +332,11 @@ class ManifestPinStore:
     def servers(self) -> list[str]:
         """Return the server ids with at least one stored pin."""
         with self._lock:
-            return [sid for sid, tools in self._data.items() if tools]
+            return [
+                sid
+                for sid, tools in self._data.items()
+                if tools and sid != _PIN_STORE_META_KEY
+            ]
 
 
 def is_smuggled_codepoint(cp: int) -> bool:
@@ -1843,12 +1949,26 @@ class ManifestGuard:
         self,
         pin_store_path: str | Path | None = None,
         strict_heuristic_quarantine: bool = False,
+        key_manager: KeyManager | None = None,
     ) -> None:
         self.pin_store_path: Path | None = (
             Path(pin_store_path) if pin_store_path is not None else None
         )
         self.strict_heuristic_quarantine = bool(strict_heuristic_quarantine)
-        self.pin_store = ManifestPinStore(self.pin_store_path)
+        self.key_manager = key_manager
+        self._pin_store_tampered = False
+        try:
+            self.pin_store = ManifestPinStore(
+                self.pin_store_path, key_manager=key_manager
+            )
+        except PinStoreIntegrityError as exc:
+            self._pin_store_tampered = True
+            logger.critical(
+                "pin store integrity violation path=%s error=%s",
+                self.pin_store_path,
+                type(exc).__name__,
+            )
+            self.pin_store = ManifestPinStore(path=None, key_manager=key_manager)
         self._pin_store = self.pin_store
         # (server_id, canonical_manifest_sha256, strict_flag) ->
         # {tool_name: (accepted, reason_code|None, advisory_kind|None)}
@@ -2118,6 +2238,17 @@ class ManifestGuard:
         payload across the batch, then rug-pull/pinning. Accepted tools are
         returned in input order; rejected tools are never pinned.
         """
+        if getattr(self, "_pin_store_tampered", False):
+            event = self._event(
+                session,
+                event_type="pin_store_tampered",
+                reason_code="L1_PIN_STORE_TAMPERED",
+                decision=DecisionAction.DENY,
+                server_id=server_id,
+                tool_name=None,  # type: ignore[arg-type]
+                details={"path": str(self.pin_store_path)},
+            )
+            return [], [event]
         tool_list = list(tools)
         events: list[AuditEvent] = []
         candidates: list[int] = []

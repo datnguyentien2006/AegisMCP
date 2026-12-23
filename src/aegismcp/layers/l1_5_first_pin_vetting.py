@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Literal
 
+from aegismcp.core.key_manager import default_key_manager
+
 __all__ = [
     "Decision",
     "FirstPinVerdict",
@@ -746,11 +748,13 @@ class FirstPinVetting:
     def __init__(
         self,
         *,
-        hmac_key: bytes | str = b"aegis-l15",
+        hmac_key: bytes | str | None = None,
         allowed_duplicate_tools: Sequence[str] = (),
         shadowing_enforcement: str = "quarantine",
     ) -> None:
-        if isinstance(hmac_key, str):
+        if hmac_key is None:
+            key = default_key_manager().derive_subkey("l15_first_pin")
+        elif isinstance(hmac_key, str):
             key = hmac_key.encode("utf-8")
         elif isinstance(hmac_key, (bytes, bytearray)):
             key = bytes(hmac_key)
@@ -762,7 +766,7 @@ class FirstPinVetting:
         )
         self._shadowing_enforcement = str(shadowing_enforcement)
         material = (
-            b"aegis-l15-policy-v1\x00"
+            b"l15-policy-v1\x00"
             + len(key).to_bytes(4, "big")
             + key
             + b"\x00"

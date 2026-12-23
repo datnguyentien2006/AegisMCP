@@ -28,6 +28,7 @@ import copy
 import hashlib
 import inspect
 import json
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from http import HTTPStatus
@@ -48,6 +49,21 @@ from aegismcp.finops.gateway import READ_SLICE_TOOL_NAME
 from aegismcp.finops.tool_pruner import DISCOVER_TOOL_NAME, DISCOVER_TOOL_SCHEMA
 from aegismcp.layers.engine import AegisEngine
 from aegismcp.layers.manifest_guard import ToolSchemaDescriptor
+
+logger = logging.getLogger(__name__)
+
+
+def _get_quarantine_set(obj: Any) -> set[str]:
+    """Lazily fetched quarantine set (works on harness fakes lacking it)."""
+    quarantined = getattr(obj, "_quarantined_servers", None)
+    if quarantined is None:
+        quarantined = set()
+        try:
+            obj._quarantined_servers = quarantined
+        except Exception:
+            pass
+    return quarantined
+
 
 __all__ = [
     "ForwardFn",
@@ -733,11 +749,21 @@ class MCPBridge:
         self._pinned_tool_names: set[str] | None = None
         self._verified_servers: set[str] = set()
         self._invalidated_servers: set[str] = set()
+        self._quarantined_servers: set[str] = set()
         self._generation: int = 0
         self._audit_flushed: dict[str, int] = {}
 
+    def _quarantine_set(self) -> set[str]:
+        return _get_quarantine_set(self)
+
     def on_tools_list_changed(self, server_id: str) -> None:
-        """Invalidate verified state after list_changed notification (Wave 2)."""
+        """Invalidate verified state after list_changed notification (Wave 2).
+
+        If engine cache invalidation fails, the invalidation is kept,
+        the server is quarantined until a successful re-verification,
+        and a structured warning is emitted. The error never
+        propagates: the notification loop must stay alive.
+        """
         self._generation += 1
         self._verified_servers.discard(server_id)
         self._invalidated_servers.add(server_id)
@@ -748,8 +774,16 @@ class MCPBridge:
         if callable(invalidate):
             try:
                 invalidate(server_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                try:
+                    _get_quarantine_set(self).add(server_id)
+                except Exception:
+                    pass
+                logger.warning(
+                    "L1_LIST_CHANGED_REVERIFY_ERROR server=%s error=%s",
+                    server_id,
+                    type(exc).__name__,
+                )
 
     def _get_client_requester(self) -> Any | None:
         requester = getattr(self, "client_requester", None)
@@ -1662,6 +1696,10 @@ class MCPBridge:
             self._invalidated_servers.add(self.server_id)
             accepted = []
             l5_authoritative = False
+        if l5_authoritative:
+            # Successful re-verification clears any list_changed
+            # quarantine for this server.
+            _get_quarantine_set(self).discard(self.server_id)
         accepted_keys: list[tuple[str, str, str]] = []
         for tool in accepted or []:
             try:
@@ -1890,7 +1928,10 @@ class MCPBridge:
             }
 
         _gen_at_entry = self._generation
-        if self.server_id not in self._verified_servers:
+        if (
+            self.server_id not in self._verified_servers
+            or self.server_id in _get_quarantine_set(self)
+        ):
             # Wave 2: never execute a first/invalidated tools/call on an
             # unverified manifest - proactively fetch + verify tools/list.
             _prev_pinned = set(self._pinned_tool_names or set())
@@ -1912,6 +1953,15 @@ class MCPBridge:
                 # list_changed arrived mid-fetch: discard stale results.
                 self._pinned_tool_names = None
                 self._verified_servers.discard(self.server_id)
+            if self.server_id in _get_quarantine_set(self):
+                # Still quarantined: re-verification did not succeed.
+                refusal = {
+                    "blocked": True,
+                    "reason_code": "L1_TOOL_QUARANTINED",
+                    "explanation": "tool failed proactive manifest verification",
+                    "triggered_invariants": ["L1_TOOL_QUARANTINED"],
+                }
+                return _blocked_response(req_id, refusal)
             if self._pinned_tool_names is None:
                 # Fetch yielded no parseable verified catalog: fail closed
                 # rather than executing on an unverified manifest.

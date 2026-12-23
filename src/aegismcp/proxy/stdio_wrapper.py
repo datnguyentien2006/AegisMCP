@@ -17,6 +17,7 @@ import asyncio
 import inspect
 import itertools
 import json
+import logging
 import os
 import sys
 from collections import deque
@@ -24,6 +25,8 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from aegismcp.proxy.mcp_bridge import MCPBridge, PolicyBackend, SidecarHTTPBackend
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["MAX_JSONRPC_BYTES", "StdioMCPWrapper"]
 
@@ -387,15 +390,22 @@ class StdioMCPWrapper:
                             result = bridge_hook(self._server_id)
                             if inspect.isawaitable(result):
                                 await result
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.warning(
+                                "L1_LIST_CHANGED_REVERIFY_ERROR server=%s error=%s",
+                                self._server_id,
+                                type(exc).__name__,
+                            )
                 if self.notification_callback is not None:
                     try:
                         result = self.notification_callback(msg)
                         if inspect.isawaitable(result):
                             await result
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning(
+                            "NOTIFICATION_CALLBACK_ERROR error=%s",
+                            type(exc).__name__,
+                        )
                 else:
                     self._pending_notifications.append(msg)
                 # Never forward raw upstream notifications to the client:

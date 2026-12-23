@@ -2289,10 +2289,18 @@ def test_wave2_duplicate_tool_names_quarantined():
 
 
 def test_wave2_corrupt_pin_store_fails_closed(tmp_path):
+    # RT-4B: a corrupt/legacy-envelope pin store fails closed at the
+    # guard boundary -- the direct store raises, the guard constructs
+    # in tampered mode, and verification denies everything (H9a).
     bad = tmp_path / "pins.json"
-    bad.write_text("{not json", encoding="utf-8")
-    with pytest.raises(ValueError):
-        ManifestGuard(pin_store_path=str(bad))
-    bad.write_text('{"srv": {"tool": {"bogus": 1}}}', encoding="utf-8")
-    with pytest.raises(ValueError):
-        ManifestGuard(pin_store_path=str(bad))
+    for contents in ("{not json", '{"srv": {"tool": {"bogus": 1}}}'):
+        bad.write_text(contents, encoding="utf-8")
+        with pytest.raises(ValueError):
+            ManifestPinStore(str(bad))
+        guard = ManifestGuard(pin_store_path=str(bad))
+        assert guard._pin_store_tampered is True
+        accepted, events = guard.verify_and_pin_tools(
+            make_session(), "devops_mcp", [make_tool()]
+        )
+        assert accepted == []
+        assert events_with_reason(events, "L1_PIN_STORE_TAMPERED")

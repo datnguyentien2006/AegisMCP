@@ -33,15 +33,17 @@ import json
 import math
 import os
 import re
-import secrets
+import tempfile
 import threading
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote
 
+from aegismcp.core.key_manager import KeyManager, default_key_manager
 from aegismcp.core.models import Confidentiality, Integrity
 
 EdgeKind = Literal[
@@ -359,7 +361,11 @@ class EntityFingerprinter:
     """Keyed-HMAC extractor: raw entities never leave this object."""
 
     def __init__(self, hmac_key: bytes | None = None) -> None:
-        self._key = hmac_key if hmac_key is not None else secrets.token_bytes(32)
+        self._key = (
+            bytes(hmac_key)
+            if hmac_key is not None
+            else default_key_manager().derive_subkey("entity_fingerprint")
+        )
 
     def fingerprint(self, entity: str) -> str:
         digest = hmac.new(self._key, entity.encode("utf-8"), hashlib.sha256)
@@ -407,17 +413,63 @@ class EntityFingerprinter:
 # --------------------------------------------------------------------------
 
 
+class TaintStoreIntegrityError(RuntimeError):
+    """Raised when the on-disk provenance store fails integrity checks."""
+
+
 class PersistentProvenanceStore:
-    """P_res: canonical resource key -> label memory (no raw content)."""
+    """P_res: canonical resource key -> label memory (no raw content).
+
+    On-disk envelope (schema_version 2)::
+
+        {"schema_version": 2, "updated_at": "<ISO UTC>",
+         "entries": {canonical_key: tag_dict}, "mac_sha256": "<hex>"}
+
+    The MAC is HMAC-SHA256 over the canonical JSON of the envelope
+    without ``mac_sha256``. Loading is fail-closed: any parse, shape,
+    or MAC failure raises :class:`TaintStoreIntegrityError` rather
+    than silently dropping provenance.
+    """
 
     SCHEMA = "aegismcp.persistent_provenance.v1"
+    SCHEMA_VERSION = 2
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        key_manager: KeyManager | None = None,
+        mac_key: bytes | None = None,
+    ) -> None:
         self.path: Path | None = Path(path) if path is not None else None
+        self.key_manager = key_manager
+        self._mac_key_explicit: bytes | None = (
+            bytes(mac_key) if mac_key is not None else None
+        )
+        self._mac_key_resolved: bytes | None = None
         self._entries: dict[str, PersistentResourceTag] = {}
         self._lock = threading.Lock()
-        if self.path is not None and self.path.exists():
+        if self.path is not None:
             self.load()
+
+    def _get_mac_key(self) -> bytes:
+        if self._mac_key_resolved is not None:
+            return self._mac_key_resolved
+        if self._mac_key_explicit is not None:
+            resolved = self._mac_key_explicit
+        elif self.key_manager is not None:
+            resolved = self.key_manager.derive_subkey("taint_store_mac")
+        else:
+            resolved = default_key_manager().derive_subkey("taint_store_mac")
+        self._mac_key_resolved = resolved
+        return resolved
+
+    @staticmethod
+    def _compute_mac(mac_key: bytes, payload: Mapping[str, Any]) -> str:
+        canonical = json.dumps(
+            dict(payload), sort_keys=True, separators=(",", ":")
+        )
+        return hmac.new(mac_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
     def tag(
         self,
@@ -465,38 +517,135 @@ class PersistentProvenanceStore:
             return dict(sorted(self._entries.items()))
 
     def save(self) -> None:
-        """Atomic POSIX-path JSON write (tmp file + ``os.replace``)."""
+        """Atomically write the MAC'd envelope (temp file + fsync + replace)."""
         if self.path is None:
             return
-        payload = {
-            "schema": self.SCHEMA,
-            "resources": {
-                key: tag.to_dict() for key, tag in self.entries().items()
-            },
+        updated_at = datetime.now(timezone.utc).isoformat()
+        entries = {key: tag.to_dict() for key, tag in self.entries().items()}
+        body = {
+            "schema_version": self.SCHEMA_VERSION,
+            "updated_at": updated_at,
+            "entries": entries,
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(
-            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        envelope = dict(body)
+        envelope["mac_sha256"] = self._compute_mac(self._get_mac_key(), body)
+        text = json.dumps(envelope, indent=2, sort_keys=True) + "\n"
+        parent = self.path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(parent), prefix=self.path.name + ".", suffix=".tmp"
         )
-        os.replace(tmp, self.path)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+    @staticmethod
+    def _validate_tag(key: Any, value: Any) -> PersistentResourceTag:
+        if not isinstance(key, str) or not isinstance(value, dict):
+            raise TaintStoreIntegrityError("malformed taint store entry")
+        confidentiality = value.get("confidentiality")
+        integrity = value.get("integrity")
+        compartments = value.get("compartments")
+        write_count = value.get("write_count")
+        if (
+            not isinstance(value.get("canonical_resource_key"), str)
+            or value.get("canonical_resource_key") != key
+            or not isinstance(value.get("source_node_id"), str)
+            or isinstance(confidentiality, bool)
+            or not isinstance(confidentiality, int)
+            or isinstance(integrity, bool)
+            or not isinstance(integrity, int)
+            or not isinstance(compartments, list)
+            or not all(isinstance(item, str) for item in compartments)
+            or not isinstance(value.get("written_in_task_id", ""), str)
+            or isinstance(write_count, bool)
+            or not isinstance(write_count, int)
+            or write_count < 1
+        ):
+            raise TaintStoreIntegrityError("malformed taint store tag")
+        try:
+            Confidentiality(confidentiality)
+            Integrity(integrity)
+        except ValueError as exc:
+            raise TaintStoreIntegrityError(
+                "malformed taint store tag label"
+            ) from exc
+        return PersistentResourceTag.from_dict(value)
 
     def load(self) -> None:
-        if self.path is None or not self.path.exists():
+        """Load the store, failing closed on any integrity problem."""
+        if self.path is None:
+            return
+        if not os.path.lexists(self.path):
+            with self._lock:
+                self._entries = {}
             return
         try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        resources = payload.get("resources") if isinstance(payload, dict) else None
-        if not isinstance(resources, dict):
-            return
+            raw = self.path.read_bytes()
+        except OSError as exc:
+            raise TaintStoreIntegrityError(
+                f"taint store unreadable: {self.path}"
+            ) from exc
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise TaintStoreIntegrityError(
+                f"taint store is not valid UTF-8: {self.path}"
+            ) from exc
+        try:
+            payload = json.loads(text)
+        except ValueError as exc:
+            raise TaintStoreIntegrityError(
+                f"taint store is not valid JSON: {self.path}"
+            ) from exc
+        if not isinstance(payload, dict):
+            raise TaintStoreIntegrityError(
+                f"taint store top level is not an object: {self.path}"
+            )
+        schema_version = payload.get("schema_version")
+        updated_at = payload.get("updated_at")
+        entries = payload.get("entries")
+        mac_sha256 = payload.get("mac_sha256")
+        if (
+            isinstance(schema_version, bool)
+            or schema_version != self.SCHEMA_VERSION
+            or not isinstance(updated_at, str)
+            or not isinstance(entries, dict)
+            or not isinstance(mac_sha256, str)
+        ):
+            raise TaintStoreIntegrityError(
+                f"taint store envelope is malformed: {self.path}"
+            )
+        body = {
+            "schema_version": schema_version,
+            "updated_at": updated_at,
+            "entries": entries,
+        }
+        try:
+            expected = self._compute_mac(self._get_mac_key(), body)
+            mac_bytes = mac_sha256.encode("utf-8")
+        except (UnicodeEncodeError, TypeError, ValueError) as exc:
+            raise TaintStoreIntegrityError(
+                f"taint store MAC is malformed: {self.path}"
+            ) from exc
+        if not hmac.compare_digest(expected.encode("ascii"), mac_bytes):
+            raise TaintStoreIntegrityError(
+                f"taint store MAC mismatch: {self.path}"
+            )
+        validated = {
+            key: self._validate_tag(key, value) for key, value in entries.items()
+        }
         with self._lock:
-            self._entries = {
-                str(key): PersistentResourceTag.from_dict(value)
-                for key, value in resources.items()
-                if isinstance(value, dict)
-            }
+            self._entries = validated
 
 
 # --------------------------------------------------------------------------

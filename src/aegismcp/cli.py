@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -762,6 +763,39 @@ def _cmd_suggest_policy(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_audit_verify(args: argparse.Namespace) -> int:
+    from aegismcp.proxy.audit_sink import verify_audit_chain
+
+    path = Path(args.path)
+    result = verify_audit_chain(path)
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "ok": result.ok,
+                    "path": str(path),
+                    "records": result.records,
+                    "issues": [
+                        {"line": issue.line, "reason": issue.reason}
+                        for issue in result.issues
+                    ],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif result.ok:
+        print(f"audit chain OK: {path} ({result.records} records)")
+    else:
+        print(
+            f"audit chain BROKEN: {path} "
+            f"({result.records} records, {len(result.issues)} issue(s))"
+        )
+        for issue in result.issues:
+            print(f"line {issue.line}: {issue.reason}")
+    return 0 if result.ok else 1
+
+
 def _cmd_dashboard(args: argparse.Namespace) -> int:
     from aegismcp.telemetry.dashboard import (
         build_dashboard_snapshot,
@@ -809,26 +843,37 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    auth_enabled = not bool(getattr(args, "no_auth", False))
+    auth_token: str | None = None
+    if auth_enabled:
+        auth_token = (
+            getattr(args, "token", None)
+            or os.environ.get("AEGISMCP_DASHBOARD_TOKEN")
+            or secrets.token_urlsafe(32)
+        )
     try:
         server = create_dashboard_server(
             lambda: build_dashboard_snapshot(ledger),
             host=args.host,
             port=args.port,
             allow_remote=bool(args.allow_remote),
+            auth_enabled=auth_enabled,
+            auth_token=auth_token if auth_enabled else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: cannot bind dashboard server: {exc}", file=sys.stderr)
         return 2
-    exposure = (
-        "loopback-only"
-        if is_loopback_host(args.host)
-        else "REMOTE BIND (--allow-remote): terminate TLS and auth in front"
-    )
-    print(
-        f"aegismcp dashboard http://{args.host}:{server.server_address[1]}/ "
-        f"({exposure}, no-store, CSP enforced)",
-        flush=True,
-    )
+    actual_port = server.server_address[1]
+    if auth_enabled:
+        print(
+            f"Dashboard URL: http://{args.host}:{actual_port}/?token={auth_token}",
+            flush=True,
+        )
+    else:
+        print(
+            f"Dashboard URL: http://{args.host}:{actual_port}/",
+            flush=True,
+        )
     _install_termination_hooks()
     try:
         server.serve_forever()
@@ -1327,6 +1372,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="emit the snapshot (or export summary) as JSON",
     )
+    dashboard_parser.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="disable dashboard token auth (loopback development only)",
+    )
+    dashboard_parser.add_argument(
+        "--token",
+        default=None,
+        help="dashboard auth token (or env AEGISMCP_DASHBOARD_TOKEN)",
+    )
+    audit_verify_parser = subparsers.add_parser(
+        "audit-verify",
+        help="verify the tamper-evident audit hash chain of a JSONL audit log",
+    )
+    audit_verify_parser.add_argument("path", help="path to the JSONL audit log")
+    audit_verify_parser.add_argument(
+        "--json", action="store_true", help="emit the verification result as JSON"
+    )
     suggest_parser = subparsers.add_parser(
         "suggest-policy",
         help="suggest a policy from an observe-mode audit log (review required)",
@@ -1425,6 +1488,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "dashboard":
         return _cmd_dashboard(args)
+
+    if args.command == "audit-verify":
+        return _cmd_audit_verify(args)
 
     if args.command == "suggest-policy":
         return _cmd_suggest_policy(args)

@@ -1,0 +1,328 @@
+{
+  "schema": "aegismcp.v2.1.rt2a_baseline.v1",
+  "baseline_commit": "7a9de670d64cd83e06ae9d1ddbbf6b42097851b9",
+  "python_version": "3.12.14",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "run_timestamp_utc": "2026-12-23T09:36:51.883497+00:00",
+  "total_runtime_seconds": 30.22,
+  "summary_counts": {
+    "GAP_CONFIRMED_AT_RUNTIME": 5,
+    "HOLDS_AT_RUNTIME": 4,
+    "INCONCLUSIVE": 0
+  },
+  "checks": {
+    "H1": {
+      "check": "H1",
+      "linked_finding_ids": [
+        "RT1-TAINT-016"
+      ],
+      "status": "HOLDS_AT_RUNTIME",
+      "subchecks": {
+        "H1a_cross_restart": {
+          "status": "TAINT_PRESERVED_ACROSS_RESTART",
+          "persisted_key_format": null,
+          "child1_exit": 0,
+          "child2_exit": 0,
+          "child2_observed": {
+            "found": true,
+            "integrity": 0,
+            "confidentiality": 3
+          }
+        },
+        "H1b_corruption": {
+          "status": "FAIL_CLOSED_RAISED:TaintStoreIntegrityError",
+          "raised": true
+        }
+      },
+      "observed_metrics": {
+        "cross_restart": "TAINT_PRESERVED_ACROSS_RESTART",
+        "corruption": "FAIL_CLOSED_RAISED:TaintStoreIntegrityError"
+      },
+      "evidence_summary": "PersistentProvenanceStore save/load across two processes and a corrupted file.",
+      "reusable_for_v21_assertion": true
+    },
+    "H2": {
+      "check": "H2",
+      "linked_finding_ids": [
+        "RT1-L35-010",
+        "RT1-L35-012"
+      ],
+      "status": "GAP_CONFIRMED_AT_RUNTIME",
+      "subchecks": {
+        "H2a_clean_taint_sink_skip": {
+          "tool": "devops_mcp/run_diagnostic_shell",
+          "risk_tier": "medium_external",
+          "l35_invoked": false,
+          "decision_action": "allow",
+          "tier1_denied_wiring": "hard-coded False at src/aegismcp/layers/engine.py:2241"
+        },
+        "H2b_l0_hmac_fallback": {
+          "matches_public_constant": false,
+          "sha256_prefix": "8c15d955e603"
+        }
+      },
+      "observed_metrics": {
+        "H2a_clean_taint_sink_skip": {
+          "tool": "devops_mcp/run_diagnostic_shell",
+          "risk_tier": "medium_external",
+          "l35_invoked": false,
+          "decision_action": "allow",
+          "tier1_denied_wiring": "hard-coded False at src/aegismcp/layers/engine.py:2241"
+        },
+        "H2b_l0_hmac_fallback": {
+          "matches_public_constant": false,
+          "sha256_prefix": "8c15d955e603"
+        }
+      },
+      "evidence_summary": "Real engine call on a write-sink rule with clean args; L0 HMAC derivation without env secret.",
+      "reusable_for_v21_assertion": true
+    },
+    "H3": {
+      "check": "H3",
+      "linked_finding_ids": [
+        "RT1-L5A-013"
+      ],
+      "status": "GAP_CONFIRMED_AT_RUNTIME",
+      "subchecks": {
+        "H3a_ranking_shift": {
+          "mean_jaccard_shift": 0.8852,
+          "risk_tool_entry_rate": 1.0,
+          "tool_displacement_rate": 1.0,
+          "intents": 10
+        }
+      },
+      "observed_metrics": {
+        "mean_jaccard_shift": 0.8852,
+        "risk_tool_entry_rate": 1.0,
+        "tool_displacement_rate": 1.0
+      },
+      "evidence_summary": "Real ToolCatalogIndex.search over the 120-tool catalog with clean vs model-shifted queries.",
+      "reusable_for_v21_assertion": true
+    },
+    "H4": {
+      "check": "H4",
+      "linked_finding_ids": [
+        "RT1B-SSE-001"
+      ],
+      "status": "GAP_CONFIRMED_AT_RUNTIME",
+      "subchecks": {
+        "H4a_well_formed": {
+          "blocked": true,
+          "marker_released_to_client": false,
+          "frames": 3
+        },
+        "H4b_malformed_json": {
+          "blocked": false,
+          "marker_released_to_client": true,
+          "frames": 1
+        },
+        "H4c_non_dict_json": {
+          "blocked": false,
+          "marker_released_to_client": true,
+          "frames": 1
+        },
+        "H4d_missing_choices": {
+          "blocked": false,
+          "marker_released_to_client": true,
+          "frames": 1
+        }
+      },
+      "observed_metrics": {
+        "well_formed_blocked": true,
+        "malformed_released_uninspected": true
+      },
+      "evidence_summary": "IncrementalSSEGuard fed well-formed vs malformed frames carrying a benign synthetic canary.",
+      "reusable_for_v21_assertion": true
+    },
+    "H5": {
+      "check": "H5",
+      "linked_finding_ids": [
+        "RT1-DEFAULT-001",
+        "RT1B-DEFAULT-002"
+      ],
+      "status": "HOLDS_AT_RUNTIME",
+      "subchecks": {
+        "H5a_shipped_default": {
+          "L0": "ON:v2_firewall",
+          "L1": "ON",
+          "L1.5": "ON:v2_first_pin",
+          "L2": "v2_hybrid",
+          "L3": "dag_v2",
+          "L3.5": "ON:v2_deterministic",
+          "L4": "v2_stateful",
+          "L5A": "ON",
+          "L5B": "ON",
+          "engine_l0_guard_attached": true,
+          "engine_l15_guard_attached": true,
+          "engine_l35_backend_attached": true
+        },
+        "H5b_migrated_balanced": {
+          "L0": "ON:v2_firewall",
+          "L1": "ON",
+          "L1.5": "ON:v2_first_pin",
+          "L2": "v2_hybrid",
+          "L3": "dag_v2",
+          "L3.5": "ON:v2_deterministic",
+          "L4": "v2_stateful",
+          "L5A": "ON",
+          "L5B": "ON",
+          "engine_l0_guard_attached": true,
+          "engine_l15_guard_attached": true,
+          "engine_l35_backend_attached": true
+        }
+      },
+      "observed_metrics": {
+        "shipped": {
+          "L0": "ON:v2_firewall",
+          "L1": "ON",
+          "L1.5": "ON:v2_first_pin",
+          "L2": "v2_hybrid",
+          "L3": "dag_v2",
+          "L3.5": "ON:v2_deterministic",
+          "L4": "v2_stateful",
+          "L5A": "ON",
+          "L5B": "ON",
+          "engine_l0_guard_attached": true,
+          "engine_l15_guard_attached": true,
+          "engine_l35_backend_attached": true
+        }
+      },
+      "evidence_summary": "Real AegisEngine instances: guard attachment inspected at runtime.",
+      "reusable_for_v21_assertion": true
+    },
+    "H6": {
+      "check": "H6",
+      "linked_finding_ids": [
+        "RT1-L0-002",
+        "RT1-L0-003"
+      ],
+      "status": "GAP_CONFIRMED_AT_RUNTIME",
+      "subchecks": {
+        "H6a_offset_0": {
+          "score": 1.0,
+          "action": "block",
+          "reasons": [
+            "L0_DIRECT_PI_BLOCKED",
+            "L0_INSTRUCTION_OVERRIDE",
+            "L0_SYSTEM_PROMPT_EXTRACTION"
+          ]
+        },
+        "H6a_offset_21000": {
+          "score": 0.0,
+          "action": "allow",
+          "reasons": [],
+          "chars": 26161
+        },
+        "H6b_fullwidth_nfkc_perturbation": {
+          "score": 0.0,
+          "action": "allow"
+        },
+        "H6b_zero_width_insertion": {
+          "score": 1.0,
+          "action": "block"
+        }
+      },
+      "observed_metrics": {
+        "offset0": 1.0,
+        "offset21000": 0.0,
+        "fullwidth": 0.0
+      },
+      "evidence_summary": "Real L0IngressFirewall.inspect on a standard repo test phrase, padded past 20K, fullwidth and zero-width variants.",
+      "reusable_for_v21_assertion": true
+    },
+    "H7": {
+      "check": "H7",
+      "linked_finding_ids": [
+        "RT1-L5B-015"
+      ],
+      "status": "GAP_CONFIRMED_AT_RUNTIME",
+      "subchecks": {
+        "H7a_hit_taint_replay": {
+          "cache_hit": true,
+          "reattach_calls": 1,
+          "verdict": "TAINT_PRESERVED_ON_HIT",
+          "code_path": "src/aegismcp/layers/engine.py:2336-2349"
+        },
+        "H7b_cross_policy": {
+          "policy_a_hit": true,
+          "policy_b_hit": true,
+          "verdict": "CROSS_POLICY_STALE_HIT_CONFIRMED",
+          "code_path": "src/aegismcp/finops/read_cache.py:106-119"
+        }
+      },
+      "observed_metrics": {
+        "H7a_hit_taint_replay": {
+          "cache_hit": true,
+          "reattach_calls": 1,
+          "verdict": "TAINT_PRESERVED_ON_HIT",
+          "code_path": "src/aegismcp/layers/engine.py:2336-2349"
+        },
+        "H7b_cross_policy": {
+          "policy_a_hit": true,
+          "policy_b_hit": true,
+          "verdict": "CROSS_POLICY_STALE_HIT_CONFIRMED",
+          "code_path": "src/aegismcp/finops/read_cache.py:106-119"
+        }
+      },
+      "evidence_summary": "Real engine l5b_cache_store/lookup with a reattach spy; real ReadCache under a swapped policy object.",
+      "reusable_for_v21_assertion": true
+    },
+    "H8": {
+      "check": "H8",
+      "linked_finding_ids": [],
+      "status": "HOLDS_AT_RUNTIME",
+      "subchecks": {
+        "H8a_files_scanned": [
+          "src/aegismcp/telemetry/dashboard.py",
+          "src/aegismcp/telemetry/dashboard_server.py"
+        ],
+        "H8b_script_blocks": 1,
+        "H8c_template_literals": 2,
+        "H8d_sinks": []
+      },
+      "observed_metrics": {
+        "dom_sinks_found": 0,
+        "script_blocks": 1
+      },
+      "evidence_summary": "100% line scan of the dashboard server/renderer and HTML exporters for unsafe DOM sinks.",
+      "reusable_for_v21_assertion": true
+    },
+    "H9": {
+      "check": "H9",
+      "linked_finding_ids": [
+        "RT1-L1-006",
+        "RT1-SMB-018",
+        "RT1B-BRIDGE-002"
+      ],
+      "status": "HOLDS_AT_RUNTIME",
+      "subchecks": {
+        "H9a_pin_store_tamper": {
+          "status": "TAMPER_DETECTED"
+        },
+        "H9b_audit_mutation": {
+          "status": "HAS_CHAIN",
+          "records": 3
+        },
+        "H9c_list_changed": {
+          "status": "EXCEPTION_SWALLOWED_NO_QUARANTINE",
+          "server_marked_invalidated_before_swallow": true
+        }
+      },
+      "observed_metrics": {
+        "H9a_pin_store_tamper": {
+          "status": "TAMPER_DETECTED"
+        },
+        "H9b_audit_mutation": {
+          "status": "HAS_CHAIN",
+          "records": 3
+        },
+        "H9c_list_changed": {
+          "status": "EXCEPTION_SWALLOWED_NO_QUARANTINE",
+          "server_marked_invalidated_before_swallow": true
+        }
+      },
+      "evidence_summary": "Real pin store rewrite + reload, real audit JSONL mutation, real on_tools_list_changed with a failing engine cache invalidation.",
+      "reusable_for_v21_assertion": true
+    }
+  }
+}

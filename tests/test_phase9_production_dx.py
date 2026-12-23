@@ -979,7 +979,10 @@ def dashboard_server():
             _audit_event(event_id="e2", layer="L4_EGRESS_GUARD", decision="allow"),
         ]
     )
-    server = create_dashboard_server(snapshot, host="127.0.0.1", port=0)
+    # Existing dashboard HTTP tests below send unauthenticated requests.
+    server = create_dashboard_server(
+        snapshot, host="127.0.0.1", port=0, auth_enabled=False
+    )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -1559,7 +1562,8 @@ def test_snapshot_provider_error_returns_500_json():
     def _boom():
         raise RuntimeError("provider failed")
 
-    server = create_dashboard_server(_boom, host="127.0.0.1", port=0)
+    # Unauthenticated provider-error check (auth has its own suite).
+    server = create_dashboard_server(_boom, host="127.0.0.1", port=0, auth_enabled=False)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

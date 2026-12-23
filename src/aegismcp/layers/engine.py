@@ -12,6 +12,7 @@ import copy
 import fnmatch
 import hashlib
 import json
+import logging
 import os
 import threading
 import uuid
@@ -21,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from aegismcp.core.key_manager import KeyManager, default_key_manager
 from aegismcp.core.lattice import is_lethal_trifecta
 from aegismcp.core.models import (
     AuditEvent,
@@ -56,6 +58,8 @@ from aegismcp.layers.sink_guard import (
     classify_effective_sink,
     resolve_effective_rule,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _replace_handles(value: Any, replacements: dict[str, Any]) -> Any:
@@ -100,6 +104,8 @@ class AegisEngine:
         audit_log_path: Path | str | None = None,
         hitl_secret: str | None = None,
         taint_mode: str | None = None,
+        key_manager: KeyManager | None = None,
+        taint_store_path: Path | str | None = None,
     ) -> None:
         # Default from the policy so a v2 deployment cannot silently run the
         # v1 taint path (which would make Layer 3.5 inert).
@@ -117,11 +123,19 @@ class AegisEngine:
         # ephemeral CSPRNG secret. Never log it.
         self._hitl_secret = hitl_secret or os.getenv("AEGISMCP_HITL_SECRET") or None
         self.policy = policy
+        self.key_manager = key_manager or default_key_manager()
+        self.taint_store_path: Path | None = (
+            Path(taint_store_path) if taint_store_path is not None else None
+        )
+        self._taint_store_compromised = False
+        self._persistent_taint_store: Any | None = None
+        self._taint_store_lock = threading.Lock()
         self.manifest_guard = ManifestGuard(
             pin_store_path=getattr(policy, "pin_store_path", None),
             strict_heuristic_quarantine=getattr(
                 policy, "strict_heuristic_quarantine", False
             ),
+            key_manager=self.key_manager,
         )
         self.ifc_manager = SessionIFCManager(policy)
         self.session_manager = self.ifc_manager
@@ -140,7 +154,7 @@ class AegisEngine:
         self._l0_hmac_key = (
             self._hitl_secret.encode("utf-8")
             if isinstance(self._hitl_secret, str)
-            else b"aegis-l0-ephemeral"
+            else self.key_manager.derive_subkey("l0_hmac")
         )
         self.l0: L0IngressFirewall | None = None
         self._last_l0_verdicts: dict[str, L0Verdict] = {}
@@ -174,6 +188,7 @@ class AegisEngine:
         self._l15_passed: dict[str, set[tuple[str, str, str]]] = {}
         if policy.effective_vetting_mode != "off":
             self.l15 = FirstPinVetting(
+                hmac_key=self.key_manager.derive_subkey("l15_first_pin"),
                 allowed_duplicate_tools=tuple(
                     policy.first_pin_vetting.allowed_duplicate_tools
                 ),
@@ -1696,11 +1711,81 @@ class AegisEngine:
             return None
         dag = session.taint_dag
         if dag is None:
-            from aegismcp.core.taint_dag import TaintDAG
+            from aegismcp.core.taint_dag import (
+                PersistentProvenanceStore,
+                TaintDAG,
+                TaintStoreIntegrityError,
+            )
 
+            persistence: Any = None
+            initial_label = session.context_label
+            if self.taint_store_path is not None:
+                store = self._persistent_taint_store
+                if store is None and not self._taint_store_compromised:
+                    with self._taint_store_lock:
+                        store = self._persistent_taint_store
+                        if store is None and not self._taint_store_compromised:
+                            try:
+                                store = PersistentProvenanceStore(
+                                    self.taint_store_path,
+                                    key_manager=self.key_manager,
+                                )
+                            except TaintStoreIntegrityError as exc:
+                                self._taint_store_compromised = True
+                                logger.critical(
+                                    "taint store integrity violation "
+                                    "path=%s error=%s",
+                                    self.taint_store_path,
+                                    type(exc).__name__,
+                                )
+                                self._record(
+                                    [
+                                        AuditEvent(
+                                            event_id=str(uuid.uuid4()),
+                                            session_id=session.session_id,
+                                            turn_id=session.current_turn,
+                                            layer="SYSTEM",
+                                            event_type="taint_store_integrity_violation",
+                                            server_id=None,
+                                            tool_name=None,
+                                            decision=DecisionAction.DENY,
+                                            reason_code="TAINT_STORE_INTEGRITY_VIOLATION",
+                                            label=session.context_label,
+                                            details={
+                                                "path": str(self.taint_store_path),
+                                                "error_type": type(exc).__name__,
+                                            },
+                                            timestamp=datetime.now(timezone.utc),
+                                        )
+                                    ]
+                                )
+                            else:
+                                self._persistent_taint_store = store
+                if self._taint_store_compromised:
+                    # Fail closed: never read or write the compromised
+                    # file again this process; run from a conservative
+                    # label over a purely in-memory store.
+                    persistence = PersistentProvenanceStore(
+                        path=None, key_manager=self.key_manager
+                    )
+                    initial_label = SecurityLabel(
+                        confidentiality=max(
+                            session.context_label.confidentiality,
+                            Confidentiality.SECRET,
+                        ),
+                        integrity=min(
+                            session.context_label.integrity,
+                            Integrity.UNTRUSTED_EXTERNAL,
+                        ),
+                        compartments=session.context_label.compartments,
+                    )
+                else:
+                    persistence = self._persistent_taint_store
             dag = TaintDAG(
                 session_id=session.session_id,
-                initial_label=session.context_label,
+                initial_label=initial_label,
+                persistence=persistence,
+                hmac_key=self.key_manager.derive_subkey("entity_fingerprint"),
             )
             session.taint_dag = dag
         return dag

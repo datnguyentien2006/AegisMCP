@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from urllib.parse import unquote
 
+from aegismcp.core.key_manager import default_key_manager
+
 L0Surface = Literal[
     "direct_user",
     "indirect_tool",
@@ -387,7 +389,11 @@ class L0IngressFirewall:
         self.block_threshold = float(block_threshold)
         self.spotlight_threshold = float(spotlight_threshold)
         self.crescendo_threshold = float(crescendo_threshold)
-        self.hmac_key = hmac_key or b"aegis-l0"
+        self.hmac_key = (
+            bytes(hmac_key)
+            if hmac_key is not None
+            else default_key_manager().derive_subkey("l0_hmac")
+        )
         self.backend: IngressClassifierBackend = (
             backend or CalibratedOfflineBackend(educational_discount=educational_discount)
         )
