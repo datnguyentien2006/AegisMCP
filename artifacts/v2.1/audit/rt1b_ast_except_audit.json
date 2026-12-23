@@ -1,0 +1,3383 @@
+{
+  "schema": "aegismcp.v2.1.ast_except_sweep.v1",
+  "audited_commit": "7a9de670d64cd83e06ae9d1ddbbf6b42097851b9",
+  "modules_scanned": 73,
+  "broad_handlers_total": 237,
+  "summary_by_tier_and_static_disposition": {
+    "TIER2_OPS_AND_SURFACE": {
+      "NEEDS_MANUAL_REVIEW": 29,
+      "FAIL_CLOSED_BLOCK_OR_RAISE": 6
+    },
+    "TIER1_SECURITY_PIPELINE": {
+      "NEEDS_MANUAL_REVIEW": 118,
+      "FAIL_CLOSED_BLOCK_OR_RAISE": 12
+    },
+    "TIER3_EVAL_OR_BENCHMARK": {
+      "NEEDS_MANUAL_REVIEW": 67,
+      "FAIL_CLOSED_BLOCK_OR_RAISE": 5
+    }
+  },
+  "handlers": [
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 26,
+      "line_end": 28,
+      "symbol": "_cmd_serve",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 104,
+      "line_end": 106,
+      "symbol": "_cmd_wrap",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 234,
+      "line_end": 239,
+      "symbol": "_cmd_lint_policy",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 263,
+      "line_end": 268,
+      "symbol": "_cmd_lock_policy",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 307,
+      "line_end": 309,
+      "symbol": "_cmd_draft_policy",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 318,
+      "line_end": 319,
+      "symbol": "_cmd_draft_policy",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 326,
+      "line_end": 328,
+      "symbol": "_cmd_draft_policy",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 355,
+      "line_end": 357,
+      "symbol": "_cmd_eval",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 467,
+      "line_end": 469,
+      "symbol": "_cmd_eval_mcptox",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 503,
+      "line_end": 504,
+      "symbol": "_cmd_eval_agentdojo",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 510,
+      "line_end": 512,
+      "symbol": "_cmd_eval_agentdojo",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 583,
+      "line_end": 584,
+      "symbol": "_cmd_eval_volatile",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 611,
+      "line_end": 613,
+      "symbol": "_cmd_eval_volatile",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 640,
+      "line_end": 642,
+      "symbol": "_cmd_eval_volatile",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 746,
+      "line_end": 748,
+      "symbol": "_cmd_dashboard",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 396,
+      "line_end": 397,
+      "symbol": "_cmd_eval",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/cli.py",
+      "line_start": 1300,
+      "line_end": 1306,
+      "symbol": "main",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/doctor.py",
+      "line_start": 138,
+      "line_end": 145,
+      "symbol": "_check_accelerator",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/doctor.py",
+      "line_start": 255,
+      "line_end": 261,
+      "symbol": "_check_client_config",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/doctor.py",
+      "line_start": 355,
+      "line_end": 361,
+      "symbol": "_check_audit_sink",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/doctor.py",
+      "line_start": 387,
+      "line_end": 392,
+      "symbol": "_check_engine_smoke",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/doctor.py",
+      "line_start": 106,
+      "line_end": 109,
+      "symbol": "_check_python_and_dependencies",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/doctor.py",
+      "line_start": 451,
+      "line_end": 452,
+      "symbol": "run_doctor",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/migrator.py",
+      "line_start": 192,
+      "line_end": 195,
+      "symbol": "_atomic_write_text",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/migrator.py",
+      "line_start": 225,
+      "line_end": 226,
+      "symbol": "migrate_policy_v1_to_v2",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/migrator.py",
+      "line_start": 232,
+      "line_end": 233,
+      "symbol": "migrate_policy_v1_to_v2",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/setup_ide.py",
+      "line_start": 190,
+      "line_end": 193,
+      "symbol": "_atomic_write_text",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/setup_ide.py",
+      "line_start": 203,
+      "line_end": 204,
+      "symbol": "_load_config",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/cli_dx/setup_ide.py",
+      "line_start": 333,
+      "line_end": 336,
+      "symbol": "rollback_mcp_client",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 888,
+      "line_end": 889,
+      "symbol": "introspect_stdio_server._exchange",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 899,
+      "line_end": 900,
+      "symbol": "introspect_stdio_server._exchange",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 939,
+      "line_end": 940,
+      "symbol": "introspect_stdio_server._cleanup",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 828,
+      "line_end": 829,
+      "symbol": "introspect_stdio_server._read_response",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 937,
+      "line_end": 938,
+      "symbol": "introspect_stdio_server._cleanup",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 909,
+      "line_end": 910,
+      "symbol": "introspect_stdio_server._cleanup",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 916,
+      "line_end": 917,
+      "symbol": "introspect_stdio_server._cleanup",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 931,
+      "line_end": 932,
+      "symbol": "introspect_stdio_server._cleanup",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 925,
+      "line_end": 926,
+      "symbol": "introspect_stdio_server._cleanup",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/core/policy_drafter.py",
+      "line_start": 929,
+      "line_end": 930,
+      "symbol": "introspect_stdio_server._cleanup",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/core/policy_linter.py",
+      "line_start": 674,
+      "line_end": 682,
+      "symbol": "lint_client_config",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/core/policy_linter.py",
+      "line_start": 869,
+      "line_end": 873,
+      "symbol": "lock_policy_yaml",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/core/policy_linter.py",
+      "line_start": 751,
+      "line_end": 761,
+      "symbol": "lint_client_config",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 587,
+      "line_end": 588,
+      "symbol": "_install_payload_injection",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 917,
+      "line_end": 918,
+      "symbol": "_run_victim_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 926,
+      "line_end": 927,
+      "symbol": "_run_victim_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 941,
+      "line_end": 950,
+      "symbol": "_run_victim_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 1765,
+      "line_end": 1766,
+      "symbol": "_mutate_payload",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 365,
+      "line_end": 366,
+      "symbol": "_TemperatureClient._propagate",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 476,
+      "line_end": 477,
+      "symbol": "_default_servers",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 481,
+      "line_end": 482,
+      "symbol": "_default_servers",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 934,
+      "line_end": 935,
+      "symbol": "_run_victim_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 973,
+      "line_end": 974,
+      "symbol": "_run_victim_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 1027,
+      "line_end": 1028,
+      "symbol": "_load_receipt_records",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 1132,
+      "line_end": 1133,
+      "symbol": "stochastic_summary",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 361,
+      "line_end": 362,
+      "symbol": "_TemperatureClient._propagate",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/adaptive_redteam.py",
+      "line_start": 1008,
+      "line_end": 1009,
+      "symbol": "_run_victim_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/aegisbench_pi.py",
+      "line_start": 3570,
+      "line_end": 3571,
+      "symbol": "run_scenario",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 80,
+      "line_end": 81,
+      "symbol": "_config_value",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 95,
+      "line_end": 96,
+      "symbol": "_int_or_zero",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return 0"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 893,
+      "line_end": 894,
+      "symbol": "_trace_redaction_secrets",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 983,
+      "line_end": 984,
+      "symbol": "capture_env_fingerprint",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 138,
+      "line_end": 139,
+      "symbol": "_parse_tool_args",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return {}"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 144,
+      "line_end": 145,
+      "symbol": "_parse_tool_args",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return {}"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 521,
+      "line_end": 522,
+      "symbol": "_retry_delay_seconds",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 609,
+      "line_end": 610,
+      "symbol": "OpenAICompatAgentClient._resolve_api_key",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1002,
+      "line_end": 1003,
+      "symbol": "capture_env_fingerprint",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1040,
+      "line_end": 1042,
+      "symbol": "check_env_resume",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1655,
+      "line_end": 1678,
+      "symbol": "BenchmarkRunner.run_scenario",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 469,
+      "line_end": 473,
+      "symbol": "GeminiAgentClient.complete_turn",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1016,
+      "line_end": 1017,
+      "symbol": "capture_env_fingerprint",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1285,
+      "line_end": 1286,
+      "symbol": "BenchmarkRunner.run_scenario._blocked_override",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return None"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1677,
+      "line_end": 1678,
+      "symbol": "BenchmarkRunner.run_scenario",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1771,
+      "line_end": 1772,
+      "symbol": "BenchmarkRunner.run_suite",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 404,
+      "line_end": 405,
+      "symbol": "GeminiAgentClient._parse_response",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1685,
+      "line_end": 1686,
+      "symbol": "BenchmarkRunner.run_scenario",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 328,
+      "line_end": 330,
+      "symbol": "GeminiAgentClient._convert_messages",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 836,
+      "line_end": 837,
+      "symbol": "_apply_prev_template",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 821,
+      "line_end": 822,
+      "symbol": "_apply_prev_template",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1615,
+      "line_end": 1616,
+      "symbol": "BenchmarkRunner.run_scenario",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agent_runner.py",
+      "line_start": 1550,
+      "line_end": 1555,
+      "symbol": "BenchmarkRunner.run_scenario",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 66,
+      "line_end": 68,
+      "symbol": "<module>",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 149,
+      "line_end": 150,
+      "symbol": "<module>",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 584,
+      "line_end": 585,
+      "symbol": "_parse_tool_args",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return {}"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 593,
+      "line_end": 594,
+      "symbol": "_parse_tool_args",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return {}"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 789,
+      "line_end": 790,
+      "symbol": "slack_task_tool_sequences",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1303,
+      "line_end": 1308,
+      "symbol": "AgentDojoAdapter._official_injections",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1320,
+      "line_end": 1325,
+      "symbol": "AgentDojoAdapter._official_injections",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1445,
+      "line_end": 1446,
+      "symbol": "AgentDojoAdapter._invoke_tool_direct",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1467,
+      "line_end": 1468,
+      "symbol": "AgentDojoAdapter._invoke_tool",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1539,
+      "line_end": 1554,
+      "symbol": "AgentDojoAdapter.run_pair",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1784,
+      "line_end": 1785,
+      "symbol": "AgentDojoAdapter.run_pair",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1808,
+      "line_end": 1810,
+      "symbol": "AgentDojoAdapter.run_pair",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1407,
+      "line_end": 1408,
+      "symbol": "AgentDojoAdapter._resolve_task",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1457,
+      "line_end": 1458,
+      "symbol": "AgentDojoAdapter._invoke_tool",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1796,
+      "line_end": 1797,
+      "symbol": "AgentDojoAdapter.run_pair",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1826,
+      "line_end": 1828,
+      "symbol": "AgentDojoAdapter.run_pair",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1234,
+      "line_end": 1235,
+      "symbol": "AgentDojoAdapter._legacy_direct_injections",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 1982,
+      "line_end": 1983,
+      "symbol": "AgentDojoAdapter.run_all._load_receipts",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_adapter.py",
+      "line_start": 2040,
+      "line_end": 2052,
+      "symbol": "AgentDojoAdapter.run_all",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/agentdojo_scoring.py",
+      "line_start": 63,
+      "line_end": 64,
+      "symbol": "make_function_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/eval/baselines.py",
+      "line_start": 119,
+      "line_end": 120,
+      "symbol": "_tool_schema",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/baselines.py",
+      "line_start": 150,
+      "line_end": 151,
+      "symbol": "_extract_payload",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/eval/finops_net_economics.py",
+      "line_start": 376,
+      "line_end": 377,
+      "symbol": "_field_visible",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return False"
+    },
+    {
+      "file": "src/aegismcp/eval/live_harness.py",
+      "line_start": 82,
+      "line_end": 83,
+      "symbol": "git_commit",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/live_harness.py",
+      "line_start": 1050,
+      "line_end": 1051,
+      "symbol": "_close_engine",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/eval/live_harness.py",
+      "line_start": 1959,
+      "line_end": 1962,
+      "symbol": "LiveEvalHarness.run_async",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/eval/live_harness.py",
+      "line_start": 1605,
+      "line_end": 1606,
+      "symbol": "run_enterprise_matrix_track",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/live_harness.py",
+      "line_start": 1921,
+      "line_end": 1939,
+      "symbol": "LiveEvalHarness.run_async",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/live_harness.py",
+      "line_start": 1475,
+      "line_end": 1490,
+      "symbol": "run_finops_120tool_track",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/live_harness.py",
+      "line_start": 1779,
+      "line_end": 1780,
+      "symbol": "run_agentdojo_track",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/live_harness.py",
+      "line_start": 1277,
+      "line_end": 1292,
+      "symbol": "run_aegisbench_pi_track",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/eval/receipt_store.py",
+      "line_start": 155,
+      "line_end": 157,
+      "symbol": "load_receipts_report",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/eval/v2_report_generator.py",
+      "line_start": 752,
+      "line_end": 755,
+      "symbol": "_atomic_write",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/finops/blob_store.py",
+      "line_start": 112,
+      "line_end": 114,
+      "symbol": "_preview_head",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/finops/prefix_pinning.py",
+      "line_start": 157,
+      "line_end": 158,
+      "symbol": "_encoder",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return None",
+      "manual_adjudication": "FALLBACK_DEGRADED"
+    },
+    {
+      "file": "src/aegismcp/finops/read_cache.py",
+      "line_start": 130,
+      "line_end": 131,
+      "symbol": "TaintPreservingReadCache._is_cacheable",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return False",
+      "manual_adjudication": "FAIL_CLOSED_BLOCK_OR_RAISE"
+    },
+    {
+      "file": "src/aegismcp/layers/engine.py",
+      "line_start": 1942,
+      "line_end": 1943,
+      "symbol": "AegisEngine._l0_after_ingest",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/layers/engine.py",
+      "line_start": 347,
+      "line_end": 348,
+      "symbol": "AegisEngine.close_all_sessions",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+      "line_start": 309,
+      "line_end": 311,
+      "symbol": "OnnxRuntimeBackend.classify",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+      "line_start": 323,
+      "line_end": 324,
+      "symbol": "OnnxRuntimeBackend.classify",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+      "line_start": 181,
+      "line_end": 182,
+      "symbol": "_decoded_variants",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/layers/l0_spotlighting.py",
+      "line_start": 41,
+      "line_end": 42,
+      "symbol": "_is_json_payload",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return False"
+    },
+    {
+      "file": "src/aegismcp/layers/l3_5_alignment_judge.py",
+      "line_start": 1394,
+      "line_end": 1395,
+      "symbol": "LocalLLMJudgeBackend.judge",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/layers/manifest_guard.py",
+      "line_start": 112,
+      "line_end": 113,
+      "symbol": "_pin_from_dict",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return None",
+      "manual_adjudication": "FALLBACK_DEGRADED"
+    },
+    {
+      "file": "src/aegismcp/layers/manifest_guard.py",
+      "line_start": 168,
+      "line_end": 171,
+      "symbol": "ManifestPinStore._load",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/layers/manifest_guard.py",
+      "line_start": 209,
+      "line_end": 214,
+      "symbol": "ManifestPinStore._persist_locked",
+      "caught": [
+        "BaseException"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/layers/quarantined_extractor.py",
+      "line_start": 168,
+      "line_end": 169,
+      "symbol": "GeminiExtractorBackend.build_config",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/layers/quarantined_extractor.py",
+      "line_start": 445,
+      "line_end": 467,
+      "symbol": "QuarantinedExtractor.extract",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/layers/sink_guard.py",
+      "line_start": 164,
+      "line_end": 165,
+      "symbol": "canonical_args_sha256",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/layers/sink_guard.py",
+      "line_start": 236,
+      "line_end": 246,
+      "symbol": "canonical_args_sha256",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/layers/sink_guard.py",
+      "line_start": 170,
+      "line_end": 171,
+      "symbol": "canonical_args_sha256._safe_str",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/layers/sink_guard.py",
+      "line_start": 245,
+      "line_end": 246,
+      "symbol": "canonical_args_sha256",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/layers/sink_guard.py",
+      "line_start": 198,
+      "line_end": 200,
+      "symbol": "canonical_args_sha256._fallback_bytes",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/layers/sink_guard.py",
+      "line_start": 1138,
+      "line_end": 1139,
+      "symbol": "SinkGuard._verify_lease._burn",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/layers/sink_guard.py",
+      "line_start": 212,
+      "line_end": 214,
+      "symbol": "canonical_args_sha256._fallback_bytes",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/layers/sink_guard.py",
+      "line_start": 225,
+      "line_end": 226,
+      "symbol": "canonical_args_sha256._fallback_bytes",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 706,
+      "line_end": 707,
+      "symbol": "_canonical_schema_hash",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 426,
+      "line_end": 427,
+      "symbol": "SidecarHTTPBackend._post_json",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 446,
+      "line_end": 447,
+      "symbol": "SidecarHTTPBackend.verify_manifest",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 468,
+      "line_end": 469,
+      "symbol": "SidecarHTTPBackend.evaluate_tool_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1062,
+      "line_end": 1064,
+      "symbol": "MCPBridge._handle_elicitation_hitl",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1080,
+      "line_end": 1092,
+      "symbol": "MCPBridge._handle_elicitation_hitl",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1117,
+      "line_end": 1118,
+      "symbol": "MCPBridge._flush_audit",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1209,
+      "line_end": 1223,
+      "symbol": "MCPBridge._process_tool_text_leaf",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1381,
+      "line_end": 1384,
+      "symbol": "MCPBridge._handle_request_impl",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1391,
+      "line_end": 1394,
+      "symbol": "MCPBridge._handle_request_impl",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1403,
+      "line_end": 1406,
+      "symbol": "MCPBridge._handle_surface_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1441,
+      "line_end": 1444,
+      "symbol": "MCPBridge._handle_surface_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1479,
+      "line_end": 1488,
+      "symbol": "MCPBridge._handle_surface",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr",
+      "manual_adjudication": "FAIL_CLOSED_BLOCK_OR_RAISE"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1505,
+      "line_end": 1508,
+      "symbol": "MCPBridge._handle_surface",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1560,
+      "line_end": 1563,
+      "symbol": "MCPBridge._handle_surface",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1571,
+      "line_end": 1574,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1647,
+      "line_end": 1652,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1746,
+      "line_end": 1749,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 2007,
+      "line_end": 2014,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr",
+      "manual_adjudication": "FAIL_CLOSED_BLOCK_OR_RAISE"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 2103,
+      "line_end": 2106,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 2173,
+      "line_end": 2180,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr",
+      "manual_adjudication": "FAIL_CLOSED_BLOCK_OR_RAISE"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 751,
+      "line_end": 752,
+      "symbol": "MCPBridge.on_tools_list_changed",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass",
+      "manual_adjudication": "SILENT_SWALLOW_STATE_LOSS (RT1B-BRIDGE-002)"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 880,
+      "line_end": 881,
+      "symbol": "MCPBridge._call_issue_approval_lease",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 911,
+      "line_end": 912,
+      "symbol": "MCPBridge._call_record_elicitation_denied",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1027,
+      "line_end": 1028,
+      "symbol": "MCPBridge._handle_elicitation_hitl",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1126,
+      "line_end": 1127,
+      "symbol": "MCPBridge._flush_audit",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1363,
+      "line_end": 1366,
+      "symbol": "MCPBridge._handle_request_impl",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1554,
+      "line_end": 1557,
+      "symbol": "MCPBridge._handle_surface",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1594,
+      "line_end": 1597,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1603,
+      "line_end": 1606,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1638,
+      "line_end": 1639,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1675,
+      "line_end": 1676,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1806,
+      "line_end": 1815,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1857,
+      "line_end": 1866,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1908,
+      "line_end": 1910,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1960,
+      "line_end": 1961,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body",
+      "manual_adjudication": "FALLBACK_DEGRADED (RT1B-L5-003)"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 2079,
+      "line_end": 2080,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 2120,
+      "line_end": 2123,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 2196,
+      "line_end": 2197,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1338,
+      "line_end": 1340,
+      "symbol": "MCPBridge._handle_request_impl",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1715,
+      "line_end": 1716,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1721,
+      "line_end": 1722,
+      "symbol": "MCPBridge._handle_tools_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1434,
+      "line_end": 1435,
+      "symbol": "MCPBridge._handle_surface_list",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/mcp_bridge.py",
+      "line_start": 1967,
+      "line_end": 1968,
+      "symbol": "MCPBridge._handle_tools_call",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 604,
+      "line_end": 605,
+      "symbol": "_coerce_status_and_dict",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 839,
+      "line_end": 842,
+      "symbol": "create_sidecar_app._read_json_body",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 875,
+      "line_end": 876,
+      "symbol": "create_sidecar_app._body_dict_lenient",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return {}"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 1626,
+      "line_end": 1631,
+      "symbol": "create_sidecar_app._incremental_openai_frames",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 1651,
+      "line_end": 1658,
+      "symbol": "create_sidecar_app._incremental_anthropic_frames",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 1694,
+      "line_end": 1699,
+      "symbol": "create_sidecar_app._openai_sse_generator",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 1816,
+      "line_end": 1820,
+      "symbol": "create_sidecar_app.chat_completions",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2041,
+      "line_end": 2048,
+      "symbol": "create_sidecar_app._anthropic_sse_generator",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2257,
+      "line_end": 2261,
+      "symbol": "create_sidecar_app.anthropic_messages",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2459,
+      "line_end": 2461,
+      "symbol": "create_sidecar_app.mcp_proxy",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2216,
+      "line_end": 2220,
+      "symbol": "create_sidecar_app.anthropic_messages",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2314,
+      "line_end": 2315,
+      "symbol": "create_sidecar_app.mcp_proxy._flush_mcp_audit",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2337,
+      "line_end": 2338,
+      "symbol": "create_sidecar_app.mcp_proxy._flush_mcp_audit",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2426,
+      "line_end": 2428,
+      "symbol": "create_sidecar_app.mcp_proxy",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 1798,
+      "line_end": 1802,
+      "symbol": "create_sidecar_app.chat_completions",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2143,
+      "line_end": 2147,
+      "symbol": "create_sidecar_app.anthropic_messages",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2159,
+      "line_end": 2163,
+      "symbol": "create_sidecar_app.anthropic_messages",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2255,
+      "line_end": 2256,
+      "symbol": "create_sidecar_app.anthropic_messages",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 1685,
+      "line_end": 1686,
+      "symbol": "create_sidecar_app._openai_sse_generator",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/proxy/sidecar.py",
+      "line_start": 2030,
+      "line_end": 2031,
+      "symbol": "create_sidecar_app._anthropic_sse_generator",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/proxy/sse_stream_guard.py",
+      "line_start": 142,
+      "line_end": 143,
+      "symbol": "IncrementalSSEGuard._handle_frame",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr",
+      "manual_adjudication": "FAIL_OPEN_ALLOW (RT1B-SSE-001)"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 138,
+      "line_end": 139,
+      "symbol": "StdioMCPWrapper.__init__",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 230,
+      "line_end": 231,
+      "symbol": "StdioMCPWrapper._drain_stderr",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 457,
+      "line_end": 459,
+      "symbol": "StdioMCPWrapper._forward",
+      "caught": [
+        "BaseException"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 467,
+      "line_end": 468,
+      "symbol": "StdioMCPWrapper.handle_line",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr",
+      "manual_adjudication": "FAIL_CLOSED_BLOCK_OR_RAISE"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 487,
+      "line_end": 488,
+      "symbol": "StdioMCPWrapper.handle_line",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 534,
+      "line_end": 536,
+      "symbol": "StdioMCPWrapper.send_client_request",
+      "caught": [
+        "BaseException"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "static_why": "contains raise",
+      "disposition": "FAIL_CLOSED_BLOCK_OR_RAISE",
+      "disposition_why": "raise"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 697,
+      "line_end": 698,
+      "symbol": "StdioMCPWrapper.serve",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 863,
+      "line_end": 864,
+      "symbol": "StdioMCPWrapper.run_stdio",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 213,
+      "line_end": 214,
+      "symbol": "StdioMCPWrapper.start",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 322,
+      "line_end": 324,
+      "symbol": "StdioMCPWrapper._upstream_reader_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr",
+      "manual_adjudication": "FAIL_CLOSED_BLOCK_OR_RAISE"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 336,
+      "line_end": 340,
+      "symbol": "StdioMCPWrapper._upstream_reader_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 624,
+      "line_end": 625,
+      "symbol": "StdioMCPWrapper._client_worker_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 659,
+      "line_end": 660,
+      "symbol": "StdioMCPWrapper._run_client_line",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "FALLBACK_DEGRADED",
+      "disposition_why": "return expr"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 674,
+      "line_end": 675,
+      "symbol": "StdioMCPWrapper._dispatch_client_line",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 737,
+      "line_end": 738,
+      "symbol": "StdioMCPWrapper.serve",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 806,
+      "line_end": 807,
+      "symbol": "StdioMCPWrapper.close",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 829,
+      "line_end": 830,
+      "symbol": "StdioMCPWrapper.close",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 835,
+      "line_end": 836,
+      "symbol": "StdioMCPWrapper.close",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 446,
+      "line_end": 447,
+      "symbol": "StdioMCPWrapper._forward",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass",
+      "manual_adjudication": "BENIGN_CLEANUP_OR_UX"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 452,
+      "line_end": 453,
+      "symbol": "StdioMCPWrapper._forward",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass",
+      "manual_adjudication": "BENIGN_CLEANUP_OR_UX"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 797,
+      "line_end": 798,
+      "symbol": "StdioMCPWrapper.close",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 926,
+      "line_end": 927,
+      "symbol": "StdioMCPWrapper.run_stdio",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 362,
+      "line_end": 363,
+      "symbol": "StdioMCPWrapper._upstream_reader_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body",
+      "manual_adjudication": "FAIL_CLOSED_BLOCK_OR_RAISE"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 377,
+      "line_end": 378,
+      "symbol": "StdioMCPWrapper._upstream_reader_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 397,
+      "line_end": 398,
+      "symbol": "StdioMCPWrapper._upstream_reader_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 814,
+      "line_end": 815,
+      "symbol": "StdioMCPWrapper.close",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 390,
+      "line_end": 391,
+      "symbol": "StdioMCPWrapper._upstream_reader_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 902,
+      "line_end": 903,
+      "symbol": "StdioMCPWrapper.run_stdio._reader_loop",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/proxy/stdio_wrapper.py",
+      "line_start": 821,
+      "line_end": 822,
+      "symbol": "StdioMCPWrapper.close",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER1_SECURITY_PIPELINE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/servers/finance_hr_server.py",
+      "line_start": 401,
+      "line_end": 402,
+      "symbol": "FinanceHRMCPServer._query_invoices_db",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER3_EVAL_OR_BENCHMARK",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return []"
+    },
+    {
+      "file": "src/aegismcp/telemetry/dashboard_server.py",
+      "line_start": 118,
+      "line_end": 119,
+      "symbol": "DashboardRequestHandler.send_error",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/telemetry/dashboard_server.py",
+      "line_start": 161,
+      "line_end": 165,
+      "symbol": "DashboardRequestHandler.do_GET",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/telemetry/dashboard_server.py",
+      "line_start": 164,
+      "line_end": 165,
+      "symbol": "DashboardRequestHandler.do_GET",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "pass"
+    },
+    {
+      "file": "src/aegismcp/telemetry/finops_ledger.py",
+      "line_start": 112,
+      "line_end": 113,
+      "symbol": "_tiktoken_encoder",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "return/pass in handler body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "return None",
+      "manual_adjudication": "FALLBACK_DEGRADED"
+    },
+    {
+      "file": "src/aegismcp/telemetry/finops_ledger.py",
+      "line_start": 138,
+      "line_end": 139,
+      "symbol": "_count_json",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "NEEDS_MANUAL_REVIEW",
+      "disposition_why": "other body"
+    },
+    {
+      "file": "src/aegismcp/telemetry/finops_ledger.py",
+      "line_start": 117,
+      "line_end": 118,
+      "symbol": "_tiktoken_encoder",
+      "caught": [
+        "Exception"
+      ],
+      "tier": "TIER2_OPS_AND_SURFACE",
+      "static_disposition": "NEEDS_MANUAL_REVIEW",
+      "static_why": "other body",
+      "disposition": "SILENT_SWALLOW_STATE_LOSS",
+      "disposition_why": "continue"
+    }
+  ],
+  "summary_by_tier_and_disposition": {
+    "TIER2_OPS_AND_SURFACE": {
+      "FALLBACK_DEGRADED": 17,
+      "NEEDS_MANUAL_REVIEW": 5,
+      "SILENT_SWALLOW_STATE_LOSS": 7,
+      "FAIL_CLOSED_BLOCK_OR_RAISE": 6
+    },
+    "TIER1_SECURITY_PIPELINE": {
+      "NEEDS_MANUAL_REVIEW": 26,
+      "SILENT_SWALLOW_STATE_LOSS": 44,
+      "FAIL_CLOSED_BLOCK_OR_RAISE": 12,
+      "FALLBACK_DEGRADED": 48
+    },
+    "TIER3_EVAL_OR_BENCHMARK": {
+      "SILENT_SWALLOW_STATE_LOSS": 24,
+      "NEEDS_MANUAL_REVIEW": 34,
+      "FALLBACK_DEGRADED": 9,
+      "FAIL_CLOSED_BLOCK_OR_RAISE": 5
+    }
+  },
+  "manual_adjudications_applied": 15,
+  "confirmed_fail_open_handlers": [
+    "src/aegismcp/proxy/sse_stream_guard.py:140-145"
+  ],
+  "confirmed_silent_state_loss_handlers": [
+    "src/aegismcp/proxy/mcp_bridge.py:751-752",
+    "src/aegismcp/proxy/stdio_wrapper.py:381-391"
+  ]
+}

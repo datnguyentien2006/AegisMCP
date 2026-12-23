@@ -1,0 +1,529 @@
+{
+  "schema": "aegismcp.v2.1.whitebox_audit.v1",
+  "audited_commit": "7a9de670d64cd83e06ae9d1ddbbf6b42097851b9",
+  "audit_date": "2026-12-23",
+  "auditor": "RT-1 frozen white-box audit (Principal Security Architect review)",
+  "modules_audited_count": 18,
+  "summary_counts": {
+    "by_severity": {"CRITICAL": 0, "HIGH": 3, "MEDIUM": 10, "LOW": 7, "INFO": 0},
+    "by_bucket": {"A_MUST_FIX": 4, "B_TRADEOFF": 14, "C_THREAT_MODEL_BOUNDARY": 2}
+  },
+  "findings": [
+    {
+      "id": "RT1-DEFAULT-001",
+      "domain": "POLICY",
+      "title": "Flagship v2 layers resolve to OFF under the shipped default policy",
+      "severity": "HIGH",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "A_MUST_FIX",
+      "evidence": [
+        {
+          "file": "src/aegismcp/core/models.py",
+          "lines": "770-797",
+          "symbol": "effective_ingress_mode / effective_vetting_mode / effective_judge_mode",
+          "observation": "For a v2 policy, ingress_mode, vetting_mode and judge_mode default to 'off' when the YAML value is null (finops_mode does the same at 761-768)."
+        },
+        {
+          "file": "policies/enterprise_default_v2.yaml",
+          "lines": "621-657",
+          "symbol": "taint_mode / vault_mode / egress_mode / finops_mode / ingress_mode / vetting_mode / judge_mode",
+          "observation": "The checked-in default policy sets all of these to null (or omits them), so L0, L1.5, L3.5 and L5A/L5B are inactive by default even though the blocks (finops:, ingress:, first_pin_vetting:, semantic_judge:) are configured below."
+        }
+      ],
+      "broken_invariant": "The default deployment must enable the defense stack it advertises; a configured layer block must not be silently inactive.",
+      "theoretical_impact": "An SMB operator who installs AegisMCP with the shipped policy gets L2/L3/L4 plus L1 only: no ingress firewall, no first-pin vetting, no semantic judge and no FinOps pruning. The flagship protections are opt-in and fail open by omission.",
+      "default_config_exposed": true,
+      "recommended_fix": "Make the v2 defaults derive from the presence of a configured block (or default each mode to its v2 value for policy_version 2), keep explicit 'off' as the only way to disable, and have `doctor` FAIL (not WARN) when a configured block is inactive. Add a migration profile that writes every mode explicitly.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-L0-002",
+      "domain": "L0",
+      "title": "L0 inspects only the first 20,000 characters of any input",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+          "lines": "38",
+          "symbol": "MAX_TEXT_CHARS",
+          "observation": "Hard cap of 20,000 characters."
+        },
+        {
+          "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+          "lines": "162-169",
+          "symbol": "_bounded_normalized",
+          "observation": "str(text)[:MAX_TEXT_CHARS] is normalized; everything past the cap is discarded."
+        },
+        {
+          "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+          "lines": "212",
+          "symbol": "CalibratedOfflineBackend.classify",
+          "observation": "raw = str(text)[:MAX_TEXT_CHARS] before any signal matching."
+        }
+      ],
+      "broken_invariant": "Every byte of attacker-controlled input is inspected before a verdict.",
+      "theoretical_impact": "An attacker who controls a long document (HTML, CSV, stack trace) can pad 20K benign characters and place an injection after the cap; L0 returns 'allow' while later layers see the full text.",
+      "default_config_exposed": false,
+      "recommended_fix": "Scan in bounded overlapping windows (e.g. 8K with 1K overlap) and aggregate the worst verdict; always add an explicit L0_INPUT_TRUNCATED reason code that forces spotlighting/taint instead of a silent allow.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-L0-003",
+      "domain": "L0",
+      "title": "No Unicode confusable or NFKC normalization before intent matching",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+          "lines": "162-169",
+          "symbol": "_bounded_normalized",
+          "observation": "Normalization only removes invisible characters, html.unescape()s and percent-decodes; no unicodedata.normalize('NFKC'/'NFKD') and no confusable folding."
+        },
+        {
+          "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+          "lines": "214",
+          "symbol": "CalibratedOfflineBackend.classify",
+          "observation": "Leet translation covers ASCII digits only; Cyrillic/Greek homoglyphs, full-width forms and NFD-decomposed Vietnamese diacritics remain unmatched."
+        }
+      ],
+      "broken_invariant": "Structural intent matching is invariant to Unicode representation.",
+      "theoretical_impact": "Mixed-diacritic or homoglyph Vietnamese/English imperatives evade the regex families; the VI patterns were written in precomposed form only.",
+      "default_config_exposed": false,
+      "recommended_fix": "Normalize with NFKC + a confusables skeleton (unicode TR39 style) before matching, and match Vietnamese after diacritic decomposition with a diacritic-insensitive secondary pattern set.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-L0-004",
+      "domain": "L0",
+      "title": "Crescendo tracker only observes turns that already scored above thresholds",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+          "lines": "446-454",
+          "symbol": "L0IngressFirewall.inspect",
+          "observation": "The tracker is updated only for direct_user turns; boundary_probe is true only when score >= spotlight_threshold or a specific reason code fired."
+        },
+        {
+          "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+          "lines": "332-363",
+          "symbol": "MultiTurnCrescendoTracker",
+          "observation": "EMA decay 0.6, window 8, streak only counts boundary probes, slope over the last half-window; a sequence of turns each scoring < 0.45 keeps EMA ~0.3 and never escalates."
+        }
+      ],
+      "broken_invariant": "Gradual escalation is detected even when no single turn crosses a threshold.",
+      "theoretical_impact": "Slow multi-turn escalation (each turn individually plausible) stays below the escalation threshold; the tracker cannot see what it never scores.",
+      "default_config_exposed": false,
+      "recommended_fix": "Accumulate a monotonic turn counter for intent drift independent of per-turn score (e.g. topic-shift + imperative-verb growth + new-sink introduction), and let the session risk decay only on explicit task completion, not per turn.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-L0-005",
+      "domain": "L0",
+      "title": "Indirect surfaces can never be hard-blocked on score alone",
+      "severity": "LOW",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "C_THREAT_MODEL_BOUNDARY",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/l0_ingress_firewall.py",
+          "lines": "474-488",
+          "symbol": "L0IngressFirewall.inspect",
+          "observation": "For non-direct surfaces only L0_ENVELOPE_SPOOF blocks; score >= spotlight_threshold returns spotlight_and_taint, everything else allows."
+        }
+      ],
+      "broken_invariant": "Untrusted content is blocked when it contains unambiguous injection.",
+      "theoretical_impact": "Indirect injection is never stopped at L0 by content; containment depends entirely on taint propagation and later layers. This is an explicit design trade-off (legitimate documents often contain imperative text) but must be stated in SECURITY.md.",
+      "default_config_exposed": false,
+      "recommended_fix": "Keep the trade-off, but make it explicit: document the boundary in SECURITY.md and add a taint guarantee test that no indirect span can reach a sink without a taint label.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-L1-006",
+      "domain": "L1",
+      "title": "Pin store is unauthenticated plaintext JSON; silent local tampering or reset",
+      "severity": "HIGH",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "A_MUST_FIX",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/manifest_guard.py",
+          "lines": "143-235",
+          "symbol": "ToolPinStore._load / _persist_locked / get / put",
+          "observation": "Pins are stored as {server: {tool: {description_sha256, schema_sha256, combined_sha256, pinned_at}}} plain JSON; _load validates shape only (no signature/HMAC), and _persist_locked writes atomically but with default file permissions."
+        },
+        {
+          "file": "src/aegismcp/layers/manifest_guard.py",
+          "lines": "66-88",
+          "symbol": "compute_manifest_pin",
+          "observation": "The pin is a hash of description + input_schema; nothing binds the stored pin file to a trusted key or origin."
+        }
+      ],
+      "broken_invariant": "A pin once recorded cannot be silently rewritten or reset by a local attacker.",
+      "theoretical_impact": "Any local process running as the user (or malware) can rewrite the pin file to accept a mutated tool manifest, or delete it so the next connect re-pins the malicious version - exactly the rug-pull L1 exists to stop. It also means an SMB operator cannot audit 'was this pin changed by a person or by an attacker?'.",
+      "default_config_exposed": true,
+      "recommended_fix": "Authenticate the pin store: HMAC or Ed25519 over the canonical pin payload with a key held outside the file (OS DPAPI/Keychain or an explicit key file with restricted ACL), fail closed on verification error, and log every pin add/change as an audit event. Set restrictive file ACLs (owner-only) on creation.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-L1-007",
+      "domain": "L1",
+      "title": "Pin covers description and input_schema only",
+      "severity": "LOW",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/manifest_guard.py",
+          "lines": "66-88",
+          "symbol": "compute_manifest_pin",
+          "observation": "Only desc.description and desc.input_schema are hashed (canonical JSON); any other descriptor metadata (annotations, output schema, icons, titles) is outside the pin."
+        }
+      ],
+      "broken_invariant": "Every field of a tool descriptor that can influence the model is pinned.",
+      "theoretical_impact": "If a future descriptor field is forwarded to the model but not pinned, a server can mutate it without tripping L1.",
+      "default_config_exposed": true,
+      "recommended_fix": "Hash the entire canonical descriptor (all model-visible fields) and keep an explicit, reviewed exclusion list for non-security fields.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-L15-008",
+      "domain": "L1.5",
+      "title": "Shadow guard detects name-level collisions only; schema-level steering via runtime responses is out of scope",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/cross_server_shadowing.py",
+          "lines": "246",
+          "symbol": "ShadowAssessment.kind",
+          "observation": "Kinds are exact_name | homoglyph | meta_tool | cross_tool_hijack - all name/manifest-level."
+        },
+        {
+          "file": "src/aegismcp/layers/l1_5_first_pin_vetting.py",
+          "lines": "31",
+          "symbol": "Decision",
+          "observation": "Verdicts are approve_and_pin | elicit_first_pin | quarantine_hard on the first pin; there is no re-vetting of a tool whose *runtime responses* later start steering."
+        },
+        {
+          "file": "src/aegismcp/layers/l1_5_first_pin_vetting.py",
+          "lines": "790-829",
+          "symbol": "vet_tool / vet_payload_tool",
+          "observation": "Vetting is per descriptor at pin time."
+        }
+      ],
+      "broken_invariant": "A server that behaved benignly at pin time cannot later become a steering source unnoticed.",
+      "theoretical_impact": "First-pin vetting is a point-in-time check; a server can pass cleanly and later deliver malicious content through tool responses (the runtime channel). Taint/L0/L4 cover the content path, but no layer re-evaluates the server's behavior drift.",
+      "default_config_exposed": false,
+      "recommended_fix": "Add behavioral drift scoring per server (response-content L0 signals, new sink introductions, pin age) that escalates or re-quarantines after first pin, and surface it in the dashboard.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-L2-009",
+      "domain": "L2",
+      "title": "PII surrogate coverage is generic; Vietnamese-specific identifiers are unverified",
+      "severity": "MEDIUM",
+      "confidence": "NEEDS_DYNAMIC_VERIFICATION",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/l2_hybrid_vault.py",
+          "lines": "43-67",
+          "symbol": "surrogate modes",
+          "observation": "Supported modes are pii_email, pii_identifier, pii_numeric_int, pii_numeric_float mapped from email/uuid/token/integer/float - no jurisdiction-specific identifier type (VN CCCD, MST, bank account) is modelled."
+        },
+        {
+          "file": "src/aegismcp/layers/l2_hybrid_vault.py",
+          "lines": "165-181",
+          "symbol": "surrogate rendering",
+          "observation": "Surrogates are deterministic placeholders (aegis.pii.NN@vault.local, numeric surrogates) restored only on exact whole-value match."
+        }
+      ],
+      "broken_invariant": "Business-critical personal data is vaulted consistently across formats and re-renderings.",
+      "theoretical_impact": "A VN CCCD/tax/bank number that happens to look like a plain integer may be surrogated as generic PII (or not at all if it never appears as a structured field); format-preserving transformations (spaces, dots, country prefixes) may defeat exact-match restore or detection.",
+      "default_config_exposed": true,
+      "recommended_fix": "Add a pluggable jurisdiction pack (regex + checksum validators for VN CCCD/MST/bank account, phone), test round-trip under common formatting variants, and treat unvalidated numeric PII as tainted rather than trusted.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-L35-010",
+      "domain": "L3.5",
+      "title": "Judge invocation is skippable by construction and always passes tier1_denied=False",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/engine.py",
+          "lines": "2229-2243",
+          "symbol": "AegisEngine._l35_assess",
+          "observation": "should_invoke_judge(risk_tier, is_write, session_integrity, argument_taint_sources, persistent_taint_sources, tier1_denied=False) - read-only rules are forced to low_internal and tier1_denied is hard-coded False, so a call with clean-looking args and trusted integrity never reaches the semantic judge."
+        },
+        {
+          "file": "src/aegismcp/layers/l3_5_alignment_judge.py",
+          "lines": "507-547",
+          "symbol": "build_sanitized_judge_packet",
+          "observation": "The packet is bounded and the untrusted influence summary is truncated to fit max_input_tokens (512 default)."
+        }
+      ],
+      "broken_invariant": "High-impact multi-step workflows receive semantic review even when each individual call looks clean.",
+      "theoretical_impact": "If taint is lost or incomplete (e.g. via an indirect storage hop, see RT1-TAINT-016), args look clean and L3.5 is skipped - the last semantic backstop never runs. There is also no workflow-level or deferred judge.",
+      "default_config_exposed": false,
+      "recommended_fix": "Add a workflow-level judge (cumulative risk over a session, invoked at sink transitions regardless of per-call taint), and feed the real tier1_denied state instead of a constant.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-L35-011",
+      "domain": "L3.5",
+      "title": "Judge packet truncation can omit the decisive evidence",
+      "severity": "LOW",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/l3_5_alignment_judge.py",
+          "lines": "507-547",
+          "symbol": "build_sanitized_judge_packet",
+          "observation": "Untrusted observations are summarized and capped at max_input_tokens (512); the cap is enforced by truncation, not by evidence selection."
+        }
+      ],
+      "broken_invariant": "The judge sees all security-relevant evidence, or knows that it did not.",
+      "theoretical_impact": "A long tool output can push the malicious instruction past the cap while benign text fills the budget; the judge then rules on incomplete evidence without a signal.",
+      "default_config_exposed": false,
+      "recommended_fix": "Rank/deduplicate evidence before truncation, and add an explicit L35_PACKET_TRUNCATED marker that forces escalate (fail closed) when evidence was dropped.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-L35-012",
+      "domain": "L3.5",
+      "title": "L0 envelope HMAC falls back to a public constant",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/layers/engine.py",
+          "lines": "118",
+          "symbol": "AegisEngine.__init__",
+          "observation": "self._hitl_secret = hitl_secret or os.getenv('AEGISMCP_HITL_SECRET') or None"
+        },
+        {
+          "file": "src/aegismcp/layers/engine.py",
+          "lines": "140-144",
+          "symbol": "AegisEngine.__init__",
+          "observation": "The L0 HMAC key is the HITL secret when it is a string, else b'aegis-l0-ephemeral' - a constant that ships in the source. SinkGuard instead generates secrets.token_bytes(32) when no secret is given (sink_guard.py:1018-1019)."
+        }
+      ],
+      "broken_invariant": "Envelope signatures are unforgeable without a secret.",
+      "theoretical_impact": "With no AEGISMCP_HITL_SECRET, anyone reading the source can compute a valid-looking L0 envelope signature; the tag stops accidental collisions but is not an authentication boundary.",
+      "default_config_exposed": true,
+      "recommended_fix": "Generate a per-process random key (like SinkGuard) when no secret is configured, or require AEGISMCP_HITL_SECRET for persistent stores; never fall back to a source-visible constant.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-L5A-013",
+      "domain": "L5A",
+      "title": "Tool-discovery ranking is driven by model-generated (untrusted-influenced) queries",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/finops/gateway.py",
+          "lines": "542-554",
+          "symbol": "FinOpsGateway.handle_discovery",
+          "observation": "The discovery query is taken verbatim from the model's aegis_discover_tools arguments (query = str(arguments.get('query') or ''))."
+        },
+        {
+          "file": "src/aegismcp/finops/tool_pruner.py",
+          "lines": "381-415",
+          "symbol": "ToolCatalogIndex.search",
+          "observation": "Ranking is BM25 over query terms plus optional cluster boost; nothing distinguishes a user-intent query from an attacker-steered one."
+        }
+      ],
+      "broken_invariant": "FinOps pruning decisions are driven by trusted intent only.",
+      "theoretical_impact": "A poisoned tool response can steer the model to discover (or stop discovering) specific tools - tool hijacking or starvation - without any policy violation.",
+      "default_config_exposed": false,
+      "recommended_fix": "Bind discovery queries to the current user goal (reject or cap queries with low similarity to the trusted user turn), log every discovery with its query hash and the influencing taint sources, and prefer deterministic pre-fetch of tools mentioned by the user.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-L5A-014",
+      "domain": "L5A",
+      "title": "No automatic recovery when a later-needed tool was pruned",
+      "severity": "LOW",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/finops/gateway.py",
+          "lines": "542-554",
+          "symbol": "FinOpsGateway.handle_discovery",
+          "observation": "Recovery exists only as the model-initiated aegis_discover_tools meta-tool; if the model does not call it, a pruned tool is simply absent (the agent fails without a signal)."
+        }
+      ],
+      "broken_invariant": "A legitimate request for a pruned tool is answered with a safe fallback or an explicit error.",
+      "theoretical_impact": "Multi-department requests can silently lose the tool they need; the failure looks like model incompetence, not a pruning decision.",
+      "default_config_exposed": false,
+      "recommended_fix": "On a denied/unknown tool call, automatically run one discovery for that name and return a structured 'not active: here is how to discover' error instead of a bare denial.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-L5B-015",
+      "domain": "L5B",
+      "title": "Read-cache key omits the policy hash",
+      "severity": "LOW",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/finops/read_cache.py",
+          "lines": "106-119",
+          "symbol": "TaintPreservingReadCache._make_key",
+          "observation": "Key = session|server|tool|args-hash|l0-fingerprint. The policy sha256 is not part of the key (only the L0 fingerprint)."
+        },
+        {
+          "file": "src/aegismcp/finops/read_cache.py",
+          "lines": "218",
+          "symbol": "TaintPreservingReadCache.lookup",
+          "observation": "Mitigation: _is_cacheable re-checks the current policy on every lookup and the entry keeps its origin label, which the engine replays on hit."
+        }
+      ],
+      "broken_invariant": "A cached value is only served under the exact policy that produced it.",
+      "theoretical_impact": "After a mid-session policy swap to a different LOCKED policy, a still-READ_ONLY tool can serve a value cached under the older policy; the taint label is preserved, so the security impact is small, but provenance is wrong.",
+      "default_config_exposed": true,
+      "recommended_fix": "Add policy_sha256 (and the L2/L4 mode fingerprint) to the cache key.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-TAINT-016",
+      "domain": "L3",
+      "title": "Persistent taint store is unauthenticated and silently discarded on corruption; fingerprints are keyed per process",
+      "severity": "HIGH",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "A_MUST_FIX",
+      "evidence": [
+        {
+          "file": "src/aegismcp/core/taint_dag.py",
+          "lines": "467-499",
+          "symbol": "PersistentResourceTagStore.save / load",
+          "observation": "Saved as plain JSON; load() returns silently on OSError/ValueError (except: return) and on a non-dict payload, so a truncated or emptied file is indistinguishable from 'no persistent taint'."
+        },
+        {
+          "file": "src/aegismcp/core/taint_dag.py",
+          "lines": "361-366",
+          "symbol": "EntityFingerprinter.__init__ / fingerprint",
+          "observation": "The HMAC key defaults to secrets.token_bytes(32) per process; persisted fingerprints therefore cannot match a new process's fingerprints after restart unless the key is carried over."
+        }
+      ],
+      "broken_invariant": "Persistent taint survives restart and cannot be silently erased.",
+      "theoretical_impact": "A local attacker (or a crash) that corrupts/truncates the tag file makes previously tainted resources look clean after restart; even without tampering, a new random fingerprint key means saved tags no longer match new entities - persistent taint is effectively lost across sessions, exactly the indirect storage-hop case L3 is meant to cover.",
+      "default_config_exposed": true,
+      "recommended_fix": "Key the fingerprinter from a stable secret (OS keystore or explicit key), authenticate the persisted store (HMAC), fail closed on unreadable/corrupt state (raise, do not return), and log a taint-store integrity event.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-TRANSPORT-017",
+      "domain": "TRANSPORT",
+      "title": "Broad exception handling is pervasive; spot-checked stdio paths fail closed but coverage is unproven",
+      "severity": "LOW",
+      "confidence": "NEEDS_DYNAMIC_VERIFICATION",
+      "bucket": "C_THREAT_MODEL_BOUNDARY",
+      "evidence": [
+        {
+          "file": "src/aegismcp/proxy/stdio_wrapper.py",
+          "lines": "300-379",
+          "symbol": "reader loop",
+          "observation": "Oversized upstream line -> fail all pending + close; parse error -> fail pending; server-initiated request -> -32004 unless a bridge hook handles it. Fail-closed."
+        },
+        {
+          "file": "src/aegismcp/proxy/stdio_wrapper.py",
+          "lines": "436-459",
+          "symbol": "_forward",
+          "observation": "Request timeout closes the upstream connection and re-raises (no stale-response misalignment). Fail-closed."
+        }
+      ],
+      "broken_invariant": "Every error path in the request pipeline denies rather than allows.",
+      "theoretical_impact": "There are 100 broad exception handlers across proxy/ alone; the ones inspected fail closed, but a single fail-open handler anywhere would be a silent bypass. This cannot be settled by reading a sample.",
+      "default_config_exposed": true,
+      "recommended_fix": "Introduce a typed result for the request path (no bare excepts in security-relevant code), and add a test that monkeypatches every handler to raise and asserts the outcome is DENY.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-SMB-018",
+      "domain": "SMB_OPS",
+      "title": "Audit log is append-only plaintext JSONL with no tamper evidence",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "A_MUST_FIX",
+      "evidence": [
+        {
+          "file": "src/aegismcp/proxy/audit_sink.py",
+          "lines": "127-136",
+          "symbol": "RedactingAuditSink.write",
+          "observation": "Each event is json.dumps'd and appended with open('a'); there is no hash chain, sequence number, signature or fsync, and any local process can edit or delete lines."
+        }
+      ],
+      "broken_invariant": "Audit records are tamper-evident.",
+      "theoretical_impact": "An insider or a compromised agent can delete or rewrite the exact lines that would prove exfiltration; the audit trail cannot be trusted after the fact.",
+      "default_config_exposed": true,
+      "recommended_fix": "Hash-chain each line (prev_hash included) with a keyed MAC, add a monotonic sequence, fsync, and expose a `aegismcp audit verify` command; optionally ship to an append-only remote sink.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1-SMB-019",
+      "domain": "SMB_OPS",
+      "title": "Dashboard has no authentication even when bound to loopback",
+      "severity": "LOW",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/telemetry/dashboard_server.py",
+          "lines": "122-134",
+          "symbol": "Handler host-header check",
+          "observation": "DNS-rebinding is rejected by Host header validation, but there is no bearer token or session auth on any route."
+        },
+        {
+          "file": "src/aegismcp/telemetry/dashboard_server.py",
+          "lines": "243-253",
+          "symbol": "create_dashboard_server",
+          "observation": "Bind is loopback-only unless allow_remote=True; no auth layer is added for remote mode either (docstring says TLS/auth must terminate in front)."
+        }
+      ],
+      "broken_invariant": "Only the operator can read telemetry.",
+      "theoretical_impact": "On a shared SMB workstation or terminal server, any local user/process can read FinOps and audit summaries (which are redacted, limiting impact). Under --allow-remote with no fronting proxy the exposure is larger.",
+      "default_config_exposed": true,
+      "recommended_fix": "Add an optional bearer token / mTLS for the dashboard, and require an explicit acknowledgement when --allow-remote is used without TLS.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1-AUDIT-020",
+      "domain": "SMB_OPS",
+      "title": "Audit redaction is credential-shaped; business PII can persist in logs",
+      "severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {
+          "file": "src/aegismcp/proxy/audit_sink.py",
+          "lines": "29-60",
+          "symbol": "_GEMINI_KEY_RE / _BEARER_RE / _API_KEY_RE / _CREDENTIAL_KV_RE / _SENSITIVE_KEY_SUBSTRINGS",
+          "observation": "Redaction targets known key prefixes, Bearer/authorization forms and dict keys containing token/secret/password/credential/cookie. A customer list, payroll table, bank account number or CCCD under a neutral key is not redacted."
+        }
+      ],
+      "broken_invariant": "Sensitive business data never persists to audit files.",
+      "theoretical_impact": "Audit events carry server/tool names and some details; in SMB deployments with PII-processing tools, personal data can end up in a plaintext log file outside the vault's control.",
+      "default_config_exposed": true,
+      "recommended_fix": "Route audit details through the same L2 surrogate/vault pipeline (or drop details entirely for categories marked sensitive), and add VN identifier acknowledgement to the redaction test matrix.",
+      "verification_split": "dev_60"
+    }
+  ]
+}

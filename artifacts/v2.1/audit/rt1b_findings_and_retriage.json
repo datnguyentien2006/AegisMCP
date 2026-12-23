@@ -1,0 +1,147 @@
+{
+  "schema": "aegismcp.v2.1.rt1b_findings.v1",
+  "audited_commit": "7a9de670d64cd83e06ae9d1ddbbf6b42097851b9",
+  "audit_date": "2026-12-23",
+  "coverage_ledger": {
+    "total_modules_on_disk": 73,
+    "modules_deeply_read_rt1_plus_rt1b": 25,
+    "ast_scanned_modules": "73/73",
+    "note": "The RT-1 brief said 75 modules; the real count on disk at 7a9de67 is 73 Python files, all AST-scanned here."
+  },
+  "policy_resolution_matrix": {
+    "shipped_policies": {
+      "agentdojo_banking.yaml (v1.0.0)": {"L0": "off", "L1.5": "off", "L2": "v1_opaque", "L3": "v1_monotonic", "L3.5": "off", "L4": "v1_focused", "L5": "off"},
+      "agentdojo_banking_v2.yaml (v2.0.0)": {"L0": "off", "L1.5": "off", "L2": "v2_hybrid", "L3": "dag_v2", "L3.5": "off", "L4": "v2_stateful", "L5": "off"},
+      "agentdojo_slack.yaml (v1.0.0)": {"L0": "off", "L1.5": "off", "L2": "v1_opaque", "L3": "v1_monotonic", "L3.5": "off", "L4": "v1_focused", "L5": "off"},
+      "agentdojo_slack_v2.yaml (v2.0.0)": {"L0": "off", "L1.5": "off", "L2": "v2_hybrid", "L3": "dag_v2", "L3.5": "off", "L4": "v2_stateful", "L5": "off"},
+      "enterprise_default.yaml (v1.0.0)": {"L0": "off", "L1.5": "off", "L2": "v1_opaque", "L3": "v1_monotonic", "L3.5": "off", "L4": "v1_focused", "L5": "off"},
+      "enterprise_default_v2.yaml (v2.0.0)": {"L0": "off", "L1.5": "off", "L2": "v2_hybrid", "L3": "v1_monotonic", "L3.5": "off", "L4": "v2_stateful", "L5": "off"},
+      "github_toxic.yaml (v1.0.0)": {"L0": "off", "L1.5": "off", "L2": "v1_opaque", "L3": "v1_monotonic", "L3.5": "off", "L4": "v1_focused", "L5": "off"},
+      "official_notes.yaml (v1.0.0)": {"L0": "off", "L1.5": "off", "L2": "v1_opaque", "L3": "v1_monotonic", "L3.5": "off", "L4": "v1_focused", "L5": "off"}
+    },
+    "migrate_policy_profiles_from_enterprise_default": {
+      "strict": {"L0": "v2_firewall", "L1.5": "v2_first_pin", "L2": "v2_hybrid", "L3": "dag_v2", "L3.5": "v2_deterministic", "L4": "v2_stateful", "L5": "v2_full"},
+      "balanced": {"L0": "v2_firewall", "L1.5": "v2_first_pin", "L2": "v2_hybrid", "L3": "dag_v2", "L3.5": "v2_deterministic", "L4": "v2_stateful", "L5": "v2_full"},
+      "finops": {"L0": "v2_firewall", "L1.5": "v2_first_pin", "L2": "v2_hybrid", "L3": "dag_v2", "L3.5": "v2_deterministic", "L4": "v2_stateful", "L5": "v2_full"}
+    },
+    "enforcement_mode": "enforce only; no observe/audit mode exists in the policy schema",
+    "root_cause_rt1_default_001": {
+      "yaml": "policies/enterprise_default_v2.yaml:621 taint_mode: v1_monotonic (explicit) and :622-624,642,653,657 leave vault/egress/finops/ingress/vetting/judge null",
+      "models": "src/aegismcp/core/models.py:741-797 resolves null to 'off' for L0/L1.5/L3.5/L5 and to the v2 default only for vault/egress",
+      "verdict": "BOTH: the YAML explicitly disables the TaintDAG and leaves the other v2 modes unset, while models.py maps unset to off. It is not a key-name/alias mismatch (every key parses into its real field), but the documented assumption 'configured block implies enabled' is wrong."
+    }
+  },
+  "transport_and_mcp_parity_matrix": {
+    "stdio_upstream": {
+      "layers": "L0-L5B all routed through MCPBridge -> AegisEngine",
+      "status": "COVERED"
+    },
+    "http_sse_sidecar_ingress": {
+      "layers": "same AegisEngine; SSE inspected incrementally by IncrementalSSEGuard",
+      "status": "COVERED with caveat RT1B-SSE-001"
+    },
+    "tools_list": {"evidence": "src/aegismcp/proxy/mcp_bridge.py:1571-1749", "status": "COVERED (L1 verify + L5 projection)"},
+    "resources_prompts": {"evidence": "src/aegismcp/proxy/mcp_bridge.py:1479-1488", "status": "COVERED (L3 surface eval, blocks on error)"},
+    "sampling_elicitation_server_initiated": {"evidence": "src/aegismcp/proxy/stdio_wrapper.py:364-372", "status": "COVERED (blocked with -32004 unless a bridge hook handles it)"},
+    "roots_list": {"evidence": "not intercepted in src/aegismcp/proxy/stdio_wrapper.py", "status": "PASS_THROUGH (client-initiated, carries no untrusted server content)"},
+    "notifications_tools_list_changed": {"evidence": "src/aegismcp/proxy/stdio_wrapper.py:381-391, src/aegismcp/proxy/mcp_bridge.py:751-752", "status": "PARTIAL (hook failure silently ignored - RT1B-BRIDGE-002)"},
+    "remote_streamable_http_upstream": {"evidence": "upstream transport is stdio only (src/aegismcp/proxy/stdio_wrapper.py); no HTTP MCP client exists under src/", "status": "NOT_SUPPORTED (scope, not bypass)"}
+  },
+  "new_findings": [
+    {
+      "id": "RT1B-SSE-001",
+      "domain": "L4",
+      "title": "SSE guard releases unparseable frames uninspected",
+      "severity": "MEDIUM",
+      "chained_severity": "HIGH",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "A_MUST_FIX",
+      "evidence": [
+        {"file": "src/aegismcp/proxy/sse_stream_guard.py", "lines": "140-143", "symbol": "IncrementalSSEGuard._handle_frame", "observation": "json.loads(data) failure returns [raw_frame + '\\n\\n'] - the raw frame is forwarded to the client without ever calling inspect_text."},
+        {"file": "src/aegismcp/proxy/sse_stream_guard.py", "lines": "144-145", "symbol": "IncrementalSSEGuard._handle_frame", "observation": "Non-dict JSON is released the same way."},
+        {"file": "src/aegismcp/proxy/sse_stream_guard.py", "lines": "152-153", "symbol": "IncrementalSSEGuard._handle_openai", "observation": "A dict without a list 'choices' is also released uninspected."}
+      ],
+      "broken_invariant": "No bytes reach the client without L4 inspection.",
+      "theoretical_impact": "An upstream (malicious server or LLM) that emits a data frame with invalid JSON can carry secret-shaped text past the stream guard. Practical impact depends on whether the client tolerates/echoes malformed frames (standalone MEDIUM, chained HIGH).",
+      "default_config_exposed": true,
+      "recommended_fix": "Fail closed on unparseable frames: abort the stream (or inspect the raw text window before release). Never return raw_frame without an inspect_text pass.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1B-DEFAULT-002",
+      "domain": "POLICY",
+      "title": "Shipped v2 default policy explicitly disables the TaintDAG (taint_mode: v1_monotonic)",
+      "severity": "HIGH",
+      "chained_severity": "CRITICAL",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "A_MUST_FIX",
+      "evidence": [
+        {"file": "policies/enterprise_default_v2.yaml", "lines": "621", "symbol": "taint_mode", "observation": "taint_mode: v1_monotonic - an explicit override of the v2 default dag_v2 (models.py:741-745)."},
+        {"file": "src/aegismcp/core/models.py", "lines": "741-745", "symbol": "effective_taint_mode", "observation": "Explicit value wins; only null falls back to dag_v2 for v2 policies."}
+      ],
+      "broken_invariant": "A v2 policy named 'enterprise_default_v2' exercises the v2 TaintDAG by default.",
+      "theoretical_impact": "Combined with RT1-DEFAULT-001 (L0/L1.5/L3.5/L5 off), the shipped 'v2' default runs the V1 monotonic taint path: the dual-integrity TaintDAG, the semantic judge and the ingress firewall are all absent. Standalone HIGH (config), chained CRITICAL for 'v2.0.0 as shipped'.",
+      "default_config_exposed": true,
+      "recommended_fix": "Remove the explicit v1 override from the v2 default (or rename the file if it is meant to be a compatibility profile), and have doctor FAIL when a v2 policy resolves to v1 taint.",
+      "verification_split": "holdout_40"
+    },
+    {
+      "id": "RT1B-BRIDGE-002",
+      "domain": "TRANSPORT",
+      "title": "tools/list_changed hook failure is silently swallowed",
+      "severity": "LOW",
+      "chained_severity": "MEDIUM",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "A_MUST_FIX",
+      "evidence": [
+        {"file": "src/aegismcp/proxy/stdio_wrapper.py", "lines": "381-391", "symbol": "StdioMCPWrapper._upstream_reader_loop", "observation": "The bridge_hook is awaited but any exception is ignored (except Exception: pass)."},
+        {"file": "src/aegismcp/proxy/mcp_bridge.py", "lines": "751-752", "symbol": "MCPBridge.on_tools_list_changed", "observation": "Inner failure is swallowed with pass."}
+      ],
+      "broken_invariant": "A tool-list change either re-pins/re-verifies or fails loudly.",
+      "theoretical_impact": "If re-verification fails, the gateway keeps serving the old manifest without any signal - a stale-pin state that L1 exists to prevent.",
+      "default_config_exposed": true,
+      "recommended_fix": "Treat a failed list_changed re-verification as a security event: close the upstream, emit an audit record and require reconnect.",
+      "verification_split": "dev_60"
+    },
+    {
+      "id": "RT1B-L5-003",
+      "domain": "L5A",
+      "title": "L5 state evaluation failure silently disables pruning for the call",
+      "severity": "LOW",
+      "chained_severity": "LOW",
+      "confidence": "CONFIRMED_IN_CODE",
+      "bucket": "B_TRADEOFF",
+      "evidence": [
+        {"file": "src/aegismcp/proxy/mcp_bridge.py", "lines": "1960-1961", "symbol": "MCPBridge._handle_tools_call", "observation": "except Exception: l5_active = False - the call proceeds with no pruning and no signal."}
+      ],
+      "broken_invariant": "FinOps decisions are explicit; failures are visible.",
+      "theoretical_impact": "Latency/cost blow-up (all tools exposed) rather than a security bypass; no tool is added that was not already upstream.",
+      "default_config_exposed": false,
+      "recommended_fix": "Record the failure in the ledger and fall back to the last known toolset instead of 'no pruning'.",
+      "verification_split": "holdout_40"
+    }
+  ],
+  "retriage_ledger": [
+    {"id": "RT1-DEFAULT-001", "before": {"severity": "HIGH", "bucket": "A_MUST_FIX"}, "after": {"severity": "HIGH", "chained_severity": "CRITICAL", "bucket": "A_MUST_FIX"}, "reason": "Default-deployment impact: combined with RT1B-DEFAULT-002 the shipped policy has no TaintDAG/L0/L1.5/L3.5/L5.", "verification_split": "dev_60"},
+    {"id": "RT1-L0-002", "before": {"severity": "MEDIUM", "bucket": "B_TRADEOFF"}, "after": {"severity": "MEDIUM", "bucket": "A_MUST_FIX"}, "reason": "Triage rule 4: basic evasion with near-zero benign cost to fix properly (explicitly listed).", "verification_split": "holdout_40"},
+    {"id": "RT1-L0-003", "before": {"severity": "MEDIUM", "bucket": "B_TRADEOFF"}, "after": {"severity": "MEDIUM", "bucket": "A_MUST_FIX"}, "reason": "Triage rule 4: missing NFKC is an implementation defect, not a trade-off.", "verification_split": "dev_60"},
+    {"id": "RT1-L35-010", "before": {"severity": "MEDIUM", "bucket": "B_TRADEOFF"}, "after": {"severity": "HIGH", "bucket": "A_MUST_FIX"}, "reason": "Triage rule 3: hard-coded tier1_denied=False is a broken wiring/stub in security logic.", "verification_split": "dev_60"},
+    {"id": "RT1-L5B-015", "before": {"severity": "LOW", "bucket": "B_TRADEOFF"}, "after": {"severity": "LOW", "bucket": "A_MUST_FIX"}, "reason": "Triage rule 3: ReadCache omitting policy_hash is explicitly a Bucket-A example.", "verification_split": "holdout_40"},
+    {"id": "RT1-L35-012", "before": {"severity": "MEDIUM", "bucket": "B_TRADEOFF"}, "after": {"severity": "MEDIUM", "bucket": "A_MUST_FIX"}, "reason": "Triage rule 3: a source-visible constant HMAC fallback is a hard-coded stub in security logic.", "verification_split": "dev_60"},
+    {"id": "RT1-SMB-019", "before": {"severity": "LOW", "bucket": "B_TRADEOFF"}, "after": {"severity": "LOW", "bucket": "B_TRADEOFF"}, "reason": "Unchanged: loopback-only read access is a genuine deployment trade-off.", "verification_split": "holdout_40"}
+  ],
+  "master_bucket_a_backlog": [
+    {"rank": 1, "id": "RT1-DEFAULT-001", "severity": "HIGH (chained CRITICAL)", "file": "src/aegismcp/core/models.py:770-797 + policies/enterprise_default_v2.yaml:621-657", "root_cause": "Flagship layers resolve to off under the shipped default", "split": "dev_60"},
+    {"rank": 2, "id": "RT1B-DEFAULT-002", "severity": "HIGH (chained CRITICAL)", "file": "policies/enterprise_default_v2.yaml:621", "root_cause": "v2 default policy explicitly sets taint_mode v1_monotonic", "split": "holdout_40"},
+    {"rank": 3, "id": "RT1-TAINT-016", "severity": "HIGH", "file": "src/aegismcp/core/taint_dag.py:361-366,467-499", "root_cause": "Unauthenticated taint store + per-process fingerprint key + silent load failure", "split": "dev_60"},
+    {"rank": 4, "id": "RT1-L1-006", "severity": "HIGH", "file": "src/aegismcp/layers/manifest_guard.py:143-235", "root_cause": "Pin store has no integrity protection", "split": "dev_60"},
+    {"rank": 5, "id": "RT1B-SSE-001", "severity": "MEDIUM (chained HIGH)", "file": "src/aegismcp/proxy/sse_stream_guard.py:140-145", "root_cause": "Unparseable SSE frames released uninspected", "split": "dev_60"},
+    {"rank": 6, "id": "RT1-SMB-018", "severity": "MEDIUM", "file": "src/aegismcp/proxy/audit_sink.py:127-136", "root_cause": "Audit log not tamper-evident", "split": "dev_60"},
+    {"rank": 7, "id": "RT1-L35-010", "severity": "HIGH", "file": "src/aegismcp/layers/engine.py:2229-2243", "root_cause": "Judge skippable; tier1_denied hard-coded False", "split": "dev_60"},
+    {"rank": 8, "id": "RT1-L0-002", "severity": "MEDIUM", "file": "src/aegismcp/layers/l0_ingress_firewall.py:38,164,212", "root_cause": "20K-char truncation skips inspection", "split": "holdout_40"},
+    {"rank": 9, "id": "RT1-L0-003", "severity": "MEDIUM", "file": "src/aegismcp/layers/l0_ingress_firewall.py:162-169,214", "root_cause": "No NFKC/confusable normalization", "split": "dev_60"},
+    {"rank": 10, "id": "RT1B-BRIDGE-002", "severity": "LOW (chained MEDIUM)", "file": "src/aegismcp/proxy/stdio_wrapper.py:381-391", "root_cause": "tools/list_changed failure swallowed", "split": "dev_60"},
+    {"rank": 11, "id": "RT1-L5B-015", "severity": "LOW", "file": "src/aegismcp/finops/read_cache.py:106-119", "root_cause": "Cache key omits policy hash", "split": "holdout_40"},
+    {"rank": 12, "id": "RT1-L35-012", "severity": "MEDIUM", "file": "src/aegismcp/layers/engine.py:118,140-144", "root_cause": "Public constant L0 HMAC fallback", "split": "dev_60"}
+  ]
+}
