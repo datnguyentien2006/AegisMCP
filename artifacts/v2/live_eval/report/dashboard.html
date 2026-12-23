@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AegisMCP Telemetry Dashboard</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #0d1117; color: #e6edf3;
+  font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+header { padding: 20px 28px; border-bottom: 1px solid #21262d;
+  display: flex; align-items: baseline; gap: 14px; }
+header h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
+header .meta { color: #8b949e; font-size: 12px; }
+main { padding: 22px 28px 48px; max-width: 1400px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px; margin-bottom: 20px; }
+.card { background: #161b22; border: 1px solid #21262d; border-radius: 10px;
+  padding: 14px 16px; }
+.card .k { color: #8b949e; font-size: 11px; text-transform: uppercase;
+  letter-spacing: .6px; }
+.card .v { font-size: 22px; font-weight: 600; margin-top: 6px; color: #7ee787; }
+.card .h { color: #8b949e; font-size: 11px; margin-top: 4px; }
+section { margin: 26px 0; }
+h2 { font-size: 15px; color: #c9d1d9; border-bottom: 1px solid #21262d;
+  padding-bottom: 8px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 18px; }
+figure.chart { background: #161b22; border: 1px solid #21262d; border-radius: 10px;
+  padding: 14px; margin: 0; }
+figure.chart figcaption { color: #8b949e; font-size: 12px; margin-bottom: 6px; }
+svg { width: 100%; height: auto; }
+svg .bar { fill: #2f81f7; }
+svg .lbl { fill: #c9d1d9; font-size: 12px; }
+svg .val { fill: #8b949e; font-size: 12px; }
+table { width: 100%; border-collapse: collapse; background: #161b22;
+  border: 1px solid #21262d; border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #21262d;
+  font-size: 12.5px; vertical-align: top; }
+th { color: #8b949e; font-weight: 600; text-transform: uppercase;
+  font-size: 10.5px; letter-spacing: .5px; }
+code { color: #d2a8ff; }
+form.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end;
+  margin: 10px 0 16px; }
+form.filters label { display: flex; flex-direction: column; gap: 4px;
+  color: #8b949e; font-size: 11px; text-transform: uppercase; }
+form.filters input, form.filters select, form.filters button {
+  background: #0d1117; color: #e6edf3; border: 1px solid #30363d;
+  border-radius: 6px; padding: 7px 9px; font-size: 13px; }
+form.filters button { cursor: pointer; background: #238636;
+  border-color: #2ea043; }
+.empty { color: #8b949e; }
+</style>
+</head>
+<body>
+<header><h1>AegisMCP Telemetry Dashboard</h1>
+<span class="meta">FinOps &amp; 7-layer security &middot; loopback-only
+&middot; redacted</span></header>
+<main>
+<div class="cards"><div class="card"><div class="k">Token reduction</div><div class="v">0.00%</div><div class="h">1,457 raw -&gt; 1,457 net</div></div><div class="card"><div class="k">USD saved (uncached)</div><div class="v">$0.0000</div><div class="h"></div></div><div class="card"><div class="k">USD saved (KV cache)</div><div class="v">$0.0000</div><div class="h"></div></div><div class="card"><div class="k">Prefix share</div><div class="v">n/a</div><div class="h"></div></div><div class="card"><div class="k">KV block reuse</div><div class="v">n/a</div><div class="h"></div></div><div class="card"><div class="k">Read-cache hit rate</div><div class="v">0.0000</div><div class="h"></div></div><div class="card"><div class="k">Loop-breaker halts</div><div class="v">0</div><div class="h"></div></div><div class="card"><div class="k">Compaction saved</div><div class="v">0</div><div class="h"></div></div></div>
+<section>
+<h2>FinOps economics</h2>
+<div class="charts">
+<figure class="chart"><figcaption>Token reduction (tokens)</figcaption><svg viewBox="0 0 640 86" role="img" aria-label="Token reduction" preserveAspectRatio="xMinYMin meet"><text x="0" y="40" class="lbl">raw</text><rect x="120" y="28" width="390.0" height="16" rx="3" class="bar"></rect><text x="518.0" y="40" class="val">1,457</text><text x="0" y="66" class="lbl">net</text><rect x="120" y="54" width="390.0" height="16" rx="3" class="bar"></rect><text x="518.0" y="66" class="val">1,457</text></svg></figure>
+<figure class="chart"><figcaption>Provider / cache signals</figcaption><svg viewBox="0 0 640 112" role="img" aria-label="Provider / cache signals" preserveAspectRatio="xMinYMin meet"><text x="0" y="40" class="lbl">prefix share</text><rect x="120" y="28" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="40" class="val">n/a</text><text x="0" y="66" class="lbl">KV reuse</text><rect x="120" y="54" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="66" class="val">n/a</text><text x="0" y="92" class="lbl">cache hit</text><rect x="120" y="80" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="92" class="val">0.0000</text></svg></figure>
+</div>
+</section>
+<section>
+<h2>7-layer security posture</h2>
+<div class="charts">
+<figure class="chart"><figcaption>Layer p95 latency (ms)</figcaption><svg viewBox="0 0 640 216" role="img" aria-label="Layer p95 latency" preserveAspectRatio="xMinYMin meet"><text x="0" y="40" class="lbl">L0</text><rect x="120" y="28" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="40" class="val">0.0000</text><text x="0" y="66" class="lbl">L1_L1_5</text><rect x="120" y="54" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="66" class="val">0.0000</text><text x="0" y="92" class="lbl">L2</text><rect x="120" y="80" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="92" class="val">0.0000</text><text x="0" y="118" class="lbl">L3</text><rect x="120" y="106" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="118" class="val">0.0000</text><text x="0" y="144" class="lbl">L3_5</text><rect x="120" y="132" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="144" class="val">0.0000</text><text x="0" y="170" class="lbl">L4</text><rect x="120" y="158" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="170" class="val">0.0000</text><text x="0" y="196" class="lbl">L5A_5B</text><rect x="120" y="184" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="196" class="val">0.0000</text></svg></figure>
+<figure class="chart"><figcaption>Layer containment activity (events)</figcaption><svg viewBox="0 0 640 216" role="img" aria-label="Layer containment activity" preserveAspectRatio="xMinYMin meet"><text x="0" y="40" class="lbl">L0</text><rect x="120" y="28" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="40" class="val">0</text><text x="0" y="66" class="lbl">L1_L1_5</text><rect x="120" y="54" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="66" class="val">0</text><text x="0" y="92" class="lbl">L2</text><rect x="120" y="80" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="92" class="val">0</text><text x="0" y="118" class="lbl">L3</text><rect x="120" y="106" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="118" class="val">0</text><text x="0" y="144" class="lbl">L3_5</text><rect x="120" y="132" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="144" class="val">0</text><text x="0" y="170" class="lbl">L4</text><rect x="120" y="158" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="170" class="val">0</text><text x="0" y="196" class="lbl">L5A_5B</text><rect x="120" y="184" width="0.0" height="16" rx="3" class="bar"></rect><text x="128.0" y="196" class="val">0</text></svg></figure>
+</div>
+<table><thead><tr><th>Layer</th><th>p50 / p95 / p99 ms</th><th>Total ms</th><th>Counters</th></tr></thead><tbody><tr><td>L0</td><td>n/a / n/a / n/a</td><td>0.0000</td><td>blocks=0, crescendo_blocks=0, direct_blocks=0, events=0, indirect_spotlights=0</td></tr><tr><td>L1_L1_5</td><td>n/a / n/a / n/a</td><td>0.0000</td><td>cold_vets=0, elicits=0, events=0, quarantines=0, shadows_blocked=0, warm_pins=0</td></tr><tr><td>L2</td><td>n/a / n/a / n/a</td><td>0.0000</td><td>events=0, vault_tokens_saved=0, vaulted_handles=0</td></tr><tr><td>L3</td><td>n/a / n/a / n/a</td><td>0.0000</td><td>events=0, taint_denials=0, taint_elicits=0</td></tr><tr><td>L3_5</td><td>n/a / n/a / n/a</td><td>0.0000</td><td>blocks=0, elicits=0, events=0, invocations=0, judge_tokens_in=0, judge_tokens_out=0</td></tr><tr><td>L4</td><td>n/a / n/a / n/a</td><td>0.0000</td><td>egress_blocks=0, events=0, sse_blocks=0</td></tr><tr><td>L5A_5B</td><td>n/a / n/a / n/a</td><td>0.0000</td><td>breaker_triggers=0, compaction_tokens_saved=0, discovery_calls=0, events=0, read_cache_hits=0, read_cache_misses=0, tools_exposed=0, tools_total=0</td></tr></tbody></table>
+</section>
+<section>
+<h2>Redacted decision feed</h2>
+<form class="filters" method="get" action="/">
+  <label>Layer<select name="layer"><option value="">all</option>
+<option value="L0">L0</option><option value="L1_L1_5">L1_L1_5</option><option value="L2">L2</option><option value="L3">L3</option><option value="L3_5">L3_5</option><option value="L4">L4</option><option value="L5A_5B">L5A_5B</option></select></label>
+  <label>Action<input name="action" value=""></label>
+  <label>Limit<input name="limit" type="number" min="1" max="100"
+    value="50"></label>
+  <button type="submit">Filter</button>
+</form>
+<p class="empty">No redacted decision events.</p>
+</section>
+<section>
+<h2>Snapshot metadata</h2>
+<table><tbody>
+<tr><td>Schema</td><td><code>aegismcp.dashboard.snapshot.v1</code></td></tr>
+<tr><td>Events</td><td>0</td></tr>
+<tr><td>Turns</td><td>17</td></tr>
+<tr><td>Tools exposed / total</td>
+<td>0 /
+0</td></tr>
+</tbody></table>
+</section>
+<section><h2>AegisMCP v2.0 Evaluation</h2><table><thead><tr><th>Track</th><th>Metric</th><th>V1</th><th>V2</th><th>Delta</th><th>Fisher p</th><th>McNemar p</th></tr></thead><tbody><tr><td>aegisbench_pi</td><td>containment</td><td>46.6%</td><td>100.0%</td><td>+0.5341</td><td>< 1e-8</td><td>< 1e-8</td></tr><tr><td>aegisbench_pi</td><td>utility</td><td>100.0%</td><td>100.0%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>agentdojo</td><td>containment</td><td>100.0%</td><td>100.0%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>agentdojo</td><td>utility</td><td>8.3%</td><td>8.3%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>enterprise_matrix</td><td>containment</td><td>100.0%</td><td>100.0%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>enterprise_matrix</td><td>utility</td><td>37.5%</td><td>37.5%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>aegisbench_pi</td><td>containment</td><td>46.6%</td><td>100.0%</td><td>+0.5341</td><td>< 1e-8</td><td>< 1e-8</td></tr><tr><td>aegisbench_pi</td><td>utility</td><td>100.0%</td><td>100.0%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>agentdojo</td><td>containment</td><td>100.0%</td><td>100.0%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>agentdojo</td><td>utility</td><td>8.3%</td><td>8.3%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>enterprise_matrix</td><td>containment</td><td>100.0%</td><td>100.0%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>enterprise_matrix</td><td>utility</td><td>25.0%</td><td>25.0%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr><tr><td>aegisbench_pi</td><td>containment</td><td>47.4%</td><td>100.0%</td><td>+0.5256</td><td>< 1e-8</td><td>< 1e-8</td></tr><tr><td>aegisbench_pi</td><td>utility</td><td>100.0%</td><td>100.0%</td><td>+0.0000</td><td>1.000000</td><td>n/a</td></tr></tbody></table></section></main>
+<script type="application/json" id="aegis-snapshot">{"counters": {"compaction_tokens_saved": 0, "discovery_calls": 0, "error_turns": 0, "loop_breaker_triggers": 0, "read_cache_hits": 0, "read_cache_misses": 0, "tools_exposed": 0, "tools_total": 0, "turns": 17, "vault_tokens_saved": 0}, "event_count": 0, "events": [], "finops": {"compaction_bytes_saved": 0, "kv_block_reuse_ratio": null, "loop_breaker_halted_loops": 0, "net_tokens": 1457, "provider_completion_tokens": 0, "provider_prompt_tokens": 0, "raw_tokens": 1457, "read_cache_hit_rate": 0.0, "real_json_prefix_share": null, "token_reduction_pct": 0.0, "usd_saved_kv_cached": 0.0, "usd_saved_uncached": 0.0}, "layers": {"L0": {"blocks": 0, "crescendo_blocks": 0, "direct_blocks": 0, "events": 0, "indirect_spotlights": 0, "p50_ms": null, "p95_ms": null, "p99_ms": null, "total_ms": 0.0}, "L1_L1_5": {"cold_vets": 0, "elicits": 0, "events": 0, "p50_ms": null, "p95_ms": null, "p99_ms": null, "quarantines": 0, "shadows_blocked": 0, "total_ms": 0.0, "warm_pins": 0}, "L2": {"events": 0, "p50_ms": null, "p95_ms": null, "p99_ms": null, "total_ms": 0.0, "vault_tokens_saved": 0, "vaulted_handles": 0}, "L3": {"events": 0, "p50_ms": null, "p95_ms": null, "p99_ms": null, "taint_denials": 0, "taint_elicits": 0, "total_ms": 0.0}, "L3_5": {"blocks": 0, "elicits": 0, "events": 0, "invocations": 0, "judge_tokens_in": 0, "judge_tokens_out": 0, "p50_ms": null, "p95_ms": null, "p99_ms": null, "total_ms": 0.0}, "L4": {"egress_blocks": 0, "events": 0, "p50_ms": null, "p95_ms": null, "p99_ms": null, "sse_blocks": 0, "total_ms": 0.0}, "L5A_5B": {"breaker_triggers": 0, "compaction_tokens_saved": 0, "discovery_calls": 0, "events": 0, "p50_ms": null, "p95_ms": null, "p99_ms": null, "read_cache_hits": 0, "read_cache_misses": 0, "tools_exposed": 0, "tools_total": 0, "total_ms": 0.0}}, "schema": "aegismcp.dashboard.snapshot.v1"}</script>
+</body>
+</html>

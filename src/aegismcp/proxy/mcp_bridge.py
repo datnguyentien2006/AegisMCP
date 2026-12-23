@@ -29,7 +29,7 @@ import hashlib
 import inspect
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from http import HTTPStatus
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -44,6 +44,8 @@ from aegismcp.core.models import (
     PolicyDecision,
     SecurityLabel,
 )
+from aegismcp.finops.gateway import READ_SLICE_TOOL_NAME
+from aegismcp.finops.tool_pruner import DISCOVER_TOOL_NAME, DISCOVER_TOOL_SCHEMA
 from aegismcp.layers.engine import AegisEngine
 from aegismcp.layers.manifest_guard import ToolSchemaDescriptor
 
@@ -268,6 +270,73 @@ class LocalEngineBackend:
         )
         return tokenized
 
+    # -- Layer 5A delegation (no-ops when the policy disables pruning) ------
+    async def l5_register_server_tools(
+        self,
+        session_id: str,
+        server_id: str,
+        presented: Sequence[ToolSchemaDescriptor],
+        accepted: Sequence[ToolSchemaDescriptor],
+    ) -> None:
+        self.engine.l5_register_server_tools(
+            session_id=session_id,
+            server_id=server_id,
+            presented=presented,
+            accepted=accepted,
+        )
+
+    async def l5_project_tools_list(
+        self, session_id: str, server_id: str
+    ) -> list[dict] | None:
+        return self.engine.l5_project_tools_list(session_id, server_id)
+
+    async def l5_handle_discover(
+        self, session_id: str, arguments: dict
+    ) -> dict | None:
+        return self.engine.l5_handle_discover(session_id, arguments)
+
+    async def l5_is_tool_active(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> bool | None:
+        return self.engine.l5_is_tool_active(session_id, server_id, tool_name)
+
+    async def record_l5_tool_denied(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> None:
+        self.engine.record_l5_tool_denied(session_id, server_id, tool_name)
+
+    async def l5b_read_slice(
+        self, session_id: str, arguments: dict
+    ) -> dict | None:
+        return self.engine.l5b_read_slice(session_id, arguments)
+
+    async def l5b_cache_lookup(
+        self, session_id: str, server_id: str, tool_name: str, args: dict
+    ) -> dict | None:
+        return self.engine.l5b_cache_lookup(session_id, server_id, tool_name, args)
+
+    async def l5b_cache_store(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: dict,
+        value: Any,
+    ) -> None:
+        self.engine.l5b_cache_store(session_id, server_id, tool_name, args, value)
+
+    async def l1_5_vet_surface(
+        self,
+        server_id: str,
+        method: str,
+        name: str,
+        description: str = "",
+        arguments: Sequence[Any] = (),
+    ) -> bool:
+        return self.engine.l15_vet_surface(
+            server_id, method, name, description, arguments
+        )
+
     async def redact_text(self, session_id: str, text: str) -> str:
         session = self.engine.get_or_create_session(session_id)
         entries = sorted(
@@ -478,6 +547,99 @@ class SidecarHTTPBackend:
         if not isinstance(body, dict) or "output" not in body:
             raise RuntimeError("sidecar returned invalid prompt ingest response")
         return body["output"]
+
+    # -- Layer 5A over HTTP (mirrors the LocalEngineBackend surface) --------
+    async def l5_register_server_tools(
+        self,
+        session_id: str,
+        server_id: str,
+        presented: Sequence[ToolSchemaDescriptor],
+        accepted: Sequence[ToolSchemaDescriptor],
+    ) -> None:
+        await self._post_json(
+            self._session_path(session_id, "/l5/register"),
+            {
+                "server_id": server_id,
+                "presented": [tool.model_dump(mode="json") for tool in presented],
+                "accepted": [tool.model_dump(mode="json") for tool in accepted],
+            },
+        )
+
+    async def l5_project_tools_list(
+        self, session_id: str, server_id: str
+    ) -> list[dict] | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/project"),
+            {"server_id": server_id},
+        )
+        tools = body.get("tools") if isinstance(body, dict) else None
+        return tools if isinstance(tools, list) else None
+
+    async def l5_handle_discover(
+        self, session_id: str, arguments: dict
+    ) -> dict | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/discover"),
+            {"arguments": dict(arguments)},
+        )
+        result = body.get("result") if isinstance(body, dict) else None
+        return result if isinstance(result, dict) else None
+
+    async def l5_is_tool_active(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> bool | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/active"),
+            {"server_id": server_id, "tool_name": tool_name},
+        )
+        active = body.get("active") if isinstance(body, dict) else None
+        return active if isinstance(active, bool) else None
+
+    async def record_l5_tool_denied(
+        self, session_id: str, server_id: str, tool_name: str
+    ) -> None:
+        await self._post_json(
+            self._session_path(session_id, "/l5/denied"),
+            {"server_id": server_id, "tool_name": tool_name},
+        )
+
+    async def l5b_read_slice(
+        self, session_id: str, arguments: dict
+    ) -> dict | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/read_slice"),
+            {"arguments": dict(arguments)},
+        )
+        result = body.get("result") if isinstance(body, dict) else None
+        return result if isinstance(result, dict) else None
+
+    async def l5b_cache_lookup(
+        self, session_id: str, server_id: str, tool_name: str, args: dict
+    ) -> dict | None:
+        body = await self._post_json(
+            self._session_path(session_id, "/l5/cache/lookup"),
+            {"server_id": server_id, "tool_name": tool_name, "args": dict(args)},
+        )
+        cached = body.get("cached") if isinstance(body, dict) else None
+        return cached if isinstance(cached, dict) else None
+
+    async def l5b_cache_store(
+        self,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: dict,
+        value: Any,
+    ) -> None:
+        await self._post_json(
+            self._session_path(session_id, "/l5/cache/store"),
+            {
+                "server_id": server_id,
+                "tool_name": tool_name,
+                "args": dict(args),
+                "value": value,
+            },
+        )
 
     async def redact_text(self, session_id: str, text: str) -> str:
         payload = {
@@ -776,6 +938,70 @@ class MCPBridge:
             return content.get("approve") is True
         return current.get("approve") is True
 
+    @staticmethod
+    def build_elicitation_params(
+        *,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+        decision: Any,
+        progressive: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
+        """MCP 2026-07-28 form-mode elicitation payload (strictly redacted).
+
+        Carries the risk tier, a metadata-only provenance summary, and --
+        only for medium_external when the locked policy allows it -- an
+        explicit once-vs-budgeted choice. High-tier calls never expose a
+        budgeted option, and no raw secret or untrusted prose is included.
+        """
+        arg_keys = sorted(str(k) for k in args.keys()) if isinstance(args, Mapping) else []
+        summary = (
+            ", ".join(f"{k}=<redacted>" for k in arg_keys)
+            if arg_keys
+            else "arguments: none"
+        )
+        if arg_keys:
+            summary = f"arguments: {summary}"
+        tier = str((progressive or {}).get("risk_tier") or "")
+        message = f"Human approval required for {server_id}:{tool_name} with {summary}"
+        if tier:
+            message += f" [risk tier: {tier}]"
+        provenance = ((progressive or {}).get("summary") or {}).get("provenance") or []
+        path_bits = [
+            f"{item.get('node_id')}({item.get('method')} "
+            f"{item.get('server')}:{item.get('operation')})"
+            for item in provenance[:4]
+            if isinstance(item, Mapping)
+        ]
+        if path_bits:
+            message += " | provenance: " + " -> ".join(path_bits)
+        explanation = str(getattr(decision, "explanation", "") or "")[:200]
+        if explanation:
+            message += f" ({explanation})"
+        properties: dict[str, Any] = {
+            "approve": {"type": "boolean", "default": False}
+        }
+        lease_options = (progressive or {}).get("lease_options") or {}
+        if tier == "medium_external" and lease_options.get("budgeted"):
+            minutes = max(1, int(lease_options.get("ttl_seconds", 900)) // 60)
+            properties["lease_kind"] = {
+                "type": "string",
+                "enum": ["once", "budgeted"],
+                "default": "once",
+                "title": (
+                    "Approve once or for this scope "
+                    f"(up to {lease_options.get('max_uses')} uses / {minutes} min)"
+                ),
+            }
+        return {
+            "message": message,
+            "requestedSchema": {
+                "type": "object",
+                "properties": properties,
+                "required": ["approve"],
+            },
+        }
+
     async def _handle_elicitation_hitl(
         self, decision: Any, tool_name: str, args: dict, req_id: Any
     ) -> tuple[str, Any]:
@@ -793,25 +1019,20 @@ class MCPBridge:
         requester = self._get_client_requester()
         if requester is None:
             return ("blocked", _denied_response())
-        arg_keys = sorted(str(k) for k in args.keys()) if isinstance(args, dict) else []
-        summary = ", ".join(f"{k}=<redacted>" for k in arg_keys) if arg_keys else "arguments: none"
-        if arg_keys:
-            summary = f"arguments: {summary}"
-        message = (
-            f"Human approval required for {self.server_id}:{tool_name} "
-            f"with {summary}"
+        progressive = None
+        getter = getattr(self.backend, "get_progressive_decision", None)
+        if callable(getter):
+            try:
+                progressive = getter(self.session_id)
+            except Exception:
+                progressive = None
+        params = self.build_elicitation_params(
+            server_id=self.server_id,
+            tool_name=tool_name,
+            args=args,
+            decision=decision,
+            progressive=progressive,
         )
-        explanation = str(getattr(decision, "explanation", "") or "")[:200]
-        if explanation:
-            message = f"{message} ({explanation})"
-        params = {
-            "message": message,
-            "requestedSchema": {
-                "type": "object",
-                "properties": {"approve": {"type": "boolean", "default": False}},
-                "required": ["approve"],
-            },
-        }
         try:
             accepts_two = True
             try:
@@ -1144,6 +1365,8 @@ class MCPBridge:
                     raise
                 return _error_response(req_id, -32003, "upstream error")
 
+        if method in {"resources/list", "prompts/list"}:
+            return await self._handle_surface_list(request, req_id, forward_fn, method)
         if method in {"resources/read", "prompts/get"}:
             return await self._handle_surface(request, req_id, forward_fn, method)
 
@@ -1170,6 +1393,55 @@ class MCPBridge:
                 raise
             return _error_response(req_id, -32003, "upstream error")
 
+
+    async def _handle_surface_list(
+        self, request: dict, req_id: Any, forward_fn: ForwardFn, method: str
+    ) -> dict | None:
+        """Vet resources/list and prompts/list descriptors before return."""
+        try:
+            resp = await forward_fn(copy.deepcopy(request))
+        except Exception as exc:
+            if _should_propagate(exc):
+                raise
+            return _error_response(req_id, -32003, "upstream error")
+        if resp is None or not isinstance(resp, dict):
+            return _error_response(req_id, -32003, "upstream error")
+        if _upstream_id_mismatch(resp, req_id):
+            return _error_response(req_id, -32003, "upstream id mismatch")
+        response = copy.deepcopy(resp)
+        result = response.get("result")
+        vet_fn = getattr(self.backend, "l1_5_vet_surface", None)
+        if callable(vet_fn) and isinstance(result, dict):
+            key = "resources" if method == "resources/list" else "prompts"
+            items = result.get(key)
+            if isinstance(items, list):
+                kept: list[Any] = []
+                for item in items:
+                    if not isinstance(item, dict):
+                        kept.append(item)
+                        continue
+                    name = str(item.get("uri") or item.get("name") or "")
+                    description = str(item.get("description") or "")
+                    arguments = item.get("arguments")
+                    try:
+                        approved = await vet_fn(
+                            self.server_id,
+                            method,
+                            name,
+                            description,
+                            arguments if isinstance(arguments, list) else [],
+                        )
+                    except Exception:
+                        approved = False
+                    if approved:
+                        kept.append(item)
+                result[key] = kept
+        try:
+            return await self._redact_entire_response(response, req_id, {})
+        except Exception as exc:
+            if _should_propagate(exc):
+                raise
+            return _error_response(req_id, -32003, "upstream error")
 
     async def _handle_surface(
         self, request: dict, req_id: Any, forward_fn: ForwardFn, method: str
@@ -1348,6 +1620,7 @@ class MCPBridge:
             raw_schema = entry.get("inputSchema", entry.get("input_schema", {}))
             if not isinstance(raw_schema, dict):
                 continue
+            annotations = entry.get("annotations")
             try:
                 descriptors.append(
                     ToolSchemaDescriptor(
@@ -1355,19 +1628,28 @@ class MCPBridge:
                         tool_name=name,
                         description=description,
                         input_schema=copy.deepcopy(raw_schema),
+                        annotations=(
+                            copy.deepcopy(annotations)
+                            if isinstance(annotations, dict)
+                            else None
+                        ),
                     )
                 )
             except Exception:
                 continue
             parsed_entries.append((name, description, copy.deepcopy(raw_schema)))
 
+        l5_authoritative = True
         try:
             accepted = await self.backend.verify_manifest(
                 self.session_id, self.server_id, descriptors
             )
         except Exception:
             # Fail closed: an unverifiable manifest filters out every tool.
+            # This is NOT a definitive L1 rejection, so Layer 5A must not
+            # record a sticky revocation from it.
             accepted = []
+            l5_authoritative = False
         self._pinned_tool_names = {tool.tool_name for tool in accepted or []}
         if accepted:
             self._verified_servers.add(self.server_id)
@@ -1379,6 +1661,7 @@ class MCPBridge:
             self._verified_servers.discard(self.server_id)
             self._invalidated_servers.add(self.server_id)
             accepted = []
+            l5_authoritative = False
         accepted_keys: list[tuple[str, str, str]] = []
         for tool in accepted or []:
             try:
@@ -1414,6 +1697,42 @@ class MCPBridge:
                     "inputSchema": copy.deepcopy(raw_schema),
                 }
             )
+        # Layer 5A: register this server's L1 outcome, then project the
+        # append-only active toolset (+ the discovery meta-tool). Only a
+        # definitive L1 answer may update the toolset; a transient verify
+        # failure or a list_changed race returns an empty catalog for this
+        # response without revoking anything. A projection failure fails
+        # closed to the meta-tool alone.
+        if l5_authoritative:
+            l5_register = getattr(self.backend, "l5_register_server_tools", None)
+            l5_project = getattr(self.backend, "l5_project_tools_list", None)
+            projection_ok = True
+            if callable(l5_register):
+                try:
+                    await l5_register(
+                        self.session_id, self.server_id, descriptors, accepted or []
+                    )
+                except Exception:
+                    projection_ok = False
+            if callable(l5_project):
+                projected = None
+                try:
+                    projected = await l5_project(self.session_id, self.server_id)
+                except Exception:
+                    projection_ok = False
+                if projection_ok and projected is not None:
+                    filtered = projected
+                elif not projection_ok:
+                    filtered = [dict(DISCOVER_TOOL_SCHEMA)]
+            elif not projection_ok:
+                filtered = []
+        else:
+            filtered = []
+        if self._generation != _gen_at_entry:
+            # list_changed landed while L5 was registering/projecting: the
+            # response is stale. It is dropped here; the next definitive
+            # tools/list re-registers and repairs the gateway state.
+            filtered = []
         response = copy.deepcopy(resp)
         response["result"]["tools"] = filtered
         # Redact every string leaf of the ENTIRE rebuilt response
@@ -1466,6 +1785,109 @@ class MCPBridge:
             }
             return _blocked_response(req_id, refusal)
         args = params.get("arguments") or {}
+
+        # Layer 5A meta-tool: intercepted inside the gateway, NEVER
+        # forwarded to any child MCP server (and never L1-pin checked,
+        # because it is a gateway tool and not part of a server manifest).
+        if tool_name == DISCOVER_TOOL_NAME:
+            discover_fn = getattr(self.backend, "l5_handle_discover", None)
+            if not callable(discover_fn):
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_DISCOVERY_UNSUPPORTED",
+                        "explanation": "tool discovery is not enabled for this session",
+                        "triggered_invariants": ["L5_DISCOVERY_UNSUPPORTED"],
+                    },
+                )
+            try:
+                discovery = await discover_fn(self.session_id, copy.deepcopy(args))
+            except Exception:
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_DISCOVERY_ERROR",
+                        "explanation": "tool discovery failed",
+                        "triggered_invariants": ["L5_DISCOVERY_ERROR"],
+                    },
+                )
+            if discovery is None:
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_DISCOVERY_UNSUPPORTED",
+                        "explanation": "tool discovery is not enabled for this session",
+                        "triggered_invariants": ["L5_DISCOVERY_UNSUPPORTED"],
+                    },
+                )
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(discovery, ensure_ascii=False),
+                        }
+                    ],
+                    "structuredContent": discovery,
+                    "isError": False,
+                },
+            }
+
+        # Layer 5B meta-tool: same contract, intercepted and never
+        # forwarded to any child MCP server.
+        if tool_name == READ_SLICE_TOOL_NAME:
+            slice_fn = getattr(self.backend, "l5b_read_slice", None)
+            if not callable(slice_fn):
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5B_SLICE_UNSUPPORTED",
+                        "explanation": "blob slicing is not enabled for this session",
+                        "triggered_invariants": ["L5B_SLICE_UNSUPPORTED"],
+                    },
+                )
+            try:
+                sliced = await slice_fn(self.session_id, copy.deepcopy(args))
+            except Exception:
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5B_SLICE_ERROR",
+                        "explanation": "blob slice failed",
+                        "triggered_invariants": ["L5B_SLICE_ERROR"],
+                    },
+                )
+            if sliced is None:
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5B_SLICE_UNSUPPORTED",
+                        "explanation": "blob slicing is not enabled for this session",
+                        "triggered_invariants": ["L5B_SLICE_UNSUPPORTED"],
+                    },
+                )
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(sliced, ensure_ascii=False),
+                        }
+                    ],
+                    "structuredContent": sliced,
+                    "isError": False,
+                },
+            }
 
         _gen_at_entry = self._generation
         if self.server_id not in self._verified_servers:
@@ -1525,6 +1947,37 @@ class MCPBridge:
                 "triggered_invariants": ["L1_UNPINNED_TOOL_DENIED"],
             }
             return _blocked_response(req_id, refusal)
+
+        # Layer 5A exposure check: a tool the pruner never admitted (and
+        # has not been discovered yet) cannot be called. Fail closed when
+        # the check itself errors.
+        l5_active_fn = getattr(self.backend, "l5_is_tool_active", None)
+        if callable(l5_active_fn):
+            try:
+                l5_active = await l5_active_fn(
+                    self.session_id, self.server_id, tool_name
+                )
+            except Exception:
+                l5_active = False
+            if l5_active is False:
+                denial_hook = getattr(self.backend, "record_l5_tool_denied", None)
+                if callable(denial_hook):
+                    try:
+                        await denial_hook(self.session_id, self.server_id, tool_name)
+                    except Exception:
+                        pass
+                return _blocked_response(
+                    req_id,
+                    {
+                        "blocked": True,
+                        "reason_code": "L5_TOOL_NOT_DISCOVERED",
+                        "explanation": (
+                            "tool is not in the active pruned toolset; "
+                            "call aegis_discover_tools first"
+                        ),
+                        "triggered_invariants": ["L5_TOOL_NOT_DISCOVERED"],
+                    },
+                )
 
         meta = params.get("_meta")
         hitl_token: str | None = None
@@ -1611,6 +2064,40 @@ class MCPBridge:
         if isinstance(forwarded_params, dict):
             forwarded_params["arguments"] = forwarded_args
 
+        # Layer 5B read cache: a hit returns the already-vaulted result
+        # without touching the upstream server; the engine has replayed the
+        # origin taint into the DAG before this value is returned.
+        cache_lookup_fn = getattr(self.backend, "l5b_cache_lookup", None)
+        if callable(cache_lookup_fn):
+            try:
+                cached = await cache_lookup_fn(
+                    self.session_id,
+                    self.server_id,
+                    tool_name,
+                    copy.deepcopy(forwarded_args),
+                )
+            except Exception:
+                cached = None
+            if cached is not None:
+                value = cached.get("value")
+                text = (
+                    value
+                    if isinstance(value, str)
+                    else json.dumps(value, ensure_ascii=False, default=str)
+                )
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": text}],
+                        "structuredContent": {
+                            "aegis_read_cache": "hit",
+                            "origin_node_id": cached.get("origin_node_id"),
+                        },
+                        "isError": False,
+                    },
+                }
+
         try:
             resp = await forward_fn(forwarded)
         except Exception as exc:
@@ -1691,4 +2178,21 @@ class MCPBridge:
                 "triggered_invariants": ["L2_BRIDGE_INGEST_ERROR"],
             }
             return _blocked_response(req_id, refusal)
+        cache_store_fn = getattr(self.backend, "l5b_cache_store", None)
+        if callable(cache_store_fn):
+            cache_value = (
+                response["result"].get("structuredContent")
+                if "structuredContent" in response["result"]
+                else response["result"].get("content")
+            )
+            try:
+                await cache_store_fn(
+                    self.session_id,
+                    self.server_id,
+                    tool_name,
+                    copy.deepcopy(forwarded_args),
+                    cache_value,
+                )
+            except Exception:
+                pass
         return _with_id(response, req_id)

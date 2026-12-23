@@ -1182,6 +1182,7 @@ class SinkGuard:
         vault_entries_by_param: Mapping[str, Sequence[VaultEntry]],
         declassified_values: Mapping[str, Any] | None = None,
         hitl_approval_token: str | None = None,
+        suppress_taint_hitl: bool = False,
     ) -> tuple[PolicyDecision, AuditEvent]:
         """Evaluate one tool call; check order is pinned by the spec."""
 
@@ -1428,6 +1429,7 @@ class SinkGuard:
         if (
             effective_rule.require_hitl_on_tainted_write
             and session.context_label.integrity == Integrity.UNTRUSTED_EXTERNAL
+            and not suppress_taint_hitl
         ):
             # Phase 7C tainted-decision HITL: runs after contract
             # validation but before anchoring, so anchored arguments

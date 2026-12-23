@@ -1,0 +1,73 @@
+{
+  "schema": "aegismcp.phase_baseline_receipt.v1",
+  "phase": 1,
+  "phase_title": "Phase 1: dual-integrity taint DAG, argument lineage, persistent provenance",
+  "generated_at_utc": "2026-12-19T14:40:04.483699+00:00",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "git": {
+    "branch": "v2/phase-01-taint-dag",
+    "head": "6a3680bd38a5079ff44b0adf5c1cccfe4f1a4658",
+    "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
+  },
+  "checks": {
+    "git_freeze": {
+      "passed": true,
+      "tag": "v1.0-baseline",
+      "tag_commit": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e",
+      "frozen_files": 103,
+      "mismatches": [],
+      "checksums_path": "artifacts/v2/v1_receipt_checksums.json",
+      "checksums_sha256": "1d37271ac10bf94110e564249a148220fd477513b56f7005bb2691aafd9fc2c0"
+    },
+    "test_suite": {
+      "passed": true,
+      "command": "python.exe -m pytest -q -m 'not live_api'",
+      "counts": {
+        "passed": 1375,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 1,
+        "errors": 0,
+        "tail": "1375 passed, 1 deselected in 48.31s"
+      },
+      "v1_baseline_count": 1261,
+      "new_phase_tests": 114,
+      "required_min_passed": 1375
+    },
+    "taint_adversarial": {
+      "passed": true,
+      "counts": {
+        "passed": 75,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 0,
+        "errors": 0,
+        "tail": "75 passed in 0.34s"
+      },
+      "command": "python -m pytest tests/test_phase1_taint_dag.py"
+    },
+    "dag_latency": {
+      "passed": true,
+      "transitions": 1000,
+      "dag_p50_ms": 0.053,
+      "dag_p95_ms": 0.106,
+      "dag_p99_ms": 0.1588,
+      "dag_p95_limit_ms": 0.5,
+      "l1_warm_p50_ms": 0.0135,
+      "l1_warm_limit_ms": 0.05
+    },
+    "redaction": {
+      "passed": true,
+      "sentinel": "<REDACTED>",
+      "leaks": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "overall_passed": true
+}

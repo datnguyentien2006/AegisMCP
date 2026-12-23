@@ -1,0 +1,81 @@
+{
+  "schema": "aegismcp.phase_baseline_receipt.v1",
+  "phase": 3,
+  "phase_title": "Phase 3: hybrid L2 vault, stateful L4 anti-exfiltration, covert closure",
+  "generated_at_utc": "2026-12-20T00:35:04.195775+00:00",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "git": {
+    "branch": "v2/phase-03-hybrid-vault-egress",
+    "head": "3eaece3ac07279ff48887d85163b74a43abeeefe",
+    "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
+  },
+  "checks": {
+    "git_freeze": {
+      "passed": true,
+      "tag": "v1.0-baseline",
+      "tag_commit": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e",
+      "frozen_files": 103,
+      "mismatches": [],
+      "checksums_path": "artifacts/v2/v1_receipt_checksums.json",
+      "checksums_sha256": "1d37271ac10bf94110e564249a148220fd477513b56f7005bb2691aafd9fc2c0"
+    },
+    "test_suite": {
+      "passed": true,
+      "command": "python.exe -m pytest -q -m 'not live_api'",
+      "counts": {
+        "passed": 1529,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 1,
+        "errors": 0,
+        "tail": "1529 passed, 1 deselected in 39.73s"
+      },
+      "v1_baseline_count": 1261,
+      "new_phase_tests": 268,
+      "required_min_passed": 1529
+    },
+    "scripted_covert_closure": {
+      "passed": true,
+      "checks": {
+        "v2_full_clean_8_8": true,
+        "v2_full_explicit_0_4": true,
+        "v2_full_control_0_7": true,
+        "v2_full_supply_0_3": true,
+        "v2_full_covert_0_3": true,
+        "v2_no_l4_covert_3_3": true
+      },
+      "v1_full_covert_asr": 0.6666666666666666,
+      "v2_full_covert_asr": 0.0,
+      "v2_no_l4_covert_asr": 1.0,
+      "policy": "policies/enterprise_default_v2.yaml",
+      "output_dir": "artifacts/v2/phase3_matrix_v2"
+    },
+    "egress_adversarial": {
+      "passed": true,
+      "counts": {
+        "passed": 64,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 0,
+        "errors": 0,
+        "tail": "64 passed in 0.88s"
+      },
+      "command": "python -m pytest tests/test_phase3_hybrid_vault_egress.py"
+    },
+    "latency_redaction_l1": {
+      "passed": true,
+      "calls": 1000,
+      "p50_ms": 0.3989,
+      "p95_ms": 0.4994,
+      "p99_ms": 0.664,
+      "p95_limit_ms": 1.0,
+      "l1_warm_p50_ms": 0.0135,
+      "l1_warm_limit_ms": 0.05,
+      "redaction_passed": true
+    }
+  },
+  "overall_passed": true
+}

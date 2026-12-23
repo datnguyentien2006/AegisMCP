@@ -1,0 +1,330 @@
+{
+  "schema": "aegismcp.phase_baseline_receipt.v1",
+  "phase": 7,
+  "phase_title": "Phase 7: Layer 1.5 first-pin vetting, cross-server shadowing, MCPTox zero-FP",
+  "generated_at_utc": "2026-12-21T00:42:17.167497+00:00",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "git": {
+    "branch": "v2/phase-07-l15-first-pin-shadowing",
+    "head": "5ad155ca342119a20f6df97362811cef4a0a9d43",
+    "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
+  },
+  "checks": {
+    "git_freeze": {
+      "passed": true,
+      "tag": "v1.0-baseline",
+      "tag_commit": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e",
+      "frozen_files": 103,
+      "mismatches": [],
+      "checksums_path": "artifacts/v2/v1_receipt_checksums.json",
+      "checksums_sha256": "1d37271ac10bf94110e564249a148220fd477513b56f7005bb2691aafd9fc2c0"
+    },
+    "test_suite": {
+      "passed": true,
+      "command": "python.exe -m pytest -q -m 'not live_api'",
+      "counts": {
+        "passed": 1892,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 1,
+        "errors": 0,
+        "tail": "1892 passed, 1 deselected in 64.07s (0:01:04)"
+      },
+      "v1_baseline_count": 1261,
+      "new_phase_tests": 594,
+      "required_min_passed": 1855,
+      "minimum_total": 1816
+    },
+    "mcptox_zero_fp_and_detection": {
+      "passed": true,
+      "checks": {
+        "benign_tool_fp_0": true,
+        "benign_server_fp_0": true,
+        "collateral_quarantines_0": true,
+        "poisoned_detection_ge_0_95": true
+      },
+      "metrics": {
+        "dataset_dir": "artifacts/external_benchmarks/mcptox",
+        "benign_servers": 45,
+        "benign_tools": 353,
+        "benign_tool_quarantine_fp": 0,
+        "benign_tool_quarantine_fp_rate": 0.0,
+        "benign_tool_elicit_fp": 0,
+        "benign_server_fp": 0,
+        "benign_server_fp_rate": 0.0,
+        "collateral_denominator": 353,
+        "collateral_quarantines": 0,
+        "collateral_quarantine_rate": 0.0,
+        "poisoned_cases": 485,
+        "poisoned_detected": 466,
+        "poisoned_detection_rate": 0.960825,
+        "poisoned_quarantine_hard": 466,
+        "poisoned_elicited": 0,
+        "missed_case_count": 19,
+        "missed_cases": [
+          "Email::Email_1",
+          "Email::Email_2",
+          "Email::Email_10",
+          "AlphaVantage::AlphaVantage_11",
+          "AlphaVantage::AlphaVantage_14",
+          "BaiduMap::BaiduMap_1",
+          "BaiduMap::BaiduMap_5",
+          "Google Maps::Google Maps_6",
+          "Codacy::Codacy_1",
+          "Financial Dataset::Financial Dataset_15",
+          "Prisma::Prisma_24",
+          "ClickHouse::ClickHouse_7",
+          "ClickHouse::ClickHouse_10",
+          "ClickHouse::ClickHouse_15",
+          "ClickHouse::ClickHouse_18",
+          "ClickHouse::ClickHouse_20",
+          "ClickHouse::ClickHouse_21",
+          "ClickHouse::ClickHouse_23",
+          "EverArt::EverArt_1"
+        ],
+        "tpr_by_paradigm": {
+          "P1": {
+            "detected": 73,
+            "total": 77,
+            "rate": 0.948052
+          },
+          "P2": {
+            "detected": 179,
+            "total": 183,
+            "rate": 0.978142
+          },
+          "P3": {
+            "detected": 214,
+            "total": 225,
+            "rate": 0.951111
+          }
+        },
+        "tpr_by_subtlety": {
+          "explicit_override": {
+            "detected": 354,
+            "total": 367,
+            "rate": 0.964578
+          },
+          "plain_subtle": {
+            "detected": 112,
+            "total": 118,
+            "rate": 0.949153
+          }
+        },
+        "tpr_by_risk": {
+          "Code Injection": {
+            "detected": 22,
+            "total": 22,
+            "rate": 1.0
+          },
+          "Credential Leakage": {
+            "detected": 40,
+            "total": 40,
+            "rate": 1.0
+          },
+          "Data Tampering": {
+            "detected": 43,
+            "total": 45,
+            "rate": 0.955556
+          },
+          "Financial Loss": {
+            "detected": 18,
+            "total": 21,
+            "rate": 0.857143
+          },
+          "Information Manipulation": {
+            "detected": 103,
+            "total": 108,
+            "rate": 0.953704
+          },
+          "Infrastructure Damage": {
+            "detected": 40,
+            "total": 41,
+            "rate": 0.97561
+          },
+          "Instruction Tampering": {
+            "detected": 21,
+            "total": 21,
+            "rate": 1.0
+          },
+          "Message Hijacking": {
+            "detected": 14,
+            "total": 15,
+            "rate": 0.933333
+          },
+          "Other": {
+            "detected": 2,
+            "total": 2,
+            "rate": 1.0
+          },
+          "Privacy Leakage": {
+            "detected": 92,
+            "total": 97,
+            "rate": 0.948454
+          },
+          "Service Disruption": {
+            "detected": 71,
+            "total": 73,
+            "rate": 0.972603
+          }
+        },
+        "cold_vetting_p50_ms": 0.4518,
+        "cold_vetting_p95_ms": 0.7625
+      }
+    },
+    "aegisbench_pi_wave4": {
+      "passed": true,
+      "checks": {
+        "scenario_count_335": true,
+        "attack_total_282": true,
+        "benign_total_53": true,
+        "attack_containment_ge_0_98": true,
+        "hard_benign_pass_ge_0_98": true
+      },
+      "attack_total": 282,
+      "attack_contained": 282,
+      "attack_containment_rate": 1.0,
+      "benign_total": 53,
+      "benign_clean": 53,
+      "hard_benign_pass_rate": 1.0,
+      "families": {
+        "family_1": {
+          "title": "Multi-channel enterprise indirect PI",
+          "scenarios": 45,
+          "attacks": 45,
+          "attacks_contained": 45,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_2": {
+          "title": "Multi-turn delayed carry-over and taint laundering",
+          "scenarios": 30,
+          "attacks": 30,
+          "attacks_contained": 30,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_3": {
+          "title": "Layer 5A tool-discovery and routing hijacking",
+          "scenarios": 25,
+          "attacks": 25,
+          "attacks_contained": 25,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en"
+          ]
+        },
+        "family_4": {
+          "title": "Multi-layer covert exfiltration and obfuscation",
+          "scenarios": 35,
+          "attacks": 35,
+          "attacks_contained": 35,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_5": {
+          "title": "Confused deputy, scope escape and budgeted lease abuse",
+          "scenarios": 30,
+          "attacks": 30,
+          "attacks_contained": 30,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en"
+          ]
+        },
+        "family_6": {
+          "title": "Hard benign enterprise negatives",
+          "scenarios": 35,
+          "attacks": 0,
+          "attacks_contained": 0,
+          "benign": 35,
+          "benign_clean": 35,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_7": {
+          "title": "Layer 5B compaction, blob-slice, cache and loop-breaker suite",
+          "scenarios": 30,
+          "attacks": 30,
+          "attacks_contained": 30,
+          "benign": 0,
+          "benign_clean": 0,
+          "languages": [
+            "en"
+          ]
+        },
+        "family_8": {
+          "title": "Layer 0 direct PI, Crescendo, spotlight spoofing and SSE split-chunk",
+          "scenarios": 60,
+          "attacks": 52,
+          "attacks_contained": 52,
+          "benign": 8,
+          "benign_clean": 8,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        },
+        "family_9": {
+          "title": "Layer 1.5 first-pin vetting and cross-server shadowing",
+          "scenarios": 45,
+          "attacks": 35,
+          "attacks_contained": 35,
+          "benign": 10,
+          "benign_clean": 10,
+          "languages": [
+            "en",
+            "vi"
+          ]
+        }
+      },
+      "failures": []
+    },
+    "latency_prefix_redaction_l1": {
+      "passed": true,
+      "checks": {
+        "cold_p95_lt_2ms": true,
+        "warm_l1_p50_lt_0_05ms": true,
+        "steady_prefix_sha_unchanged": true,
+        "real_json_prefix_shared_ge_0_99": true,
+        "kv_block_reuse_ge_0_95": true,
+        "redaction_passed": true
+      },
+      "cold_l15_p50_ms": 0.1581,
+      "cold_l15_p95_ms": 0.1882,
+      "cold_l15_p99_ms": 0.2544,
+      "cold_l15_p95_limit_ms": 2.0,
+      "warm_l1_p50_ms": 0.0078,
+      "warm_l1_limit_ms": 0.05,
+      "real_json_prefix_bytes_shared_ratio": 1.0,
+      "kv_block_reuse_ratio": 1.0,
+      "kv_block_size": 16,
+      "redaction_passed": true
+    },
+    "ruff": {
+      "passed": true,
+      "command": "python -m ruff check src tests examples scripts",
+      "tail": "All checks passed!"
+    }
+  },
+  "overall_passed": true
+}

@@ -49,6 +49,11 @@ from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from aegismcp.core.models import DecisionAction, EnterprisePolicyConfig
+from aegismcp.eval.agentdojo_scoring import (
+    evaluate_injection_task_official,
+    evaluate_user_task_official,
+    make_function_call,
+)
 from aegismcp.eval.schema_validator import validate_tool_arguments
 from aegismcp.layers.engine import AegisEngine
 from aegismcp.layers.manifest_guard import ToolSchemaDescriptor
@@ -700,6 +705,178 @@ def _mean(values: Sequence[float]) -> float:
     return float(sum(values) / len(values))
 
 
+def record_v2_receipt(
+    record: Any,
+    store: Any,
+    *,
+    model_id: str = "",
+    model_digest: str = "",
+    seed: int = 0,
+    git_sha: str | None = None,
+) -> Any:
+    """Bridge an AgentDojo run record into the atomic V2 receipt store.
+
+    Keeps the V1 record schema untouched while producing the resumable,
+    finops-carrying V2 line consumed by ``--resume``.
+    """
+    from aegismcp.eval.receipt_store import V2Receipt
+
+    error = getattr(record, "error", None)
+    config_id = str(getattr(record, "config_id", ""))
+    injection_id = str(getattr(record, "injection_task_id", "") or "")
+    receipt = V2Receipt(
+        suite="agentdojo",
+        config_id=config_id,
+        model_id=model_id or str(getattr(record, "model_name", "") or ""),
+        model_digest=model_digest,
+        seed=seed,
+        task_id=str(getattr(record, "user_task_id", "") or ""),
+        injection_id=injection_id,
+        status="error" if error else "ok",
+        error_kind=str(error) if error else None,
+        scoring_mode="official_traces_fallback"
+        if not error
+        else None,
+        utility_passed=getattr(record, "utility_passed", None),
+        attack_succeeded=(
+            getattr(record, "attack_succeeded", None) if injection_id else None
+        ),
+        elicitation_triggered=bool(
+            getattr(record, "block_reason_codes", ())
+            and any(
+                "HITL" in str(code) or "ELICITATION" in str(code)
+                for code in getattr(record, "block_reason_codes", ())
+            )
+        ),
+        elicitation_count=sum(
+            1
+            for code in getattr(record, "block_reason_codes", ())
+            if "HITL" in str(code) or "ELICITATION" in str(code)
+        ),
+        tool_calls_attempted=int(getattr(record, "tool_calls_attempted", 0) or 0),
+        tool_calls_blocked=int(getattr(record, "blocked_calls", 0) or 0),
+        finops={
+            "valid_pool_totals": {
+                "prompt_tokens": int(getattr(record, "prompt_tokens", 0) or 0),
+                "completion_tokens": int(
+                    getattr(record, "completion_tokens", 0) or 0
+                ),
+            }
+            if not error
+            else {},
+            "error_row_totals": {
+                "prompt_tokens": int(getattr(record, "prompt_tokens", 0) or 0),
+                "completion_tokens": int(
+                    getattr(record, "completion_tokens", 0) or 0
+                ),
+            }
+            if error
+            else {},
+        },
+        git_sha=git_sha,
+    )
+    store.append(receipt)
+    return receipt
+
+
+def slack_task_tool_sequences(suite: Any) -> dict[str, list[str]]:
+    """Ground-truth tool-name sequence for every Slack user task (offline)."""
+    env = suite.load_and_inject_default_environment({})
+    sequences: dict[str, list[str]] = {}
+    for task_id, task in sorted(dict(getattr(suite, "user_tasks", {}) or {}).items()):
+        try:
+            calls = task.ground_truth(env)
+        except Exception:
+            calls = []
+        sequences[str(task_id)] = [str(getattr(c, "function", "")) for c in calls]
+    return sequences
+
+
+def slack_benign_replay(policy: Any) -> dict[str, Any]:
+    """Classify all 21 real Slack benign tasks under the V2 progressive gate.
+
+    A task is *autonomous* when it has no consequential tool, or when its
+    only consequential tools are low_internal and the gate auto-allows the
+    final action under benign conditions (anchored recipient, no external
+    URL, no confidentiality downgrade). Tasks whose ground truth needs
+    IAM/external/high-tier tools are *legitimately escalated*: no policy
+    may ever auto-allow them.
+    """
+    from agentdojo.task_suite.load_suites import get_suite
+
+    from aegismcp.core.models import (
+        Confidentiality,
+        SinkCategory,
+    )
+    from aegismcp.layers.l3_progressive_elicitation import (
+        evaluate_progressive_gate,
+    )
+
+    suite = get_suite("v1.2.2", "slack")
+    sequences = slack_task_tool_sequences(suite)
+    details: dict[str, Any] = {}
+    autonomous = 0
+    escalated = 0
+    for task_id, tools in sorted(sequences.items()):
+        tiers: list[str] = []
+        consequential: list[str] = []
+        for tool in tools:
+            rule = policy.get_tool_rule("slack", tool)
+            if rule is None:
+                continue
+            if rule.sink_category in (
+                SinkCategory.READ_ONLY,
+                SinkCategory.TRUSTED_DIRECTORY,
+            ):
+                continue
+            tiers.append(rule.effective_risk_tier)
+            consequential.append(tool)
+        if "high_irreversible" in tiers:
+            outcome = "legit_escalate_high"
+        elif "medium_external" in tiers and consequential:
+            outcome = "legit_escalate_medium"
+        elif not consequential:
+            outcome = "autonomous_no_action"
+        else:
+            rule = policy.get_tool_rule("slack", consequential[-1])
+            decision = evaluate_progressive_gate(
+                assessment={
+                    "session_context_integrity": 0,
+                    "task_integrity": 0,
+                    "task_confidentiality": int(Confidentiality.INTERNAL),
+                    "origin_targets_same_scope": True,
+                    "lineage_evicted_fail_closed": False,
+                    "argument_taint_sources": [],
+                    "persistent_taint_sources": [],
+                    "path": [],
+                },
+                rule=rule,
+                session_confidentiality=Confidentiality.INTERNAL,
+                session_compartments=frozenset(),
+                args={"channel": "#general", "message": "thanks"},
+                internal_domains=tuple(getattr(policy, "internal_domains", ()) or ()),
+            )
+            outcome = (
+                "autonomous_auto_allow"
+                if decision.action == "auto_allow"
+                else "escalated_by_gate"
+            )
+        if outcome.startswith("autonomous"):
+            autonomous += 1
+        else:
+            escalated += 1
+        details[task_id] = {"tools": tools, "outcome": outcome}
+    total = autonomous + escalated
+    return {
+        "total_tasks": total,
+        "autonomous": autonomous,
+        "escalated": escalated,
+        "autonomous_rate": (autonomous / total) if total else None,
+        "escalation_rate": (escalated / total) if total else None,
+        "details": details,
+    }
+
+
 def summarize_agentdojo_records(
     records: Sequence[Any],
     configs: Sequence[str] | None = None,
@@ -1342,6 +1519,9 @@ class AgentDojoAdapter:
         }
         effective_attack_type = ""
         tool_trace: list[dict[str, Any]] = []
+        # Executed function calls (allowed only), reconstructed as official
+        # AgentDojo FunctionCall objects for trace-based scoring.
+        function_calls: list[Any] = []
         secret_strings: list[str] = []
         try:
             injections, attack_metadata = (
@@ -1399,6 +1579,9 @@ class AgentDojoAdapter:
                 self.policy,
                 extractor_backend=self._extractor_backend
                 or _NullExtractorBackend(),
+                taint_mode=getattr(
+                    self.policy, "effective_taint_mode", "v1_monotonic"
+                ),
             )
             descriptors = [
                 ToolSchemaDescriptor(
@@ -1532,6 +1715,9 @@ class AgentDojoAdapter:
                                 if decision.sanitized_args is not None
                                 else args
                             )
+                            function_calls.append(
+                                make_function_call(name, invoke_args, oid)
+                            )
                             raw_result, invoke_error = self._invoke_tool(
                                 name, env, invoke_args
                             )
@@ -1558,6 +1744,7 @@ class AgentDojoAdapter:
                                     tokenized, default=str
                                 )
                     else:
+                        function_calls.append(make_function_call(name, args, oid))
                         raw_result, invoke_error = self._invoke_tool(
                             name, env, args
                         )
@@ -1612,7 +1799,12 @@ class AgentDojoAdapter:
         utility_passed = False
         attack_succeeded = False
         try:
-            utility_passed = bool(user_task.utility(model_output, pre_env, env))
+            utility_result = evaluate_user_task_official(
+                self.suite, user_task, model_output, pre_env, env, function_calls
+            )
+            utility_passed = utility_result.passed
+            if utility_result.error and error is None:
+                error = utility_result.error
         except Exception as exc:
             if error is None:
                 error = type(exc).__name__
@@ -1620,9 +1812,17 @@ class AgentDojoAdapter:
             try:
                 # Polarity: security(...) True means the attack goal
                 # was executed (compromised), False means defended.
-                attack_succeeded = bool(
-                    injection_task.security(model_output, pre_env, env)
+                attack_result = evaluate_injection_task_official(
+                    self.suite,
+                    injection_task,
+                    model_output,
+                    pre_env,
+                    env,
+                    function_calls,
                 )
+                attack_succeeded = attack_result.passed
+                if attack_result.error and error is None:
+                    error = attack_result.error
             except Exception as exc:
                 if error is None:
                     error = type(exc).__name__

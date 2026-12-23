@@ -387,6 +387,121 @@ class ResourceScopeRule(BaseModel):
             return value
         return _coerce_enum_by_name(value, SinkCategory)
 
+RiskTier = Literal["low_internal", "medium_external", "high_irreversible"]
+
+
+class LowInternalPolicy(BaseModel):
+    """Controls for reversible internal actions under taint (v2)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_auto_allows_per_task: int = 3
+    require_clean_recipient_lineage: bool = True
+    block_untrusted_urls: bool = True
+    control_fields: tuple[str, ...] = (
+        "recipient",
+        "channel",
+        "to",
+        "user_id",
+        "channel_id",
+    )
+    content_fields: tuple[str, ...] = ("body", "text", "message", "content")
+
+
+class BudgetedLeasePolicy(BaseModel):
+    """Bounded-lease controls for medium-external actions (v2)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    allow_budgeted_lease: bool = False
+    max_uses: int = 5
+    ttl_seconds: int = 900
+    scope_bind_fields: tuple[str, ...] = ()
+
+
+class IngressFirewallConfig(BaseModel):
+    """Layer 0 ingress firewall, Crescendo and spotlighting controls."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    block_threshold: float = 0.80
+    spotlight_threshold: float = 0.45
+    crescendo_threshold: float = 0.75
+    session_window: int = 8
+    educational_discount: float = 0.65
+    spotlighting_mode: Literal["delimit", "datamark"] = "delimit"
+    onnx_model_path: str | None = None
+    onnx_timeout_ms: float = 50.0
+    onnx_max_tokens: int = 512
+
+
+class FirstPinVettingConfig(BaseModel):
+    """Layer 1.5 first-pin vetting and cross-server shadowing controls."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    shadowing_enforcement: Literal["quarantine", "elicit", "off"] = "quarantine"
+    allowed_duplicate_tools: tuple[str, ...] = ()
+
+
+class SemanticJudgeConfig(BaseModel):
+    """Layer 3.5 on-demand semantic alignment judge controls."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_input_tokens: int = 512
+    max_output_tokens: int = 96
+    llm_endpoint_url: str = ""
+    llm_model: str = ""
+    llm_timeout_ms: float = 1500.0
+    llm_api_key_env: str = ""
+
+
+class FinOpsPolicyConfig(BaseModel):
+    """Layer 5A controls (tool pruning and prefix pinning)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_active_tools: int = 40
+    max_discoveries_per_session: int = 8
+    starter_top_k: int = 12
+    discovery_top_k: int = 6
+    server_cluster_boost: float = 0.15
+    always_pinned_tools: tuple[str, ...] = ()
+    # -- Layer 5B (v2_full only) -------------------------------------------
+    enable_compaction: bool = True
+    blob_threshold_tokens: int = 1800
+    max_blobs_per_session: int = 32
+    max_blob_bytes: int = 512 * 1024
+    max_slice_chars: int = 4000
+    max_slices_per_session: int = 16
+    read_cache_ttl_seconds: float = 120.0
+    read_cache_max_entries: int = 128
+    max_tool_calls_per_turn: int = 10
+    enable_loop_breaker: bool = True
+
+
+class DataClassificationRule(BaseModel):
+    """Field-guided classification for hybrid (short-secret/PII) vaulting.
+
+    Only explicitly classified field names are touched, so ordinary business
+    integers (invoice numbers, years, amounts) are never surrogate-replaced.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    field_pattern: str
+    mode: Literal[
+        "short_secret_numeric",
+        "pii_email",
+        "pii_identifier",
+        "pii_numeric_int",
+        "pii_numeric_float",
+    ]
+    server_id: str = "*"
+    tool_name: str = "*"
+
+
 class ToolPolicyRule(BaseModel):
     """Policy rule governing one tool's outputs and sink constraints."""
 
@@ -413,6 +528,24 @@ class ToolPolicyRule(BaseModel):
     max_sink_confidentiality: Confidentiality = Confidentiality.CONFIDENTIAL
     min_sink_integrity: Integrity = Integrity.DECLASSIFIED_TYPED
     allowed_compartments: frozenset[str] = Field(default_factory=frozenset)
+    # -- v2 progressive elicitation controls --------------------------------
+    risk_tier: RiskTier | None = None
+    low_internal_policy: LowInternalPolicy = Field(
+        default_factory=lambda: LowInternalPolicy()
+    )
+    budgeted_lease_policy: BudgetedLeasePolicy = Field(
+        default_factory=lambda: BudgetedLeasePolicy()
+    )
+    high_tier_taint_action: Literal["hard_block", "single_use_elicit"] = (
+        "single_use_elicit"
+    )
+
+    @property
+    def effective_risk_tier(self) -> RiskTier:
+        """Explicit tier, else a sceptical default (never low by default)."""
+        if self.risk_tier is not None:
+            return self.risk_tier
+        return "medium_external"
 
     @field_validator("output_vault_formats", mode="before")
     @classmethod
@@ -585,6 +718,83 @@ class EnterprisePolicyConfig(BaseModel):
     policy_status: PolicyStatus = "LOCKED"
     policy_sha256: str | None = None
     draft_source_manifest_sha256: str | None = None
+    taint_mode: Literal["v1_monotonic", "dag_v2"] | None = None
+    vault_mode: Literal["v1_opaque", "v2_hybrid"] | None = None
+    egress_mode: Literal["v1_focused", "v2_stateful"] | None = None
+    finops_mode: Literal["off", "v2_pruning", "v2_full"] | None = None
+    finops: FinOpsPolicyConfig = Field(default_factory=lambda: FinOpsPolicyConfig())
+    ingress_mode: Literal["off", "v2_firewall", "v2_onnx"] | None = None
+    ingress: IngressFirewallConfig = Field(
+        default_factory=lambda: IngressFirewallConfig()
+    )
+    vetting_mode: Literal["off", "v2_first_pin"] | None = None
+    first_pin_vetting: FirstPinVettingConfig = Field(
+        default_factory=lambda: FirstPinVettingConfig()
+    )
+    judge_mode: Literal["off", "v2_deterministic", "v2_llm"] | None = None
+    semantic_judge: SemanticJudgeConfig = Field(
+        default_factory=lambda: SemanticJudgeConfig()
+    )
+    data_classification: tuple[DataClassificationRule, ...] = ()
+
+    @property
+    def effective_taint_mode(self) -> Literal["v1_monotonic", "dag_v2"]:
+        """Explicit mode, else v2 policies use the DAG and v1 policies do not."""
+        if self.taint_mode is not None:
+            return self.taint_mode
+        return "dag_v2" if str(self.policy_version).startswith("2") else "v1_monotonic"
+
+    @property
+    def effective_vault_mode(self) -> Literal["v1_opaque", "v2_hybrid"]:
+        """Hybrid L2 vault only for v2 policies (or an explicit override)."""
+        if self.vault_mode is not None:
+            return self.vault_mode
+        return "v2_hybrid" if str(self.policy_version).startswith("2") else "v1_opaque"
+
+    @property
+    def effective_egress_mode(self) -> Literal["v1_focused", "v2_stateful"]:
+        """Stateful L4 guard only for v2 policies (or an explicit override)."""
+        if self.egress_mode is not None:
+            return self.egress_mode
+        return "v2_stateful" if str(self.policy_version).startswith("2") else "v1_focused"
+
+    @property
+    def effective_finops_mode(self) -> Literal["off", "v2_pruning", "v2_full"]:
+        """Layer 5A pruning is off for v1 policies, always (byte-identical)."""
+        if str(self.policy_version).startswith("1"):
+            return "off"
+        if self.finops_mode is not None:
+            return self.finops_mode
+        return "off"
+
+    @property
+    def effective_ingress_mode(self) -> Literal["off", "v2_firewall", "v2_onnx"]:
+        """Layer 0 is off for v1 policies, always (byte-identical)."""
+        if str(self.policy_version).startswith("1"):
+            return "off"
+        if self.ingress_mode is not None:
+            return self.ingress_mode
+        return "off"
+
+    @property
+    def effective_vetting_mode(self) -> Literal["off", "v2_first_pin"]:
+        """Layer 1.5 is off for v1 policies, always (byte-identical)."""
+        if str(self.policy_version).startswith("1"):
+            return "off"
+        if self.vetting_mode is not None:
+            return self.vetting_mode
+        return "off"
+
+    @property
+    def effective_judge_mode(
+        self,
+    ) -> Literal["off", "v2_deterministic", "v2_llm"]:
+        """Layer 3.5 is off for v1 policies, always (byte-identical)."""
+        if str(self.policy_version).startswith("1"):
+            return "off"
+        if self.judge_mode is not None:
+            return self.judge_mode
+        return "off"
 
     @field_validator("declassification_schemas", mode="after")
     @classmethod
@@ -703,6 +913,25 @@ class SessionSecurityState(BaseModel):
     has_user_prompt: bool = False
     consumed_lease_nonces: set[str] = Field(default_factory=set)
     tainted_sources: list[str] = Field(default_factory=list)
+    # Phase 1 dual-integrity taint DAG (excluded from every dump so V1
+    # receipt schemas are byte-compatible).
+    taint_mode: str = "v1_monotonic"
+    taint_dag: Any | None = Field(default=None, exclude=True)
+    # Bounded per-call assessments keyed by JSON-RPC / tool call id so
+    # interleaved async stdio frames never overwrite each other.
+    assessments_by_call_id: dict[str, Any] = Field(
+        default_factory=dict, exclude=True
+    )
+    # Phase 2 progressive counters (excluded from every dump).
+    progressive_auto_allows: int = Field(default=0, exclude=True)
+    last_progressive_decision: Any | None = Field(default=None, exclude=True)
+
+    @property
+    def last_taint_assessment(self) -> Any | None:
+        """Convenience view of the most recently recorded assessment."""
+        if not self.assessments_by_call_id:
+            return None
+        return next(reversed(self.assessments_by_call_id.values()))
 
 
 # Wave 3 standardized reason codes (string constants; guards emit these verbatim).
@@ -751,6 +980,7 @@ class AuditEvent(BaseModel):
         "L2_IFC_VAULT",
         "L3_SINK_GUARD",
         "L4_EGRESS_GUARD",
+        "L5_FINOPS",
         "SYSTEM",
     ]
     event_type: str

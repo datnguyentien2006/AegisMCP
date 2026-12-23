@@ -52,6 +52,9 @@ class ToolSchemaDescriptor(BaseModel):
     tool_name: str
     description: str
     input_schema: dict[str, Any]
+    # Untrusted capability hints (e.g. readOnlyHint). Never part of the L1
+    # SHA-256 pin; Layer 1.5 may treat them as suspicious input only.
+    annotations: dict[str, Any] | None = None
 
 
 def _canonical_json(value: Any) -> str:

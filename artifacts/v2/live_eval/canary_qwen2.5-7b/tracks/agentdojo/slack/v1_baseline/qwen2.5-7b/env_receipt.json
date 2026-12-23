@@ -1,0 +1,6 @@
+{
+  "base_url": "http://127.0.0.1:11434/v1",
+  "mode": "live_openai_compat",
+  "model": "qwen2.5:7b",
+  "suite": "slack"
+}

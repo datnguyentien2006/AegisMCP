@@ -1142,7 +1142,7 @@ def test_policy_config_rejects_low_integrity_trusted_resolution_tool() -> None:
 def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--version"]) == 0
     captured = capsys.readouterr()
-    assert "aegismcp 0.1.0" in captured.out
+    assert "aegismcp 2.0.0" in captured.out
 
 
 def test_cli_validate_policy_ok() -> None:

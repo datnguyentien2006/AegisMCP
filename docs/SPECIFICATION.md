@@ -68,7 +68,7 @@ benchmark report.
 - `policies/enterprise_default.yaml` — the default enterprise policy
   (Track B).
 - `src/aegismcp/cli.py` — a CLI stub exposing `main(argv=None) -> int`,
-  `--version` (prints `aegismcp 0.1.0`), and
+  `--version` (prints `aegismcp 2.0.0`), and
   `validate-policy <path>` (exit `0` for a valid policy, non-zero for an
   invalid one), owned by Track A.
 - Offline unit tests for the models, the lattice, and the default policy.

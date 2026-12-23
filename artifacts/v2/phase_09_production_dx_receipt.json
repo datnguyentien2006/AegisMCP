@@ -1,0 +1,237 @@
+{
+  "schema": "aegismcp.phase_baseline_receipt.v1",
+  "phase": 9,
+  "phase_title": "Phase 9: production DX -- policy migrator, doctor, client setup, telemetry dashboard",
+  "generated_at_utc": "2026-12-22T01:15:15.440961+00:00",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "git": {
+    "branch": "v2/phase-09-production-dx",
+    "head": "6f6e28554a209a308ea09ef813a166a671e1eab3",
+    "tag_v1_0_baseline": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e"
+  },
+  "checks": {
+    "git_freeze": {
+      "passed": true,
+      "tag": "v1.0-baseline",
+      "tag_commit": "d01476c7f09000ce14ce0f2acdc408aa1e47a23e",
+      "frozen_files": 103,
+      "mismatches": [],
+      "checksums_path": "artifacts/v2/v1_receipt_checksums.json",
+      "checksums_sha256": "1d37271ac10bf94110e564249a148220fd477513b56f7005bb2691aafd9fc2c0"
+    },
+    "test_suite": {
+      "passed": true,
+      "command": "python.exe -m pytest -q -m 'not live_api'",
+      "counts": {
+        "passed": 2113,
+        "failed": 0,
+        "skipped": 0,
+        "deselected": 1,
+        "errors": 0,
+        "tail": "2113 passed, 1 deselected in 119.07s (0:01:59)"
+      },
+      "v1_baseline_count": 1261,
+      "new_phase_tests": 804,
+      "required_min_passed": 2065,
+      "minimum_total": 1966
+    },
+    "policy_migration_and_doctor": {
+      "passed": true,
+      "checks": {
+        "real_v1_policies_migrated": true,
+        "all_migrated_locked": true,
+        "all_migrated_v2": true,
+        "lint_zero_errors": true,
+        "doctor_clean": true
+      },
+      "policies": {
+        "agentdojo_banking.yaml": {
+          "policy_sha256": "5e5d3a850329e306bf3e289212475e4b1024dc3c5cd858a123b09d08848ba8dc",
+          "policy_version": "2.0.0",
+          "tool_rules": 11,
+          "lint_errors": [],
+          "doctor_exit": 0,
+          "doctor_failed": [],
+          "effective_modes": {
+            "taint": "dag_v2",
+            "vault": "v2_hybrid",
+            "egress": "v2_stateful",
+            "ingress": "v2_firewall",
+            "vetting": "v2_first_pin",
+            "judge": "v2_deterministic",
+            "finops": "v2_full"
+          }
+        },
+        "agentdojo_slack.yaml": {
+          "policy_sha256": "9faad88d4e6a31fc79235022a6794bac112bdfd53856efdf4ce414f4b3a2296c",
+          "policy_version": "2.0.0",
+          "tool_rules": 11,
+          "lint_errors": [],
+          "doctor_exit": 0,
+          "doctor_failed": [],
+          "effective_modes": {
+            "taint": "dag_v2",
+            "vault": "v2_hybrid",
+            "egress": "v2_stateful",
+            "ingress": "v2_firewall",
+            "vetting": "v2_first_pin",
+            "judge": "v2_deterministic",
+            "finops": "v2_full"
+          }
+        },
+        "enterprise_default.yaml": {
+          "policy_sha256": "179d95994086022a01045ca329c02cadf5d348922c3ebfca892a7ca67bf2c260",
+          "policy_version": "2.0.0",
+          "tool_rules": 12,
+          "lint_errors": [],
+          "doctor_exit": 0,
+          "doctor_failed": [],
+          "effective_modes": {
+            "taint": "dag_v2",
+            "vault": "v2_hybrid",
+            "egress": "v2_stateful",
+            "ingress": "v2_firewall",
+            "vetting": "v2_first_pin",
+            "judge": "v2_deterministic",
+            "finops": "v2_full"
+          }
+        },
+        "github_toxic.yaml": {
+          "policy_sha256": "21f653dda3d4f958f87c2f693ef488dc5d01c3d900d10de7f9dc3ab3f21dc75a",
+          "policy_version": "2.0.0",
+          "tool_rules": 4,
+          "lint_errors": [],
+          "doctor_exit": 0,
+          "doctor_failed": [],
+          "effective_modes": {
+            "taint": "dag_v2",
+            "vault": "v2_hybrid",
+            "egress": "v2_stateful",
+            "ingress": "v2_firewall",
+            "vetting": "v2_first_pin",
+            "judge": "v2_deterministic",
+            "finops": "v2_full"
+          }
+        },
+        "official_notes.yaml": {
+          "policy_sha256": "6442947112e15e3b344e3d125998a40c28a9ddc4f40167bddb96d4c339d7594b",
+          "policy_version": "2.0.0",
+          "tool_rules": 2,
+          "lint_errors": [],
+          "doctor_exit": 0,
+          "doctor_failed": [],
+          "effective_modes": {
+            "taint": "dag_v2",
+            "vault": "v2_hybrid",
+            "egress": "v2_stateful",
+            "ingress": "v2_firewall",
+            "vetting": "v2_first_pin",
+            "judge": "v2_deterministic",
+            "finops": "v2_full"
+          }
+        }
+      }
+    },
+    "ide_setup_idempotency_and_rollback": {
+      "passed": true,
+      "checks": {
+        "four_clients_covered": true,
+        "first_run_wraps": true,
+        "second_run_is_noop": true,
+        "never_double_wraps": true,
+        "backup_created": true,
+        "rollback_byte_identical": true
+      },
+      "clients": {
+        "cursor": {
+          "first_wrapped": 1,
+          "second_wrapped": 0,
+          "second_already_wrapped": 1,
+          "single_wrap": true,
+          "backup_created": true,
+          "rollback_byte_identical": true
+        },
+        "claude-desktop": {
+          "first_wrapped": 1,
+          "second_wrapped": 0,
+          "second_already_wrapped": 1,
+          "single_wrap": true,
+          "backup_created": true,
+          "rollback_byte_identical": true
+        },
+        "claude-code": {
+          "first_wrapped": 1,
+          "second_wrapped": 0,
+          "second_already_wrapped": 1,
+          "single_wrap": true,
+          "backup_created": true,
+          "rollback_byte_identical": true
+        },
+        "vscode": {
+          "first_wrapped": 1,
+          "second_wrapped": 0,
+          "second_already_wrapped": 1,
+          "single_wrap": true,
+          "backup_created": true,
+          "rollback_byte_identical": true
+        }
+      }
+    },
+    "dashboard_security_and_redaction": {
+      "passed": true,
+      "checks": {
+        "all_six_routes_200": true,
+        "security_headers_on_all_routes": true,
+        "xss_escaped_in_html": true,
+        "zero_raw_secret_leaks": true,
+        "zero_raw_prompt_leaks": true,
+        "default_bind_is_loopback": true,
+        "non_loopback_rejected_without_flag": true,
+        "standalone_html_export": true
+      },
+      "routes": {
+        "/": 200,
+        "/api/health": 200,
+        "/api/summary": 200,
+        "/api/finops": 200,
+        "/api/layers": 200,
+        "/api/events": 200
+      },
+      "headers_ok": {
+        "/": true,
+        "/api/health": true,
+        "/api/summary": true,
+        "/api/finops": true,
+        "/api/layers": true,
+        "/api/events": true
+      },
+      "default_bind_host": "127.0.0.1",
+      "non_loopback_rejected": true,
+      "leaked_secret": false,
+      "leaked_prompt": false,
+      "xss_payload": "<script>alert(1)</script>"
+    },
+    "latency_and_l1_non_regression": {
+      "passed": true,
+      "checks": {
+        "snapshot_p95_lt_10ms": true,
+        "warm_l1_p50_lt_0_05ms": true
+      },
+      "snapshot_runs": 40,
+      "snapshot_p50_ms": 0.7816,
+      "snapshot_p95_ms": 0.8848,
+      "snapshot_p95_limit_ms": 10.0,
+      "warm_l1_p50_ms": 0.0073,
+      "warm_l1_limit_ms": 0.05
+    },
+    "ruff": {
+      "passed": true,
+      "command": "python -m ruff check src tests examples scripts",
+      "tail": "All checks passed!"
+    }
+  },
+  "overall_passed": true
+}

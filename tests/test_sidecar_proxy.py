@@ -165,7 +165,7 @@ async def test_healthz_and_state_auth():
         assert health.status_code == 200
         body = health.json()
         assert body["status"] == "ok"
-        assert body["version"] == "0.1.0"
+        assert body["version"] == "2.0.0"
         assert body["policy_version"] == "1.0.0"
 
         state_url = "/v1/aegis/sessions/state-1/state"
