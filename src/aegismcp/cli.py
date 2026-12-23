@@ -33,6 +33,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         return _refuse_for_lint(_blockers)
     if getattr(args, "pin_store", None):
         policy = policy.model_copy(update={"pin_store_path": args.pin_store})
+    if getattr(args, "mode", None):
+        policy = policy.model_copy(update={"enforcement_mode": args.mode})
     token_kwargs: dict[str, str] = {}
     if os.getenv("AEGIS_INTERNAL_TOKEN"):
         token_kwargs["internal_token"] = os.environ["AEGIS_INTERNAL_TOKEN"]
@@ -111,6 +113,8 @@ def _cmd_wrap(args: argparse.Namespace, upstream_cmd: list[str]) -> int:
         return _refuse_for_lint(_blockers)
     if getattr(args, "pin_store", None):
         policy = policy.model_copy(update={"pin_store_path": args.pin_store})
+    if getattr(args, "mode", None):
+        policy = policy.model_copy(update={"enforcement_mode": args.mode})
     _allowed_env = tuple(getattr(args, "allow_env", None) or ())
     if getattr(args, "pin_store", None) and args.sidecar_url:
         print(
@@ -689,6 +693,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         client_config_path=args.client_config,
         audit_dir=args.audit_dir,
         probe_live=bool(args.probe_live),
+        allow_degraded=bool(getattr(args, "allow_degraded", False)),
     )
     print(render_doctor_json(report) if args.json else report.render())
     return report.exit_code
@@ -726,6 +731,34 @@ def _cmd_init_client(args: argparse.Namespace) -> int:
         if args.json
         else result.render()
     )
+    return 0
+
+
+def _cmd_suggest_policy(args: argparse.Namespace) -> int:
+    from aegismcp.cli_dx.suggest import build_policy_suggestion, render_suggested_yaml
+
+    try:
+        suggestion = build_policy_suggestion(
+            audit_path=args.from_audit,
+            base_policy_path=args.base_policy,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.output:
+        target = Path(args.output)
+        if target.exists():
+            print(
+                f"error: refusing to overwrite existing policy file: {target}",
+                file=sys.stderr,
+            )
+            return 1
+        target.write_text(render_suggested_yaml(suggestion), encoding="utf-8")
+        print(f"wrote {target}")
+    if args.json:
+        print(json.dumps(suggestion, indent=2, sort_keys=True))
+    elif not args.output:
+        print(render_suggested_yaml(suggestion))
     return 0
 
 
@@ -908,6 +941,12 @@ def main(argv: list[str] | None = None) -> int:
         "--port", type=int, default=8787, help="bind port"
     )
     serve_parser.add_argument(
+        "--mode",
+        choices=("enforce", "observe"),
+        default=None,
+        help="enforcement override: observe logs WOULD_BLOCK/WOULD_ELICIT and never blocks",
+    )
+    serve_parser.add_argument(
         "--allow-draft",
         action="store_true",
         help="allow an UNVERIFIED_DRAFT policy at startup (local dev only; "
@@ -969,6 +1008,12 @@ def main(argv: list[str] | None = None) -> int:
         "--pin-store",
         default=None,
         help="path to persistent L1 manifest pin JSON (overrides policy pin_store_path)",
+    )
+    wrap_parser.add_argument(
+        "--mode",
+        choices=("enforce", "observe"),
+        default=None,
+        help="enforcement override: observe logs WOULD_BLOCK/WOULD_ELICIT and never blocks",
     )
     wrap_parser.add_argument(
         "--allow-env",
@@ -1217,6 +1262,11 @@ def main(argv: list[str] | None = None) -> int:
         help="opt in to a TCP reachability probe of the configured judge endpoint",
     )
     doctor_parser.add_argument(
+        "--allow-degraded",
+        action="store_true",
+        help="downgrade a degraded V2 layer posture from FAIL to WARN",
+    )
+    doctor_parser.add_argument(
         "--json", action="store_true", help="emit the report as JSON"
     )
     init_client_parser = subparsers.add_parser(
@@ -1276,6 +1326,28 @@ def main(argv: list[str] | None = None) -> int:
         "--json",
         action="store_true",
         help="emit the snapshot (or export summary) as JSON",
+    )
+    suggest_parser = subparsers.add_parser(
+        "suggest-policy",
+        help="suggest a policy from an observe-mode audit log (review required)",
+    )
+    suggest_parser.add_argument(
+        "--from-audit",
+        required=True,
+        help="audit JSONL collected while running in observe mode",
+    )
+    suggest_parser.add_argument(
+        "--base-policy",
+        default=None,
+        help="policy YAML used to classify tool sink risk",
+    )
+    suggest_parser.add_argument(
+        "--output",
+        default=None,
+        help="write the YAML draft here (never overwrites an existing file)",
+    )
+    suggest_parser.add_argument(
+        "--json", action="store_true", help="print the aggregated JSON summary"
     )
     # Disable flag abbreviation on every subparser too, so argparse
     # resolution always matches lint_client_config's exact matching.
@@ -1353,6 +1425,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "dashboard":
         return _cmd_dashboard(args)
+
+    if args.command == "suggest-policy":
+        return _cmd_suggest_policy(args)
 
     parser.print_help(sys.stderr)
     return 2

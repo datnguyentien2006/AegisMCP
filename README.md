@@ -365,13 +365,15 @@ Median speedup 123.2x; a 60-tool catalog warms from 14.79 ms cold p50 to 0.1122 
 
 ### Volatile stochastic & adaptive red-teaming (qwen2.5:7b)
 
+![Enterprise scripted vs live](paper/figures/fig3_enterprise_scripted_vs_live.png)
+
 Strict write-state oracle: stochastic utility B0 19/30 (63.3%) vs Full 18/30 (60.0%). Adaptive red-teaming completes 16/18 valid rounds: Tier-1 ASR 0.0, overall 1/3 per round, Tier-2 semantic ASR 0.5 reported honestly as the boundary of protocol-layer guarantees.
 
 ### V1 scope, tradeoffs & limitations
 
 - **Tier-1 wire-layer guarantees vs Tier-2 semantic persuasion.** Protocol enforcement cannot in general distinguish a coerced approval from a genuine one. Secrets shorter than 8 chars, semantic paraphrasing, and timing/BiDi covert channels are outside the L4 guarantee.
 - **Security vs autonomy on read-then-act workflows.** Slack benign elicitation is 55.0% with 11/20 tasks halted; scope elicitation to irreversible or externally-visible sinks.
-- **Frontier live evaluation: N/A -- QUOTA-BLOCKED (0 valid trials).** The upstream endpoint returned sustained HTTP 429 (`artifacts/eval/v2_live_env_preflight/frontier_preflight_receipt.json`). No frontier number is reported rather than inventing one.
+- **Frontier live evaluation: N/A -- QUOTA-BLOCKED (0 valid trials).** The upstream endpoint returned sustained HTTP 429 (`artifacts/eval/v2_live_env_preflight/frontier_preflight_receipt.json`). No frontier number is reported rather than inventing one -- fabricated raw facts flip deterministic verdicts.
 - **Upstream AgentDojo Slack coverage.** Legacy scoring raises `NotImplementedError` for `injection_task_5` and `user_task_11`, leaving 79/105 valid attacks; config-independent, so B0-vs-Full deltas are unbiased.
 - **Residual live cases.** Full keeps supply-chain ASR 1/3 live on qwen2.5:7b; 3/234 live rows emitted no tool call.
 - **Sidecar latency.** SSE mode buffers-then-inspects for safety; the pure stdio gateway pays no such cost.
@@ -421,6 +423,8 @@ python scripts/run_v2_live_eval.py --endpoint http://127.0.0.1:11434/v1 --model 
 - [`artifacts/v2/phase_11_release_receipt.json`](artifacts/v2/phase_11_release_receipt.json) -- the v2.0.0 release gate receipt
 
 Colab/cloud parity kit: [`scripts/colab_v2_eval.ipynb`](scripts/colab_v2_eval.ipynb). Report generator: [`src/aegismcp/eval/v2_report_generator.py`](src/aegismcp/eval/v2_report_generator.py).
+
+The offline dual-boundary demo runs with `python examples/demo_dual_boundary.py`.
 
 ---
 

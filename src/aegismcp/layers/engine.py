@@ -1178,15 +1178,105 @@ class AegisEngine:
         )
         if breaker_after is not None and breaker_after.tripped:
             # Report the trip on the call that triggered it, not one later.
-            return PolicyDecision(
-                action=DecisionAction.DENY,
-                reason_code="AEGIS_LOOP_BREAKER_TRIGGERED",
-                explanation=f"loop breaker tripped: {breaker_after.reason}",
-                triggered_invariants=(f"LOOP_BREAKER_{breaker_after.reason}",),
-                effective_label=session.context_label,
-                sanitized_args=None,
+            return self._apply_enforcement_mode(
+                PolicyDecision(
+                    action=DecisionAction.DENY,
+                    reason_code="AEGIS_LOOP_BREAKER_TRIGGERED",
+                    explanation=f"loop breaker tripped: {breaker_after.reason}",
+                    triggered_invariants=(f"LOOP_BREAKER_{breaker_after.reason}",),
+                    effective_label=session.context_label,
+                    sanitized_args=None,
+                ),
+                session_id=session_id,
+                server_id=server_id,
+                tool_name=tool_name,
+                args=args,
             )
-        return decision
+        return self._apply_enforcement_mode(
+            decision,
+            session_id=session_id,
+            server_id=server_id,
+            tool_name=tool_name,
+            args=args,
+        )
+
+    @staticmethod
+    def _observe_layer(reason_code: str) -> str:
+        reason = str(reason_code or "")
+        for prefix, layer in (
+            ("L0_", "L0_INGRESS_FIREWALL"),
+            ("L15_", "L1_5_FIRST_PIN"),
+            ("L2_", "L2_VAULT"),
+            ("L35_", "L3_5_ALIGNMENT_JUDGE"),
+            ("L3_", "L3_SINK_GUARD"),
+            ("L4_", "L4_EGRESS_GUARD"),
+            ("L5", "L5_FINOPS"),
+            ("AEGIS_LOOP", "L5_FINOPS"),
+        ):
+            if reason.startswith(prefix):
+                return layer
+        return "ENGINE"
+
+    def _apply_enforcement_mode(
+        self,
+        decision: PolicyDecision,
+        *,
+        session_id: str,
+        server_id: str,
+        tool_name: str,
+        args: Mapping[str, Any],
+    ) -> PolicyDecision:
+        """Observe mode: every layer still runs, but BLOCK/ELICIT only log.
+
+        The L2 redaction floor is preserved: a would-be denial never resolves
+        vault handles, so the call can only proceed with opaque handles (the
+        model never sees raw secrets), regardless of ``redact_in_observe``.
+        """
+        if getattr(self.policy, "enforcement_mode", "enforce") != "observe":
+            return decision
+        if decision.action not in (
+            DecisionAction.DENY,
+            DecisionAction.REQUIRE_HITL,
+        ):
+            return decision
+        would = "BLOCK" if decision.action == DecisionAction.DENY else "ELICIT"
+        layer = self._observe_layer(str(decision.reason_code or ""))
+        session = self.get_or_create_session(session_id)
+        observed = PolicyDecision(
+            action=DecisionAction.ALLOW,
+            reason_code=f"ALLOW_OBSERVED_WOULD_{would}",
+            explanation=(
+                f"observe mode ({layer}): would {would.lower()} on "
+                f"{decision.reason_code}"
+            ),
+            triggered_invariants=decision.triggered_invariants,
+            effective_label=decision.effective_label,
+            sanitized_args=decision.sanitized_args,
+        )
+        event = AuditEvent(
+            event_id=str(uuid.uuid4()),
+            session_id=session_id,
+            turn_id=int(getattr(session, "current_turn", 0) or 0),
+            layer=layer,
+            event_type=f"would_{would.lower()}",
+            server_id=server_id,
+            tool_name=tool_name,
+            decision=DecisionAction.DENY,
+            reason_code=decision.reason_code,
+            details={
+                "enforcement_mode": "observe",
+                "would_action": would,
+                "would_reason": str(decision.reason_code or ""),
+                "rule_id": str(decision.reason_code or ""),
+                "observed_action": "ALLOW",
+                "redact_in_observe": bool(
+                    getattr(self.policy, "redact_in_observe", True)
+                ),
+            },
+            timestamp=datetime.now(timezone.utc),
+        )
+        self._record([event])
+        return observed
 
     def _evaluate_and_prepare_tool_call(
         self,

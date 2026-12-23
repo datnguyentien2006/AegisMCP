@@ -348,6 +348,7 @@ def test_doctor_healthy_v2_policy_exit_zero():
         "accelerator",
         "policy_modes_lint",
         "policy_integrity",
+        "v2_posture",
         "security_posture",
         "client_config",
         "audit_sink",
@@ -360,7 +361,7 @@ def test_doctor_json_schema():
     assert payload["schema"] == "aegismcp.dx.doctor.v1"
     assert payload["ok"] is True
     assert payload["exit_code"] == 0
-    assert len(payload["checks"]) == 8
+    assert len(payload["checks"]) == 9
     modes = payload["checks"][2]["data"]["effective_modes"]
     policy = EnterprisePolicyConfig.from_yaml(V2_POLICY)
     for prop in (

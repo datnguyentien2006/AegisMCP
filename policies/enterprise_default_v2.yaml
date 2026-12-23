@@ -616,12 +616,12 @@ prompt_rules: []
 strict_heuristic_quarantine: false
 pin_store_path: null
 policy_status: LOCKED
-policy_sha256: 6f4f27a8000d3f5ab7e7fa02d87267be0eb56653d881a5d2874e92ace3222c38
+policy_sha256: 6a0ffe8ba27ebc89122dcc96f1176ade958ea824093bdab0a1f15f4a31fb4b27
 draft_source_manifest_sha256: null
-taint_mode: v1_monotonic
-vault_mode: null
-egress_mode: null
-finops_mode: null
+taint_mode: dag_v2
+vault_mode: v2_hybrid
+egress_mode: v2_stateful
+finops_mode: v2_full
 finops:
   max_active_tools: 40
   max_discoveries_per_session: 8
@@ -639,7 +639,7 @@ finops:
   read_cache_max_entries: 128
   max_tool_calls_per_turn: 10
   enable_loop_breaker: true
-ingress_mode: null
+ingress_mode: v2_firewall
 ingress:
   block_threshold: 0.8
   spotlight_threshold: 0.45
@@ -650,11 +650,11 @@ ingress:
   onnx_model_path: null
   onnx_timeout_ms: 50.0
   onnx_max_tokens: 512
-vetting_mode: null
+vetting_mode: v2_first_pin
 first_pin_vetting:
   shadowing_enforcement: quarantine
   allowed_duplicate_tools: []
-judge_mode: null
+judge_mode: v2_deterministic
 semantic_judge:
   max_input_tokens: 512
   max_output_tokens: 96

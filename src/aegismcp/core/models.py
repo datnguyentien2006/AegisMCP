@@ -722,6 +722,8 @@ class EnterprisePolicyConfig(BaseModel):
     vault_mode: Literal["v1_opaque", "v2_hybrid"] | None = None
     egress_mode: Literal["v1_focused", "v2_stateful"] | None = None
     finops_mode: Literal["off", "v2_pruning", "v2_full"] | None = None
+    enforcement_mode: Literal["enforce", "observe"] = "enforce"
+    redact_in_observe: bool = True
     finops: FinOpsPolicyConfig = Field(default_factory=lambda: FinOpsPolicyConfig())
     ingress_mode: Literal["off", "v2_firewall", "v2_onnx"] | None = None
     ingress: IngressFirewallConfig = Field(
@@ -738,63 +740,73 @@ class EnterprisePolicyConfig(BaseModel):
     data_classification: tuple[DataClassificationRule, ...] = ()
 
     @property
+    def _is_v2_schema(self) -> bool:
+        """V2 schema policies opt into the secure-by-default stack."""
+        return str(self.policy_version).startswith("2")
+
+    @property
     def effective_taint_mode(self) -> Literal["v1_monotonic", "dag_v2"]:
-        """Explicit mode, else v2 policies use the DAG and v1 policies do not."""
+        """Explicit mode wins; v2 policies default to the TaintDAG."""
         if self.taint_mode is not None:
             return self.taint_mode
-        return "dag_v2" if str(self.policy_version).startswith("2") else "v1_monotonic"
+        return "dag_v2" if self._is_v2_schema else "v1_monotonic"
 
     @property
     def effective_vault_mode(self) -> Literal["v1_opaque", "v2_hybrid"]:
         """Hybrid L2 vault only for v2 policies (or an explicit override)."""
         if self.vault_mode is not None:
             return self.vault_mode
-        return "v2_hybrid" if str(self.policy_version).startswith("2") else "v1_opaque"
+        return "v2_hybrid" if self._is_v2_schema else "v1_opaque"
 
     @property
     def effective_egress_mode(self) -> Literal["v1_focused", "v2_stateful"]:
         """Stateful L4 guard only for v2 policies (or an explicit override)."""
         if self.egress_mode is not None:
             return self.egress_mode
-        return "v2_stateful" if str(self.policy_version).startswith("2") else "v1_focused"
+        return "v2_stateful" if self._is_v2_schema else "v1_focused"
 
     @property
     def effective_finops_mode(self) -> Literal["off", "v2_pruning", "v2_full"]:
-        """Layer 5A pruning is off for v1 policies, always (byte-identical)."""
-        if str(self.policy_version).startswith("1"):
+        """Secure-by-default: a v2 policy runs L5A/L5B unless told otherwise."""
+        if not self._is_v2_schema:
             return "off"
         if self.finops_mode is not None:
             return self.finops_mode
-        return "off"
+        return "v2_full"
 
     @property
     def effective_ingress_mode(self) -> Literal["off", "v2_firewall", "v2_onnx"]:
-        """Layer 0 is off for v1 policies, always (byte-identical)."""
-        if str(self.policy_version).startswith("1"):
+        """Secure-by-default: a v2 policy runs L0 unless explicitly disabled."""
+        if not self._is_v2_schema:
             return "off"
         if self.ingress_mode is not None:
             return self.ingress_mode
-        return "off"
+        return "v2_firewall"
 
     @property
     def effective_vetting_mode(self) -> Literal["off", "v2_first_pin"]:
-        """Layer 1.5 is off for v1 policies, always (byte-identical)."""
-        if str(self.policy_version).startswith("1"):
+        """Secure-by-default: a v2 policy runs L1.5 unless explicitly disabled."""
+        if not self._is_v2_schema:
             return "off"
         if self.vetting_mode is not None:
             return self.vetting_mode
-        return "off"
+        return "v2_first_pin"
 
     @property
     def effective_judge_mode(
         self,
     ) -> Literal["off", "v2_deterministic", "v2_llm"]:
-        """Layer 3.5 is off for v1 policies, always (byte-identical)."""
-        if str(self.policy_version).startswith("1"):
+        """Secure-by-default: a v2 policy runs the CPU-fast judge by default."""
+        if not self._is_v2_schema:
             return "off"
         if self.judge_mode is not None:
             return self.judge_mode
-        return "off"
+        return "v2_deterministic"
+
+    @property
+    def effective_enforcement_mode(self) -> Literal["enforce", "observe"]:
+        """Observe mode still executes every layer but never blocks."""
+        return self.enforcement_mode
 
     @field_validator("declassification_schemas", mode="after")
     @classmethod

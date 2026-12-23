@@ -433,12 +433,72 @@ def _check_live_probe(policy: EnterprisePolicyConfig | None) -> DoctorCheck:
     )
 
 
+def _check_v2_posture(
+    policy: EnterprisePolicyConfig | None,
+    resolved_policy: Path | None,
+    *,
+    allow_degraded: bool = False,
+) -> DoctorCheck:
+    """Effective 9-layer posture: FAIL when a V2 policy is degraded."""
+    if policy is None:
+        return DoctorCheck("v2_posture", "WARN", "no --policy supplied; skipped")
+    enforcement = policy.effective_enforcement_mode
+    layers = {
+        "L0": policy.effective_ingress_mode,
+        "L1": "on",
+        "L1.5": policy.effective_vetting_mode,
+        "L2": policy.effective_vault_mode,
+        "L3": policy.effective_taint_mode,
+        "L3.5": policy.effective_judge_mode,
+        "L4": policy.effective_egress_mode,
+        "L5A": policy.effective_finops_mode,
+        "L5B": policy.effective_finops_mode,
+    }
+    data = {
+        "enforcement_mode": enforcement,
+        "layers": dict(layers),
+        "allow_degraded": bool(allow_degraded),
+        "policy_path": resolved_policy.as_posix() if resolved_policy else None,
+        "policy_version": str(policy.policy_version),
+    }
+    if not str(policy.policy_version).startswith("2"):
+        return DoctorCheck(
+            "v2_posture",
+            "PASS",
+            f"V1 policy (v{policy.policy_version}): legacy L1-L4 stack",
+            data,
+        )
+    degraded = [
+        name
+        for name, mode in layers.items()
+        if str(mode) == "off" or (name == "L3" and str(mode) != "dag_v2")
+    ]
+    matrix = ", ".join(f"{name}={mode}" for name, mode in layers.items())
+    if not degraded:
+        return DoctorCheck(
+            "v2_posture",
+            "PASS",
+            f"secure-by-default V2 stack ({enforcement}): {matrix}",
+            data,
+        )
+    message = (
+        f"V2 policy is degraded ({enforcement}): "
+        + ", ".join(f"{name}={layers[name]}" for name in degraded)
+    )
+    if allow_degraded:
+        return DoctorCheck(
+            "v2_posture", "WARN", message + " [--allow-degraded]", data
+        )
+    return DoctorCheck("v2_posture", "FAIL", message, data)
+
+
 def run_doctor(
     *,
     policy_path: str | Path | None = None,
     client_config_path: str | Path | None = None,
     audit_dir: str | Path | None = None,
     probe_live: bool = False,
+    allow_degraded: bool = False,
 ) -> DoctorReport:
     """Run the eight deterministic doctor checks and return a report."""
     policy: EnterprisePolicyConfig | None = None
@@ -464,6 +524,7 @@ def run_doctor(
         _check_accelerator(),
         policy_check,
         _check_policy_integrity(policy, resolved_policy),
+        _check_v2_posture(policy, resolved_policy, allow_degraded=allow_degraded),
         _check_security_posture(policy),
         _check_client_config(
             Path(client_config_path) if client_config_path is not None else None

@@ -486,6 +486,8 @@ def build_dashboard_snapshot(
     ledger: FinOpsLedger,
     audit_events: Sequence[Any] | None = None,
     session_stats: Mapping[str, Any] | None = None,
+    *,
+    enforcement_mode: str = "enforce",
 ) -> dict[str, Any]:
     """Aggregate one canonical, fully redacted dashboard snapshot."""
     summary = ledger.summary()
@@ -495,6 +497,9 @@ def build_dashboard_snapshot(
     blocks = _summary_blocks(summary)
     snapshot = {
         "schema": DASHBOARD_SCHEMA,
+        "enforcement_mode": (
+            "observe" if str(enforcement_mode) == "observe" else "enforce"
+        ),
         "finops": blocks["finops"],
         "counters": blocks["counters"],
         "layers": _layer_blocks(summary, session_stats, _layer_event_counts(events)),
@@ -715,6 +720,17 @@ def _json_for_script(payload: Any) -> str:
     )
 
 
+def _observe_badge(snapshot: Mapping[str, Any]) -> str:
+    """Static OBSERVE MODE banner (no dynamic interpolation, no DOM sinks)."""
+    if str(snapshot.get("enforcement_mode")) != "observe":
+        return ""
+    return (
+        '<span class="meta" style="background:#9e6a03;color:#fff;'
+        'padding:2px 8px;border-radius:6px;margin-left:8px">'
+        "OBSERVE MODE - NOT BLOCKING (L2 redaction active)</span>"
+    )
+
+
 def render_dashboard_html(snapshot: Mapping[str, Any]) -> str:
     """Render a self-contained, CSP-friendly HTML dashboard."""
     if not isinstance(snapshot, Mapping):
@@ -881,7 +897,7 @@ form.filters button {{ cursor: pointer; background: #238636;
 <body>
 <header><h1>AegisMCP Telemetry Dashboard</h1>
 <span class="meta">FinOps &amp; 7-layer security &middot; loopback-only
-&middot; redacted</span></header>
+&middot; redacted</span>{_observe_badge(snapshot)}</header>
 <main>
 <div class="cards">{cards}</div>
 <section>
