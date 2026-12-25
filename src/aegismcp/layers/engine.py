@@ -25,6 +25,7 @@ from typing import Any
 from aegismcp.core.key_manager import KeyManager, default_key_manager
 from aegismcp.core.lattice import is_lethal_trifecta
 from aegismcp.core.models import (
+    AUDIT_LAYER_VALUES,
     AuditEvent,
     Confidentiality,
     DecisionAction,
@@ -1288,12 +1289,13 @@ class AegisEngine:
         )
 
     @staticmethod
-    def _observe_layer(reason_code: str) -> str:
+    def _observe_layer(reason_code: str | None) -> str:
         reason = str(reason_code or "")
-        for prefix, layer in (
+        layer = "SYSTEM"
+        for prefix, mapped in (
             ("L0_", "L0_INGRESS_FIREWALL"),
             ("L15_", "L1_5_FIRST_PIN"),
-            ("L2_", "L2_VAULT"),
+            ("L2_", "L2_IFC_VAULT"),
             ("L35_", "L3_5_ALIGNMENT_JUDGE"),
             ("L3_", "L3_SINK_GUARD"),
             ("L4_", "L4_EGRESS_GUARD"),
@@ -1301,8 +1303,13 @@ class AegisEngine:
             ("AEGIS_LOOP", "L5_FINOPS"),
         ):
             if reason.startswith(prefix):
-                return layer
-        return "ENGINE"
+                layer = mapped
+                break
+        # Fallback "SYSTEM" keeps AuditEvent valid; the raw reason_code and
+        # details.rule_id/would_reason already preserve the original rule.
+        if layer not in AUDIT_LAYER_VALUES:
+            return "SYSTEM"
+        return layer
 
     def _apply_enforcement_mode(
         self,

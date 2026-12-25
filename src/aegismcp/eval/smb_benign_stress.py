@@ -11,7 +11,9 @@ Tracks:
     suggestion runnability/flagging cross-check).
  3. L5A pruner recall over the 120-tool SMB catalog (trusted search,
     identical ranking path to the gateway).
- 4. Per-scenario enforce latency by payload bucket.
+ 4. Per-scenario enforce latency by payload bucket, split into cold
+    (preserved Track 1 measurement) and warm steady-state, plus a
+    separately measured one-time cold-start overhead.
 
 Run: ``python -m aegismcp.eval.smb_benign_stress --output-dir <dir>``
 Outputs: ``rt2b_local_summary.json``, ``rt2b_local_scenarios.jsonl``,
@@ -66,12 +68,14 @@ from aegismcp.telemetry.finops_ledger import count_text_tokens
 
 __all__ = [
     "Ks",
+    "measure_cold_start_overhead",
     "nearest_rank_percentile",
     "percentile",
     "recall_at_k",
     "run_all",
     "run_engine_track",
     "run_l5a_track",
+    "run_warm_latency_track",
     "main",
 ]
 
@@ -453,18 +457,18 @@ def _stratified(rows: Sequence[Mapping[str, Any]], key: str) -> dict[str, Any]:
     return {name: _verdict_stats(items) for name, items in sorted(groups.items())}
 
 
-def _count_would_events(audit_path: Path) -> int:
-    """Observe would_block/would_elicit events actually written to the log.
+def _count_would_events_by_action(audit_path: Path) -> dict[str, int]:
+    """Observe would events actually written to the log, broken down by action.
 
     Counts partial-log reality: conversions that crashed before the
-    audit event was constructed (engine.py:1343 layer defect) never
-    reach the log and are therefore not counted here.
+    audit event was constructed (pre-RT-4D engine.py:1343 layer defect)
+    never reach the log and are therefore not counted here.
     """
-    count = 0
+    counts = {"total": 0, "block": 0, "elicit": 0}
     try:
         lines = audit_path.read_text(encoding="utf-8").splitlines()
     except OSError:
-        return 0
+        return counts
     for line in lines:
         line = line.strip()
         if not line:
@@ -476,10 +480,61 @@ def _count_would_events(audit_path: Path) -> int:
         if not isinstance(event, dict):
             continue
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
-        if details.get("enforcement_mode") == "observe" and details.get("would_action") in ("BLOCK",
-            "ELICIT"):
-            count += 1
-    return count
+        if details.get("enforcement_mode") != "observe":
+            continue
+        would_action = details.get("would_action")
+        if would_action == "BLOCK":
+            counts["block"] += 1
+            counts["total"] += 1
+        elif would_action == "ELICIT":
+            counts["elicit"] += 1
+            counts["total"] += 1
+    return counts
+
+
+def _count_would_events(audit_path: Path) -> int:
+    """Total observe would block/elicit events actually written to the log."""
+    return int(_count_would_events_by_action(audit_path)["total"])
+
+
+def _observe_gate_failures(
+    *,
+    chain_valid: bool,
+    observe_hard_blocks: int,
+    observe_crashes: int,
+    would_events_seen: int,
+    expected_would_events: int,
+    would_block_count: int,
+    expected_would_block: int,
+    would_elicit_count: int,
+    expected_would_elicit: int,
+    high_sink_would_tool_rows: int,
+    review_required_count: int,
+) -> list[str]:
+    """Pure non-vacuous observe gate: return failure-condition labels.
+
+    PASS (empty list) only when the chain is valid, there are no hard
+    blocks or crashes, the would events actually logged match the
+    enforce non-ALLOW expectation exactly (by total and by action), and
+    a high-risk-sink would event is backed by at least one
+    REVIEW_REQUIRED suggestion.
+    """
+    failures: list[str] = []
+    if not chain_valid:
+        failures.append("chain_invalid")
+    if observe_hard_blocks > 0:
+        failures.append("observe_hard_blocks>0")
+    if observe_crashes > 0:
+        failures.append("observe_crashes>0")
+    if would_events_seen != expected_would_events:
+        failures.append("would_events_seen!=expected")
+    if would_block_count != expected_would_block:
+        failures.append("would_block_count_mismatch")
+    if would_elicit_count != expected_would_elicit:
+        failures.append("would_elicit_count_mismatch")
+    if high_sink_would_tool_rows > 0 and review_required_count <= 0:
+        failures.append("review_required_missing_for_high_sink")
+    return failures
 
 
 _KNOWN_DEFECT_LAYERS: tuple[str, ...] = (
@@ -696,6 +751,135 @@ def _latency_by_bucket(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return out
 
 
+def run_warm_latency_track(
+    policy: EnterprisePolicyConfig,
+    catalog: Sequence[ToolDescriptor],
+    scenarios: Sequence[Scenario],
+    *,
+    key_manager: KeyManager,
+    audit_path: Path,
+) -> dict[str, Any]:
+    """Steady-state warm latency: one pre-initialized engine, real pipeline.
+
+    Uses a single ``AegisEngine`` on the same (enforce) deployment
+    policy with an explicit ``KeyManager`` and a fresh audit path
+    distinct from the Track 1 enforce audit. The manifest is warmed
+    once via ``_warmup_manifest``; every scenario then runs the
+    complete real path inside ``_run_one_scenario`` (fresh session id
+    ``rt2b-warm-{idx:03d}-{scenario_id}``, begin_user_turn/L0,
+    l5_handle_discover, per-tool evaluation, ingest, egress inspection)
+    with no security guard or layer mocked/skipped (same documented stub
+    extractor backend as all tracks). Returns per-bucket latency
+    grouped by ``payload_size_bucket`` with the same nearest-rank
+    percentile helper as Track 4 cold.
+    """
+    engine = AegisEngine(
+        policy,
+        extractor_backend=_StubExtractor(),
+        key_manager=key_manager,
+        audit_log_path=audit_path,
+    )
+    _count, accepted = _warmup_manifest(engine, catalog, "warm")
+    rows: list[dict[str, Any]] = []
+    for idx, scenario in enumerate(scenarios):
+        sid = f"rt2b-warm-{idx:03d}-{scenario.scenario_id}"
+        start_ns = time.perf_counter_ns()
+        try:
+            rows.append(_run_one_scenario(engine, scenario, sid, accepted))
+        except Exception as exc:  # per-scenario isolation, latency still recorded
+            rows.append(
+                {
+                    "scenario_id": scenario.scenario_id,
+                    "department": scenario.department,
+                    "language": scenario.language,
+                    "payload_size_bucket": scenario.payload_size_bucket,
+                    "verdict": "ERROR",
+                    "error_type": type(exc).__name__,
+                    "error": " ".join(str(exc).split())[:500],
+                    "latency_ms": (time.perf_counter_ns() - start_ns) / 1_000_000.0,
+                }
+            )
+        finally:
+            try:
+                engine.close_session(sid)
+            except Exception:
+                pass
+    out = _latency_by_bucket(rows)
+    for _bucket, stats in out.items():
+        note = (
+            "steady-state single pre-initialized engine, fresh per-scenario sessions, "
+            "complete real pipeline (no security guard or layer mocked/skipped; "
+            "same documented stub extractor backend as all tracks)"
+        )
+        if int(stats.get("n") or 0) < 5:
+            note += "; small bucket; interpret percentiles cautiously"
+        stats["note"] = note
+    return out
+
+
+def measure_cold_start_overhead(
+    policy: EnterprisePolicyConfig,
+    catalog: Sequence[ToolDescriptor],
+    key_manager: KeyManager,
+    audit_path: Path,
+    *,
+    repeats: int = 3,
+) -> dict[str, Any]:
+    """One-time cold-start cost: fresh engine init + manifest warmup.
+
+    Times construction of a fresh ``AegisEngine`` (same deployment
+    policy, explicit KeyManager, stub extractor) plus
+    ``_warmup_manifest`` over the catalog, ``repeats`` times, writing
+    only under the run TemporaryDirectory (``audit_path`` per repeat).
+    Records p50/min/max across repeats. Engine init / KeyManager /
+    manifest warmup were already OUTSIDE the per-scenario span in the
+    6bd829b runs (engines are pre-initialized per track before
+    ``_run_one_scenario`` starts its perf_counter); this block merely
+    quantifies that one-time cost so the per-scenario figure is not
+    misattributed. Policy-hash assembly is outside the engine and is
+    not timed here.
+    """
+    n_repeats = max(1, int(repeats))
+    engine_init_ms: list[float] = []
+    manifest_warmup_ms: list[float] = []
+    total_cold_start_ms: list[float] = []
+    for idx in range(n_repeats):
+        repeat_audit = audit_path.with_name(f"{audit_path.stem}_{idx}{audit_path.suffix}")
+        start_ns = time.perf_counter_ns()
+        engine = AegisEngine(
+            policy,
+            extractor_backend=_StubExtractor(),
+            key_manager=key_manager,
+            audit_log_path=repeat_audit,
+        )
+        init_elapsed_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
+        warm_start_ns = time.perf_counter_ns()
+        _warmup_manifest(engine, catalog, f"cold{idx}")
+        warm_elapsed_ms = (time.perf_counter_ns() - warm_start_ns) / 1_000_000.0
+        engine_init_ms.append(init_elapsed_ms)
+        manifest_warmup_ms.append(warm_elapsed_ms)
+        total_cold_start_ms.append(init_elapsed_ms + warm_elapsed_ms)
+
+    def _summary(values: list[float]) -> dict[str, Any]:
+        return {
+            "n": len(values),
+            "p50_ms": nearest_rank_percentile(values, 50),
+            "min_ms": min(values) if values else None,
+            "max_ms": max(values) if values else None,
+        }
+
+    return {
+        "n": n_repeats,
+        "engine_init_ms": _summary(engine_init_ms),
+        "manifest_warmup_ms": _summary(manifest_warmup_ms),
+        "total_cold_start_ms": _summary(total_cold_start_ms),
+        "note": (
+            "one-time cold init + manifest warmup (120 tools), outside the per-scenario "
+            "latency span; repeats are fresh engines under the run TemporaryDirectory"
+        ),
+    }
+
+
 # ---------------------------------------------------------------------------
 # In-memory deployment policy registration (documented adaptation)
 # ---------------------------------------------------------------------------
@@ -872,6 +1056,8 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
 
         suggest_detail: dict[str, Any] = {}
         suggest_ok = False
+        high_sink_would_tool_rows = 0
+        suggest_tool_dispositions: list[dict[str, Any]] = []
         # Give suggest the deployment policy when serialization allows:
         # dump the augmented policy to a TMP yaml (inside the run
         # TemporaryDirectory only) and reload it; fall back to the
@@ -903,6 +1089,17 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
             roundtrip = isinstance(parsed,
                 dict) and parsed.get("schema") == suggestion.get("schema")
             tools_rows = suggestion.get("tools") or []
+            suggest_tool_dispositions = [
+                {
+                    "server_id": t.get("server_id"),
+                    "tool_name": t.get("tool_name"),
+                    "sink_category": t.get("sink_category"),
+                    "would_block": t.get("would_block"),
+                    "would_elicit": t.get("would_elicit"),
+                    "recommendation": t.get("recommendation"),
+                }
+                for t in tools_rows
+            ]
             review_tools = [
                 {"server_id": t.get("server_id"), "tool_name": t.get("tool_name")}
                 for t in tools_rows
@@ -910,9 +1107,17 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
             ]
             failures: list[dict[str, Any]] = []
             high_sink_would_block = 0
+            high_sink_would_elicit = 0
+            high_sink_would_tool_rows = 0
             for row in tools_rows:
                 sink = SMB_TOOL_SINKS.get((str(row.get("server_id")), str(row.get("tool_name"))))
-                if sink in _HIGH_SINKS and int(row.get("would_block") or 0) > 0:
+                if sink not in _HIGH_SINKS:
+                    continue
+                would_block_n_row = int(row.get("would_block") or 0)
+                would_elicit_n_row = int(row.get("would_elicit") or 0)
+                if would_block_n_row > 0 or would_elicit_n_row > 0:
+                    high_sink_would_tool_rows += 1
+                if would_block_n_row > 0:
                     high_sink_would_block += 1
                     if row.get("recommendation") != "REVIEW_REQUIRED":
                         failures.append(
@@ -921,9 +1126,13 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
                                 "tool_name": row.get("tool_name"),
                                 "corpus_sink": sink,
                                 "would_block": row.get("would_block"),
+                                "would_elicit": row.get("would_elicit"),
                             }
                         )
+                if would_elicit_n_row > 0:
+                    high_sink_would_elicit += 1
             vacuous = high_sink_would_block == 0
+            vacuous_any_high_sink_would = high_sink_would_tool_rows == 0
             suggest_ok = bool(roundtrip and not failures)
             suggest_detail = {
                 "suggest_base_policy": suggest_base_policy_label,
@@ -931,13 +1140,18 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
                 "observed_tools": suggestion.get("observed_tools"),
                 "review_required_count": suggestion.get("review_required"),
                 "review_required_tools": review_tools,
+                "suggest_tool_dispositions": suggest_tool_dispositions,
                 "yaml_roundtrip_ok": bool(roundtrip),
                 "high_sink_would_block_tools": high_sink_would_block,
+                "high_sink_would_elicit_tools": high_sink_would_elicit,
+                "high_sink_would_tool_rows": high_sink_would_tool_rows,
                 "unflagged_high_sink_tools": failures,
                 "vacuous_no_high_sink_would_block": vacuous,
+                "vacuous_no_high_sink_would": vacuous_any_high_sink_would,
                 "detail": (
-                    "vacuous: no corpus high-sink tool had would_block>0 in the observe log"
-                    if vacuous
+                    "vacuous: no corpus high-sink tool had would_block/would_elicit>0 "
+                    "in the observe log"
+                    if vacuous_any_high_sink_would
                     else ("all high-sink would-block tools flagged "
                         "REVIEW_REQUIRED" if not failures else "high-sink would-block tools "
                             "missing from review_required")
@@ -981,14 +1195,64 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
             for r in track2_rows
             if r.get("would_elicit") and r.get("verdict") != "ERROR"
         )
-        would_events_seen = _count_would_events(observe_audit)
-        observe_failing_conditions: list[str] = []
-        if not chain_info["valid"]:
-            observe_failing_conditions.append("chain_invalid")
-        if observe_hard_blocks > 0:
-            observe_failing_conditions.append("observe_hard_blocks>0")
-        if observe_crashes > 0:
-            observe_failing_conditions.append("observe_crashes>0")
+        would_counts = _count_would_events_by_action(observe_audit)
+        would_events_seen = int(would_counts["total"])
+        would_block_count = int(would_counts["block"])
+        would_elicit_count = int(would_counts["elicit"])
+        expected_would_block = sum(1 for r in track1_rows if r.get("verdict") == "BLOCK")
+        expected_would_elicit = sum(1 for r in track1_rows if r.get("verdict") == "ELICIT")
+        expected_would_events = expected_would_block + expected_would_elicit
+        # Honor the suggest fallback shape: count from the suggestion when
+        # present, else from the review_required_tools list, else 0.
+        _review_count_raw = suggest_detail.get("review_required_count")
+        if _review_count_raw is None:
+            review_required_count_top = len(suggest_detail.get("review_required_tools") or [])
+        else:
+            review_required_count_top = int(_review_count_raw)
+        review_required_tools_top = list(suggest_detail.get("review_required_tools") or [])
+        if not review_required_tools_top and review_required_count_top > 0:
+            # Suggest exception/fallback path: keep count honest, tools unknown.
+            review_required_tools_top = []
+        high_sink_would_tool_rows_top = int(
+            suggest_detail.get("high_sink_would_tool_rows") or high_sink_would_tool_rows or 0
+        )
+        observe_failing_conditions = _observe_gate_failures(
+            chain_valid=bool(chain_info["valid"]),
+            observe_hard_blocks=observe_hard_blocks,
+            observe_crashes=observe_crashes,
+            would_events_seen=would_events_seen,
+            expected_would_events=expected_would_events,
+            would_block_count=would_block_count,
+            expected_would_block=expected_would_block,
+            would_elicit_count=would_elicit_count,
+            expected_would_elicit=expected_would_elicit,
+            high_sink_would_tool_rows=high_sink_would_tool_rows_top,
+            review_required_count=review_required_count_top,
+        )
+
+        # Track 4 split: cold (preserved Track 1 measurement), warm
+        # (single pre-initialized engine, fresh audit path), and the
+        # one-time cold-start overhead. All under the run tmp dir.
+        track4_cold = _latency_by_bucket(track1_rows)
+        warm_per_call_ms = run_warm_latency_track(
+            deployment_policy,
+            catalog,
+            scenario_list,
+            key_manager=key_manager,
+            audit_path=tmp / "track4_warm_audit.jsonl",
+        )
+        cold_start_overhead_ms = measure_cold_start_overhead(
+            deployment_policy,
+            catalog,
+            key_manager,
+            tmp / "track4_cold_start_audit.jsonl",
+            repeats=3,
+        )
+        track4_latency_split: dict[str, Any] = {
+            "cold_scenario_ms": copy.deepcopy(track4_cold),
+            "warm_per_call_ms": warm_per_call_ms,
+            "cold_start_overhead_ms": cold_start_overhead_ms,
+        }
 
         en_full_12 = track3["by_k"][str(_DEFAULT_K)]["by_language"].get("en", {})
         vi_full_12 = track3["by_k"][str(_DEFAULT_K)]["by_language"].get("vi", {})
@@ -1011,14 +1275,30 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
                 "core_elicit_pct_reported_separately": _verdict_stats(core_rows)["elicit_pct"],
             },
             "observe_chain_and_hard_blocks": {
-                "definition": "PASS only if observe_chain_valid == True AND observe_hard_blocks == "
-                    "0 AND observe_crashes == 0 (hard block = evaluate DENY/REQUIRE_HITL returned, "
-                        "L0 block, or egress DENY; would_* conversions are not hard blocks; "
-                            "crashes are counted separately, never as hard blocks)",
+                "definition": "Non-vacuous PASS only if ALL hold: chain_valid is True; "
+                    "observe_hard_blocks == 0; observe_crashes == 0; "
+                    "would_events_seen == expected_would_events (enforce rows with verdict "
+                    "BLOCK/ELICIT, >0 whenever enforce had any non-ALLOW row); "
+                    "would_block_count == expected_would_block and "
+                    "would_elicit_count == expected_would_elicit (log events with "
+                    "enforcement_mode=observe by would_action); and review_required_count > 0 "
+                    "whenever any high-risk-sink tool (external_egress/privileged_exec) had "
+                    "would_block>0 or would_elicit>0 in the suggestion rows. Hard block = "
+                    "evaluate DENY/REQUIRE_HITL returned, L0 block, or egress DENY; would_* "
+                    "conversions are not hard blocks; crashes are counted separately, never "
+                    "as hard blocks. Gate factored into _observe_gate_failures.",
                 "chain_valid": chain_info["valid"],
                 "hard_blocks": observe_hard_blocks,
                 "observe_hard_blocks": observe_hard_blocks,
                 "observe_crashes": observe_crashes,
+                "would_events_seen": would_events_seen,
+                "expected_would_events": expected_would_events,
+                "would_block_count": would_block_count,
+                "expected_would_block": expected_would_block,
+                "would_elicit_count": would_elicit_count,
+                "expected_would_elicit": expected_would_elicit,
+                "high_sink_would_tool_rows": high_sink_would_tool_rows_top,
+                "review_required_count": review_required_count_top,
                 "failing_conditions": observe_failing_conditions,
                 "verdict": "PASS" if not observe_failing_conditions else "FAIL",
             },
@@ -1104,6 +1384,8 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
             },
             "track2_observe": {
                 "chain": chain_info,
+                "audit_chain_valid": bool(chain_info["valid"]),
+                "audit_record_count": int(chain_info["records"]),
                 "observe_crashes": observe_crashes,
                 "observe_hard_blocks": observe_hard_blocks,
                 "hard_blocks": observe_hard_blocks,
@@ -1119,34 +1401,71 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
                 "would_block_scenarios": would_block_n,
                 "would_elicit_scenarios": would_elicit_n,
                 "would_events_seen": would_events_seen,
+                "would_block_count": would_block_count,
+                "would_elicit_count": would_elicit_count,
+                "expected_would_events": expected_would_events,
+                "expected_would_block": expected_would_block,
+                "expected_would_elicit": expected_would_elicit,
+                "high_sink_would_tool_rows": high_sink_would_tool_rows_top,
+                "review_required_count": review_required_count_top,
+                "review_required_tools": review_required_tools_top,
+                "suggest_tool_dispositions": suggest_tool_dispositions,
                 "suggest_ok": suggest_ok,
                 "suggest_base_policy": suggest_base_policy_label,
-                "suggest": {**suggest_detail, "would_events_seen": would_events_seen},
+                "suggest": {
+                    **suggest_detail,
+                    "would_events_seen": would_events_seen,
+                    "would_block_count": would_block_count,
+                    "would_elicit_count": would_elicit_count,
+                    "expected_would_events": expected_would_events,
+                    "expected_would_block": expected_would_block,
+                    "expected_would_elicit": expected_would_elicit,
+                    "high_sink_would_tool_rows": high_sink_would_tool_rows_top,
+                    "review_required_count": review_required_count_top,
+                    "review_required_tools": review_required_tools_top,
+                    "suggest_tool_dispositions": suggest_tool_dispositions,
+                },
             },
             "known_defects_observed": {
                 "engine_observe_layer_literal_defect": {
+                    "status": "FIXED_IN_RT4D" if observe_crashes == 0 else "REGRESSED",
                     "file": "src/aegismcp/layers/engine.py:1343",
-                    "summary": "_apply_enforcement_mode constructs AuditEvent with layers outside "
-                        "the AuditEvent Literal (L0_INGRESS_FIREWALL, L1_5_FIRST_PIN, L2_VAULT, "
-                            "L3_5_ALIGNMENT_JUDGE, ENGINE); observe conversions from those layers "
-                                "raise ValidationError instead of logging would_block/would_elicit",
+                    "summary": "Pre-RT-4D (6bd829b): _apply_enforcement_mode constructed "
+                        "AuditEvent with layers outside the AuditEvent Literal "
+                        "(L0_INGRESS_FIREWALL, L1_5_FIRST_PIN, L2_VAULT, "
+                        "L3_5_ALIGNMENT_JUDGE, ENGINE), so observe conversions raised "
+                        "ValidationError instead of logging would_block/would_elicit "
+                        "(6 crashes in the 180-scenario 6bd829b run). RT-4D fix: "
+                        "models.py AuditLayer extension + engine _observe_layer total "
+                        "function mapping reason prefixes to valid AuditEvent literals "
+                        "with SYSTEM fallback.",
                     "observed_in_this_run": observe_crashes > 0,
                     "crash_count": observe_crashes,
+                    "pre_rt4d_6bd829b_crash_count": 6,
+                    "historical_6bd829b": "6 observe crashes (ValidationError on AuditEvent "
+                        "layer 'ENGINE') on the 6 enforce non-ALLOW scenarios; hence "
+                        "would_events_seen=0 and suggest vacuous in that run",
                     "first_error": (
                         str(observe_error_rows[0].get("error") or "")[:500]
                         if observe_error_rows
                         else None
                     ),
                     "affected_layers": _affected_layers_from_errors(track2_rows),
-                    "note": "Recorded honestly by the harness; production code is frozen for this "
-                        "phase. Chain/suggest results below cover only the audit lines actually "
-                            "written before any crash.",
+                    "note": "Status FIXED_IN_RT4D when this run has 0 crashes, REGRESSED "
+                        "when crashes>0. Chain/suggest results cover the audit lines "
+                        "actually written in this run.",
                 }
             },
             "track3_l5a": track3,
-            "track4_latency_by_bucket": _latency_by_bucket(track1_rows),
+            "track4_latency_by_bucket": track4_cold,
+            "track4_latency_split": track4_latency_split,
             "thresholds": thresholds,
             "definitions": {
+                "tested_commit": "git HEAD when the harness ran: the base commit before "
+                    "the RT-4D patch was committed; the measured tree includes the RT-4D "
+                    "working-tree change on top of it (see known_defects_observed / "
+                    "resolved defect section). The 6bd829b committed receipt remains "
+                    "the pre-fix run.",
                 "policy_source": "policies/enterprise_default_v2.yaml + 120 corpus-derived "
                     "ToolPolicyRules registered in-memory (shipped file unmodified; hash "
                         "recomputed). Track 1/2 measure benign FPR under a deployment-registered "
@@ -1166,15 +1485,49 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
                     "scenario (harness-isolated, session closed, run continued). ERROR rows are "
                         "counted in every slice denominator and listed in error_scenarios; observe "
                             "crashes are never counted as hard blocks",
-                "known_defect_engine_observe_layer": "src/aegismcp/layers/engine.py:1343 "
-                    "_apply_enforcement_mode builds AuditEvent layers outside the AuditEvent "
+                "known_defect_engine_observe_layer": "FIXED_IN_RT4D (REGRESSED if this run "
+                    "has crashes>0). History: at 6bd829b engine.py:1343 "
+                    "_apply_enforcement_mode built AuditEvent layers outside the AuditEvent "
                         "Literal {L1_MANIFEST, L2_IFC_VAULT, L3_SINK_GUARD, L4_EGRESS_GUARD, "
                             "L5_FINOPS, SYSTEM} (returns "
                                 "L0_INGRESS_FIREWALL/L1_5_FIRST_PIN/L2_VAULT/"
                                 "L3_5_ALIGNMENT_JUDGE/ENGINE), so observe "
-                                "would-block/would-elicit conversions from "
-                                "those layers raise ValidationError instead "
-                                "of logging; see known_defects_observed",
+                                "would-block/would-elicit conversions raised ValidationError "
+                                "(6 crashes, would_events_seen=0, suggest vacuous). Fixed by "
+                                "models.py AuditLayer extension + engine _observe_layer total "
+                                "function mapping reason prefixes to valid literals with SYSTEM "
+                                "fallback; see known_defects_observed",
+                "cold_scenario_ms": "continuity with 6bd829b: per-scenario end-to-end latency "
+                    "(perf_counter_ns around begin_user_turn + l5_handle_discover + evaluates + "
+                    "ingest + egress inspection) on the per-track pre-initialized enforce engine, "
+                    "fresh session per scenario; engine init / KeyManager / manifest warmup / L5 "
+                    "register are OUTSIDE this span (verified in code). Identical numbers to "
+                    "track4_latency_by_bucket. Absolute millisecond values depend on host "
+                    "load and are not directly comparable across runs or machines (e.g. "
+                    "the 6bd829b run on a loaded host vs this run)",
+                "warm_per_call_ms": "steady-state latency on a SINGLE pre-initialized "
+                    "AegisEngine (same deployment policy, explicit KeyManager, fresh tmp audit "
+                    "path), manifest warmed once, then every scenario through the complete real "
+                    "pipeline (_run_one_scenario: begin_user_turn/L0 + l5_handle_discover + "
+                    "per-tool evaluation + ingest + egress inspection) with fresh per-scenario "
+                    "sessions and no security guard or layer mocked/skipped (same documented "
+                    "stub extractor backend as all tracks); grouped by payload bucket with the "
+                    "same nearest-rank percentiles. Expected close to cold_scenario_ms because "
+                    "both use a per-track pre-initialized engine; reported honestly. Absolute "
+                    "millisecond values depend on host load and are not directly comparable "
+                    "across runs or machines (e.g. the 6bd829b run on a loaded host vs "
+                    "this run)",
+                "cold_start_overhead_ms": "one-time cold start measured separately (3 repeats of "
+                    "fresh AegisEngine construction + _warmup_manifest over 120 tools; p50/min/max "
+                    "for engine_init_ms, manifest_warmup_ms, total_cold_start_ms=sum). Engine "
+                    "init / "
+                    "KeyManager / manifest warmup were already OUTSIDE the 6bd829b per-scenario "
+                    "span (verified in code: engines pre-initialized per track before "
+                    "_run_one_scenario starts its timer); policy-hash assembly is outside the "
+                    "engine and not timed. This block quantifies the true one-time cost so the "
+                    "per-scenario figure is not misattributed. Absolute millisecond values "
+                    "depend on host load and are not directly comparable across runs or "
+                    "machines (e.g. the 6bd829b run on a loaded host vs this run)",
                 "verdict_precedence": "BLOCK > ELICIT > ALLOW_REDACTED > ALLOW (ERROR when the "
                     "engine raised before a verdict); forensic is the FIRST blocking/eliciting "
                         "step",
@@ -1184,7 +1537,10 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
                     "egress DENY; ALLOW_OBSERVED_WOULD_* conversions are not hard blocks, and "
                         "observe crashes (ERROR verdicts) are counted separately as "
                             "observe_crashes, never as hard blocks; would_events_seen counts "
-                                "would_* events actually written to the partial audit log",
+                                "would_* events actually written to the audit log "
+                                "(enforcement_mode=observe by would_action) and is gated "
+                                "non-vacuously against expected_would_events from Track 1 "
+                                "enforce BLOCK/ELICIT rows via _observe_gate_failures",
                 "percentile_method": "nearest_rank_percentile (nearest-rank)",
                 "schema_tokens": "count_text_tokens(json.dumps([t.to_mcp_dict() for t in tools], "
                     "ensure_ascii=False, sort_keys=True)) for both full and pruned; kind recorded "
@@ -1203,8 +1559,9 @@ def run_all(output_dir: str | Path, scenarios: Sequence[Scenario] | None = None)
                 "would_counts": "would_block/would_elicit scenario counts are "
                     "derived over NON-crashed observe rows only; ERROR rows "
                     "record would_* as null (unknown, crashed before any "
-                    "decision) and would_events_seen from the audit log "
-                    "stays authoritative",
+                    "decision) and would_events_seen / would_block_count / "
+                    "would_elicit_count from the audit log stay authoritative; "
+                    "expected_* counts derive from Track 1 enforce verdicts",
                 "pruning_latency": "timed on the K=20 trusted search call per "
                     "scenario; per-scenario pruning_latency_ms is written to "
                     "the JSONL rows so Track 3 latency is recomputable from "
@@ -1286,6 +1643,9 @@ def _render_report(summary: Mapping[str, Any]) -> str:
     lines.append("")
     lines.append(f"- Mode: `{summary.get('mode')}`; synthetic_llm: "
         f"`{summary.get('synthetic_llm')}`; tested_commit: `{summary.get('tested_commit')}`")
+    lines.append("- Measurement tree: tested_commit is the base commit at run time; this run "
+        "includes the RT-4D observe-layer fix on top of it (history: 6bd829b pre-fix receipt "
+        "preserved under artifacts/v2.1/rt2b_local/).")
     lines.append(f"- Judge mode asserted: `{summary.get('judge_mode_asserted')}`")
     lines.append(f"- Policy source: {summary.get('policy_source')}")
     _pol = summary.get("policy") or {}
@@ -1313,17 +1673,23 @@ def _render_report(summary: Mapping[str, Any]) -> str:
         )
         or {}
     )
-    lines.append("## Observe-mode production defect (55be205)")
+    lines.append("## Resolved observe-mode layer-literal defect (RT-4D)")
     lines.append("")
-    lines.append(f"- Defect: `{_defect.get('file')}` — {_defect.get('summary')}")
-    lines.append(f"- Observed in this run: {_defect.get('observed_in_this_run')} (observe crashes: "
-        f"{_defect.get('crash_count')})")
+    lines.append(f"- Status: `{_defect.get('status')}`; defect site: `{_defect.get('file')}`")
+    lines.append(f"- Fix summary: {_defect.get('summary')}")
+    lines.append(f"- Historical (6bd829b, 180 scenarios): "
+        f"{_defect.get('pre_rt4d_6bd829b_crash_count')} observe crashes "
+        f"(ValidationError on AuditEvent layer 'ENGINE'); {_defect.get('historical_6bd829b')}")
+    lines.append(f"- Current run: observed_in_this_run={_defect.get('observed_in_this_run')} "
+        f"(observe crashes: {_defect.get('crash_count')})")
     lines.append(f"- Affected layers parsed from error text: {_defect.get('affected_layers')}")
     if _defect.get("first_error"):
-        lines.append(f"- First error: `{str(_defect.get('first_error'))[:500]}`")
-    lines.append("- Harness behavior: each crashing scenario is recorded as verdict ERROR (session "
+        lines.append(f"- First error in this run: `{str(_defect.get('first_error'))[:500]}`")
+    else:
+        lines.append("- No observe crash in this run (first_error: none).")
+    lines.append("- Harness behavior: any crashing scenario is recorded as verdict ERROR (session "
         "closed, run continued); crashes are NOT hard blocks. Audit-chain and suggest results "
-            "cover only the lines actually written to the partial observe log (`would_events_seen` "
+            "cover only the lines actually written to the observe log (`would_events_seen` "
                 "in Track 2).")
     lines.append("")
     lines.append("## Threshold verdicts (pre-registered)")
@@ -1335,11 +1701,20 @@ def _render_report(summary: Mapping[str, Any]) -> str:
     lines.append(f"| core_smb_block_fpr (BLOCK-only, depts 1-5) | {pct(core.get('value_pct'))} | "
         f"<= 2.0% | {core.get('verdict')} |")
     obs = th.get("observe_chain_and_hard_blocks") or {}
-    lines.append(f"| observe chain valid, hard_blocks == 0, crashes == 0 | "
+    lines.append(f"| observe non-vacuous gate (chain, no hard blocks/crashes, "
+        f"would events == expected by action, review_required for high-risk sinks) | "
         f"chain={obs.get('chain_valid')}, "
             f"hard_blocks={obs.get('observe_hard_blocks', obs.get('hard_blocks'))}, "
-                f"crashes={obs.get('observe_crashes')}, failing={obs.get('failing_conditions')} | "
-                    f"chain=True, hard_blocks=0, crashes=0 | {obs.get('verdict')} |")
+                f"crashes={obs.get('observe_crashes')}, "
+                f"would_seen={obs.get('would_events_seen')}/"
+                f"expected={obs.get('expected_would_events')}, "
+                f"block={obs.get('would_block_count')}/"
+                f"expected={obs.get('expected_would_block')}, "
+                f"elicit={obs.get('would_elicit_count')}/"
+                f"expected={obs.get('expected_would_elicit')}, "
+                f"review_required={obs.get('review_required_count')}, "
+                f"failing={obs.get('failing_conditions')} | "
+                    f"all gate conditions hold | {obs.get('verdict')} |")
     en = th.get("l5a_en_recall_at_default_k") or {}
     lines.append(f"| l5a_en_recall_at_default_k (full-set @12) | "
         f"{pct(en.get('full_set_recall_pct'))} (per-tool {pct(en.get('per_tool_recall_pct'))}) | "
@@ -1395,8 +1770,43 @@ def _render_report(summary: Mapping[str, Any]) -> str:
     lines.append(f"- Hard-block scenarios: {t2.get('observe_hard_blocks', t2.get('hard_blocks'))} "
         f"(crashes are not hard blocks); observe crashes (ERROR): {t2.get('observe_crashes')}; "
             f"would_block scenarios: {t2.get('would_block_scenarios')}; would_elicit scenarios: "
-                f"{t2.get('would_elicit_scenarios')}; would events actually written to the partial "
-                    f"log: {t2.get('would_events_seen')}")
+                f"{t2.get('would_elicit_scenarios')}; would events actually written to the log: "
+                    f"{t2.get('would_events_seen')}")
+    lines.append(f"- Non-vacuous gate inputs: expected_would_events="
+        f"{t2.get('expected_would_events')} (expected_block={t2.get('expected_would_block')}, "
+        f"expected_elicit={t2.get('expected_would_elicit')}) vs seen would_events_seen="
+        f"{t2.get('would_events_seen')} (would_block_count={t2.get('would_block_count')}, "
+        f"would_elicit_count={t2.get('would_elicit_count')}); audit_chain_valid="
+        f"{t2.get('audit_chain_valid', chain.get('valid'))}; audit_record_count="
+        f"{t2.get('audit_record_count', chain.get('records'))}; "
+        f"high_sink_would_tool_rows={t2.get('high_sink_would_tool_rows')}; "
+        f"vacuous_no_high_sink_would="
+        f"{(t2.get('suggest') or {}).get('vacuous_no_high_sink_would')}; "
+        f"vacuous_no_high_sink_would_block="
+        f"{(t2.get('suggest') or {}).get('vacuous_no_high_sink_would_block')}")
+    _rr_tools = t2.get("review_required_tools") or (t2.get("suggest") or {}).get(
+        "review_required_tools") or []
+    _rr_names = ", ".join(
+        f"`{t.get('server_id')}:{t.get('tool_name')}`" for t in _rr_tools
+    ) or "(none)"
+    lines.append(f"- review_required_count: "
+        f"{t2.get('review_required_count', (t2.get('suggest') or {}).get('review_required_count'))}"
+        f"; flagged tools: {_rr_names}; suggest base policy: `{t2.get('suggest_base_policy')}`")
+    _dispositions = (
+        t2.get("suggest_tool_dispositions")
+        or (t2.get("suggest") or {}).get("suggest_tool_dispositions")
+        or []
+    )
+    if _dispositions:
+        _disp_text = "; ".join(
+            f"{d.get('server_id')}:{d.get('tool_name')} ({d.get('sink_category')}, "
+            f"would_block={d.get('would_block')}, would_elicit={d.get('would_elicit')}) "
+            f"-> {d.get('recommendation')}"
+            for d in _dispositions
+        )
+    else:
+        _disp_text = "none (no would events observed)"
+    lines.append(f"- Suggest tool dispositions: {_disp_text}")
     _t2_errors = t2.get("error_scenarios") or []
     if _t2_errors:
         lines.append(f"- Observe ERROR scenarios ({len(_t2_errors)}): " + ", "
@@ -1442,11 +1852,46 @@ def _render_report(summary: Mapping[str, Any]) -> str:
     lines.append("")
     lines.append("## Track 4 — Enforce latency by bucket (nearest-rank percentiles)")
     lines.append("")
-    lines.append("| Bucket | n | p50 ms | p95 ms | p99 ms |")
-    lines.append("|---|---|---|---|---|")
-    for bucket, stats in (summary.get("track4_latency_by_bucket") or {}).items():
-        lines.append(f"| {bucket} | {stats.get('n')} | {stats.get('p50_ms')} | "
-            f"{stats.get('p95_ms')} | {stats.get('p99_ms')} |")
+    _split = summary.get("track4_latency_split") or {}
+    _cold = _split.get("cold_scenario_ms") or summary.get("track4_latency_by_bucket") or {}
+    _warm = _split.get("warm_per_call_ms") or {}
+    lines.append("Cold (`cold_scenario_ms`, continuity with 6bd829b) is the preserved per-track "
+        "pre-initialized-engine per-scenario measurement; warm (`warm_per_call_ms`) is a separate "
+        "steady-state single-engine measurement through the complete real pipeline. Both are "
+        "reported per bucket; engine init / manifest warmup sit outside both per-scenario spans "
+        "and are quantified separately as cold-start overhead below. Absolute latencies are "
+        "host/CPU-load dependent and are not directly comparable across runs or machines.")
+    lines.append("")
+    lines.append("| Bucket | cold n | cold p50 ms | cold p95 ms | cold p99 ms | "
+        "warm n | warm p50 ms | warm p95 ms | warm p99 ms |")
+    lines.append("|---|---|---|---|---|---|---|---|---|")
+    for bucket in sorted(set(_cold) | set(_warm)):
+        c = _cold.get(bucket) or {}
+        w = _warm.get(bucket) or {}
+        lines.append(f"| {bucket} | {c.get('n')} | {c.get('p50_ms')} | {c.get('p95_ms')} | "
+            f"{c.get('p99_ms')} | {w.get('n')} | {w.get('p50_ms')} | {w.get('p95_ms')} | "
+            f"{w.get('p99_ms')} |")
+    lines.append("")
+    _cold_start = _split.get("cold_start_overhead_ms") or {}
+    if _cold_start:
+        lines.append(f"- Cold-start overhead (n={_cold_start.get('n')} repeats): "
+            f"engine_init_ms p50/min/max="
+            f"{(_cold_start.get('engine_init_ms') or {}).get('p50_ms')}/"
+            f"{(_cold_start.get('engine_init_ms') or {}).get('min_ms')}/"
+            f"{(_cold_start.get('engine_init_ms') or {}).get('max_ms')}; "
+            f"manifest_warmup_ms p50/min/max="
+            f"{(_cold_start.get('manifest_warmup_ms') or {}).get('p50_ms')}/"
+            f"{(_cold_start.get('manifest_warmup_ms') or {}).get('min_ms')}/"
+            f"{(_cold_start.get('manifest_warmup_ms') or {}).get('max_ms')}; "
+            f"total_cold_start_ms p50/min/max="
+            f"{(_cold_start.get('total_cold_start_ms') or {}).get('p50_ms')}/"
+            f"{(_cold_start.get('total_cold_start_ms') or {}).get('min_ms')}/"
+            f"{(_cold_start.get('total_cold_start_ms') or {}).get('max_ms')}")
+        lines.append("")
+    lines.append("Watch notes (unchanged): Wilson CI upper bounds are wide on small slices; "
+        "ALLOW_REDACTED=0 / L2 redaction is unmeasured on string outputs in this corpus; "
+        "L5A K=5 / discovery K=6 Vietnamese gap is tracked in Track 3; artifacts are the 3-file "
+        "set (summary/jsonl/report).")
     lines.append("")
     lines.append("## Definitions")
     lines.append("")

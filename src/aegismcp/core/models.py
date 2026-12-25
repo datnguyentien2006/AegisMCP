@@ -28,7 +28,9 @@ __all__ = [
     "L3_HITL_TOKEN_REPLAYED",
     "L3_RESOURCE_TRAVERSAL_DENIED",
     "ApprovalLease",
+    "AUDIT_LAYER_VALUES",
     "AuditEvent",
+    "AuditLayer",
     "Confidentiality",
     "DecisionAction",
     "DeclassificationSchemaSpec",
@@ -979,6 +981,31 @@ class ApprovalLease(BaseModel):
     signature: str = ""
 
 
+AuditLayer = Literal[
+    "L0_INGRESS_FIREWALL",
+    "L1_MANIFEST",
+    "L1_5_FIRST_PIN",
+    "L2_IFC_VAULT",
+    "L3_SINK_GUARD",
+    "L3_5_ALIGNMENT_JUDGE",
+    "L4_EGRESS_GUARD",
+    "L5_FINOPS",
+    "SYSTEM",
+]
+
+AUDIT_LAYER_VALUES: tuple[str, ...] = (
+    "L0_INGRESS_FIREWALL",
+    "L1_MANIFEST",
+    "L1_5_FIRST_PIN",
+    "L2_IFC_VAULT",
+    "L3_SINK_GUARD",
+    "L3_5_ALIGNMENT_JUDGE",
+    "L4_EGRESS_GUARD",
+    "L5_FINOPS",
+    "SYSTEM",
+)
+
+
 class AuditEvent(BaseModel):
     """One immutable entry in the append-only audit log."""
 
@@ -987,14 +1014,7 @@ class AuditEvent(BaseModel):
     event_id: str
     session_id: str
     turn_id: int
-    layer: Literal[
-        "L1_MANIFEST",
-        "L2_IFC_VAULT",
-        "L3_SINK_GUARD",
-        "L4_EGRESS_GUARD",
-        "L5_FINOPS",
-        "SYSTEM",
-    ]
+    layer: AuditLayer
     event_type: str
     server_id: str | None = None
     tool_name: str | None = None

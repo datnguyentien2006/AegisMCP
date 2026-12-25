@@ -1,12 +1,18 @@
 """Cluster 1: secure-by-default V2 resolution, doctor posture, SMB observe mode."""
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
 import yaml
 
 from aegismcp.cli import main
-from aegismcp.core.models import EnterprisePolicyConfig
+from aegismcp.core.models import (
+    AUDIT_LAYER_VALUES,
+    AuditEvent,
+    EnterprisePolicyConfig,
+)
 from aegismcp.telemetry.dashboard import (
     build_dashboard_snapshot,
     render_dashboard_html,
@@ -239,3 +245,207 @@ def test_dashboard_observe_badge_keeps_zero_dom_sinks():
         "eval(", "new Function", "onclick=", "onerror=", "javascript:",
     ):
         assert sink not in html
+
+
+# ---------------------------------------------------------------------------
+# RT-4D observe layer totality + AuditEvent canonical layers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "reason_code,expected",
+    [
+        ("L0_DIRECT_PI_BLOCKED", "L0_INGRESS_FIREWALL"),
+        ("L15_ELICIT_FIRST_PIN", "L1_5_FIRST_PIN"),
+        ("L2_LETHAL_TRIFECTA_BLOCKED", "L2_IFC_VAULT"),
+        ("L3_UNKNOWN_TOOL_DENIED", "L3_SINK_GUARD"),
+        ("L35_SEMANTIC_MISALIGNMENT_BLOCKED", "L3_5_ALIGNMENT_JUDGE"),
+        ("L4_OBFUSCATED_SECRET_EGRESS", "L4_EGRESS_GUARD"),
+        ("L5_TOOL_NOT_DISCOVERED", "L5_FINOPS"),
+        ("AEGIS_LOOP_BREAKER_TRIGGERED", "L5_FINOPS"),
+        ("BIBA_INTEGRITY_VIOLATION", "SYSTEM"),
+        ("BLP_CONFIDENTIALITY_VIOLATION", "SYSTEM"),
+        ("VAULT_RESOLUTION_DISABLED", "SYSTEM"),
+        ("ESCALATED_UNTRUSTED_RECIPIENT", "SYSTEM"),
+        ("", "SYSTEM"),
+        ("CUSTOM_UNKNOWN_RULE", "SYSTEM"),
+        ("l3_lowercase", "SYSTEM"),
+        ("☃_UNKNOWN_RULE", "SYSTEM"),
+        (None, "SYSTEM"),
+    ],
+)
+def test_observe_layer_is_total(reason_code, expected):
+    from aegismcp.layers.engine import AegisEngine
+
+    result = AegisEngine._observe_layer(reason_code)
+    assert result == expected
+    assert result in AUDIT_LAYER_VALUES
+
+
+@pytest.mark.parametrize("layer", AUDIT_LAYER_VALUES)
+def test_audit_event_accepts_every_canonical_layer(tmp_path, layer):
+    from aegismcp.core.key_manager import KeyManager
+    from aegismcp.proxy.audit_sink import RedactingAuditSink, verify_audit_chain
+
+    km = KeyManager(key_dir=tmp_path / "keys")
+    path = tmp_path / "audit.jsonl"
+    sink = RedactingAuditSink(path, key_manager=km)
+    event = AuditEvent(
+        event_id=f"evt-{layer}",
+        session_id="rt4d",
+        turn_id=1,
+        layer=layer,
+        event_type="would_block",
+        decision="deny",
+        timestamp=datetime.now(timezone.utc),
+    )
+    assert event.layer == layer
+    sink.write_sync(event)
+    result = verify_audit_chain(path, key_manager=km)
+    assert result.ok is True
+    assert result.records == 1
+
+
+def test_audit_event_rejects_bogus_layer():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        AuditEvent(
+            event_id="evt-bogus",
+            session_id="rt4d",
+            turn_id=1,
+            layer="BOGUS_LAYER",
+            event_type="would_block",
+            decision="deny",
+            timestamp=datetime.now(timezone.utc),
+        )
+
+
+def test_observe_mode_crashed_reason_codes_end_to_end(tmp_path):
+    from aegismcp.cli_dx.suggest import build_policy_suggestion, render_suggested_yaml
+    from aegismcp.core.key_manager import KeyManager
+    from aegismcp.core.models import DecisionAction, PolicyDecision
+    from aegismcp.layers.engine import AegisEngine
+    from aegismcp.proxy.audit_sink import verify_audit_chain
+
+    policy = EnterprisePolicyConfig.from_yaml(V2_POLICY).model_copy(
+        update={"enforcement_mode": "observe"}
+    )
+    km = KeyManager(key_dir=tmp_path / "keys")
+    audit_path = tmp_path / "observe.jsonl"
+    engine = AegisEngine(
+        policy,
+        extractor_backend=_StubExtractor(),
+        key_manager=km,
+        audit_log_path=audit_path,
+    )
+    session_id = "rt4d-observe"
+    engine.begin_user_turn(session_id, "Please file the quarterly note.")
+    label = engine.get_or_create_session(session_id).context_label
+
+    # Shipped external_egress rule: finance_hr_mcp/send_email in
+    # policies/enterprise_default_v2.yaml (verified present).
+    biba = engine._apply_enforcement_mode(
+        PolicyDecision(
+            action=DecisionAction.DENY,
+            reason_code="BIBA_INTEGRITY_VIOLATION",
+            explanation="integrity would block this call",
+            effective_label=label,
+        ),
+        session_id=session_id,
+        server_id="finance_hr_mcp",
+        tool_name="send_email",
+        args={},
+    )
+    assert biba.action == DecisionAction.ALLOW
+    assert biba.reason_code == "ALLOW_OBSERVED_WOULD_BLOCK"
+
+    escalated = engine._apply_enforcement_mode(
+        PolicyDecision(
+            action=DecisionAction.REQUIRE_HITL,
+            reason_code="ESCALATED_UNTRUSTED_RECIPIENT",
+            explanation="recipient lineage would require elicitation",
+            effective_label=label,
+        ),
+        session_id=session_id,
+        server_id="finance_hr_mcp",
+        tool_name="send_email",
+        args={},
+    )
+    assert escalated.action == DecisionAction.ALLOW
+    assert escalated.reason_code == "ALLOW_OBSERVED_WOULD_ELICIT"
+
+    # Previously-crashing canonical mappings through the real method, on a
+    # separate tool so the send_email suggestion counts stay 1/1.
+    l35 = engine._apply_enforcement_mode(
+        PolicyDecision(
+            action=DecisionAction.DENY,
+            reason_code="L35_SEMANTIC_MISALIGNMENT_BLOCKED",
+            explanation="semantic judge would block this call",
+            effective_label=label,
+        ),
+        session_id=session_id,
+        server_id="alpha_mcp",
+        tool_name="alpha_tool",
+        args={},
+    )
+    assert l35.action == DecisionAction.ALLOW
+    assert l35.reason_code == "ALLOW_OBSERVED_WOULD_BLOCK"
+
+    l2 = engine._apply_enforcement_mode(
+        PolicyDecision(
+            action=DecisionAction.DENY,
+            reason_code="L2_LETHAL_TRIFECTA_BLOCKED",
+            explanation="vault would block this call",
+            effective_label=label,
+        ),
+        session_id=session_id,
+        server_id="alpha_mcp",
+        tool_name="alpha_tool",
+        args={},
+    )
+    assert l2.action == DecisionAction.ALLOW
+    assert l2.reason_code == "ALLOW_OBSERVED_WOULD_BLOCK"
+
+    events = [
+        json.loads(line)
+        for line in audit_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    by_rule = {
+        event["details"]["rule_id"]: event
+        for event in events
+        if isinstance(event.get("details"), dict) and event["details"].get("rule_id")
+    }
+    assert by_rule["BIBA_INTEGRITY_VIOLATION"]["event_type"] == "would_block"
+    assert by_rule["BIBA_INTEGRITY_VIOLATION"]["layer"] == "SYSTEM"
+    assert by_rule["ESCALATED_UNTRUSTED_RECIPIENT"]["event_type"] == "would_elicit"
+    assert by_rule["ESCALATED_UNTRUSTED_RECIPIENT"]["layer"] == "SYSTEM"
+    assert (
+        by_rule["L35_SEMANTIC_MISALIGNMENT_BLOCKED"]["layer"]
+        == "L3_5_ALIGNMENT_JUDGE"
+    )
+    assert by_rule["L2_LETHAL_TRIFECTA_BLOCKED"]["layer"] == "L2_IFC_VAULT"
+
+    result = verify_audit_chain(audit_path, key_manager=km)
+    assert result.ok is True, result.issues
+    assert result.records >= 2
+
+    suggestion = build_policy_suggestion(
+        audit_path=audit_path, base_policy_path=V2_POLICY
+    )
+    assert suggestion["observed_tools"] >= 1
+    row = next(
+        entry
+        for entry in suggestion["tools"]
+        if entry["server_id"] == "finance_hr_mcp"
+        and entry["tool_name"] == "send_email"
+    )
+    assert row["would_block"] == 1
+    assert row["would_elicit"] == 1
+    assert row["recommendation"] == "REVIEW_REQUIRED"
+    assert suggestion["review_required"] >= 1
+
+    rendered = render_suggested_yaml(suggestion)
+    parsed = yaml.safe_load(rendered)
+    assert parsed["tools"] == suggestion["tools"]

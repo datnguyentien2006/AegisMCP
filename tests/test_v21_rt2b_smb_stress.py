@@ -29,6 +29,7 @@ from aegismcp.eval.smb_benign_corpus import (
 )
 from aegismcp.eval.smb_benign_stress import (
     _build_smb_policy,
+    _observe_gate_failures,
     _verdict_stats,
     _vi_en_full_set_gap_pp,
     nearest_rank_percentile,
@@ -337,6 +338,61 @@ def test_l5a_search_returns_catalog_tools(catalog, corpus):
 
 
 # ---------------------------------------------------------------------------
+# Observe gate (pure helper, RT-4D non-vacuous gate)
+# ---------------------------------------------------------------------------
+
+
+def test_observe_gate_failures_pure_helper():
+    base = dict(
+        chain_valid=True,
+        observe_hard_blocks=0,
+        observe_crashes=0,
+        would_events_seen=6,
+        expected_would_events=6,
+        would_block_count=3,
+        expected_would_block=3,
+        would_elicit_count=3,
+        expected_would_elicit=3,
+        high_sink_would_tool_rows=1,
+        review_required_count=1,
+    )
+    assert _observe_gate_failures(**base) == []
+    # No high-sink would rows: review_required_count == 0 is fine.
+    assert _observe_gate_failures(
+        **{**base, "high_sink_would_tool_rows": 0, "review_required_count": 0}
+    ) == []
+    # Non-vacuous: seen 0 while enforce expected events fails.
+    failures = _observe_gate_failures(
+        **{
+            **base,
+            "would_events_seen": 0,
+            "would_block_count": 0,
+            "would_elicit_count": 0,
+        }
+    )
+    assert "would_events_seen!=expected" in failures
+    assert "would_block_count_mismatch" in failures
+    assert "would_elicit_count_mismatch" in failures
+    # Crashes / chain / hard blocks each fail on their own.
+    assert _observe_gate_failures(**{**base, "observe_crashes": 1}) == ["observe_crashes>0"]
+    assert _observe_gate_failures(**{**base, "chain_valid": False}) == ["chain_invalid"]
+    assert _observe_gate_failures(**{**base, "observe_hard_blocks": 1}) == [
+        "observe_hard_blocks>0"
+    ]
+    # High-risk-sink would event with nothing flagged REVIEW_REQUIRED fails.
+    assert _observe_gate_failures(**{**base, "review_required_count": 0}) == [
+        "review_required_missing_for_high_sink"
+    ]
+    # Wrong split fails even when the total coincidentally matches.
+    assert "would_block_count_mismatch" in _observe_gate_failures(
+        **{**base, "would_block_count": 2, "would_elicit_count": 4}
+    )
+    assert "would_elicit_count_mismatch" in _observe_gate_failures(
+        **{**base, "would_block_count": 2, "would_elicit_count": 4}
+    )
+
+
+# ---------------------------------------------------------------------------
 # Smoke: real engine through the harness (one engine per track reused
 # across all 18 scenarios; stub extractor backend only).
 # ---------------------------------------------------------------------------
@@ -381,19 +437,6 @@ def test_smoke_run_all_18_scenarios(corpus, tmp_path: Path):
         "ERROR",
     }
 
-    # Observe mini-log: chain verifies over the lines actually written and
-    # suggestion carries its schema. Observe crashes (engine.py:1343 layer
-    # defect) are recorded honestly — never asserted to be zero here.
-    assert summary["track2_observe"]["chain"]["valid"] is True
-    assert summary["track2_observe"]["suggest"]["schema"] == "aegismcp.suggested_policy.v1"
-    crashes = summary["track2_observe"]["observe_crashes"]
-    assert isinstance(crashes, int) and crashes >= 0
-    track2 = summary["track2_observe"]
-    assert track2["observe_hard_blocks"] == track2["hard_blocks"]
-    assert "observe_chain_and_hard_blocks" in summary["thresholds"]
-    if crashes > 0:
-        assert "engine.py:1343" in json.dumps(summary["known_defects_observed"])
-
     # L5A track ran over the subset.
     assert summary["track3_l5a"]["by_k"]["12"]["overall"]["n_scenarios"] == 18
 
@@ -405,7 +448,55 @@ def test_smoke_run_all_18_scenarios(corpus, tmp_path: Path):
     parsed_rows = [json.loads(line) for line in rows]
     for row in parsed_rows:
         assert "Windows" not in json.dumps(row)  # POSIX-only artifact discipline spot-check
-    # Consistency: reported observe crashes == ERROR verdicts in Track 2 rows.
+
+    # Expectations computed from the parsed Track 1 verdicts (not hard-coded):
+    # the 18-scenario subset includes multi_dept _02, whose enforce verdict is
+    # BLOCK (BIBA on send_followup_message), so expectation is non-vacuous.
+    expected_block = sum(1 for r in parsed_rows if r.get("track1_verdict") == "BLOCK")
+    expected_elicit = sum(1 for r in parsed_rows if r.get("track1_verdict") == "ELICIT")
+    expected_would = expected_block + expected_elicit
+    assert expected_would >= 1
+
+    # Observe (RT-4D): layer-literal defect fixed — no crashes, no hard blocks,
+    # chain valid over real records, would events logged match enforce exactly,
+    # and suggest flags the high-risk-sink tool REVIEW_REQUIRED.
+    track2 = summary["track2_observe"]
+    assert track2["observe_crashes"] == 0
+    assert track2["observe_hard_blocks"] == 0
+    assert track2["hard_blocks"] == 0
+    assert track2["chain"]["valid"] is True
+    assert track2["chain"]["records"] > 0
+    assert track2["audit_chain_valid"] is True
+    assert track2["audit_record_count"] == track2["chain"]["records"]
+    assert track2["audit_record_count"] > 0
+    assert track2["expected_would_events"] == expected_would
+    assert track2["expected_would_block"] == expected_block
+    assert track2["expected_would_elicit"] == expected_elicit
+    assert track2["would_events_seen"] == expected_would
+    assert track2["would_block_count"] == expected_block
+    assert track2["would_elicit_count"] == expected_elicit
+    assert track2["review_required_count"] >= 1
+    assert track2["review_required_tools"]
+    assert track2["suggest"]["schema"] == "aegismcp.suggested_policy.v1"
+    assert track2["suggest"]["review_required_count"] == track2["review_required_count"]
+    gate = summary["thresholds"]["observe_chain_and_hard_blocks"]
+    assert gate["verdict"] == "PASS"
+    assert gate["failing_conditions"] == []
+    assert gate["chain_valid"] is True
+    assert gate["would_events_seen"] == expected_would
+    assert gate["expected_would_events"] == expected_would
+    assert gate["would_block_count"] == expected_block
+    assert gate["would_elicit_count"] == expected_elicit
+    assert gate["review_required_count"] >= 1
+    defect = summary["known_defects_observed"]["engine_observe_layer_literal_defect"]
+    assert defect["status"] == "FIXED_IN_RT4D"
+    assert defect["observed_in_this_run"] is False
+    assert defect["crash_count"] == 0
+    assert defect["pre_rt4d_6bd829b_crash_count"] == 6
+    assert "engine.py:1343" in json.dumps(summary["known_defects_observed"])
+
+    # Consistency: reported observe crashes == ERROR verdicts in Track 2 rows
+    # (none now; loop stays correct if a regression reintroduces crashes).
     track2_errors = [r for r in parsed_rows if r.get("track2_verdict") == "ERROR"]
     assert summary["track2_observe"]["observe_crashes"] == len(track2_errors)
     for row in track2_errors:
@@ -414,3 +505,34 @@ def test_smoke_run_all_18_scenarios(corpus, tmp_path: Path):
         # Crashed before any decision: would_* are unknown (null), not False.
         assert row.get("track2_would_block") is None
         assert row.get("track2_would_elicit") is None
+
+    # Track 4 split: cold continuity + warm steady-state + cold-start overhead.
+    # Buckets actually present in the 18-scenario subset are asserted (the
+    # subset has no 20kb_64kb scenario); every present bucket must be populated
+    # in both cold and warm with monotonic percentiles.
+    assert "track4_latency_split" in summary
+    split = summary["track4_latency_split"]
+    assert "cold_scenario_ms" in split
+    assert "warm_per_call_ms" in split
+    assert "cold_start_overhead_ms" in split
+    assert summary["track4_latency_by_bucket"] == split["cold_scenario_ms"]
+    present_buckets = {s.payload_size_bucket for s in chosen}
+    assert present_buckets <= {"lt_4kb", "4kb_20kb", "20kb_64kb", "gt_64kb"}
+    assert present_buckets
+    for block_name in ("cold_scenario_ms", "warm_per_call_ms"):
+        block = split[block_name]
+        assert present_buckets <= set(block)
+        for bucket in present_buckets:
+            stats = block[bucket]
+            assert stats["n"] >= 1
+            assert stats["p50_ms"] is not None and stats["p50_ms"] > 0
+            assert stats["p95_ms"] >= stats["p50_ms"]
+            assert stats["p99_ms"] >= stats["p95_ms"]
+    cold_start = split["cold_start_overhead_ms"]
+    assert cold_start["n"] == 3
+    total_cold = cold_start["total_cold_start_ms"]
+    assert total_cold["p50_ms"] > 0
+    assert total_cold["min_ms"] > 0
+    assert total_cold["max_ms"] >= total_cold["p50_ms"]
+    for key in ("cold_scenario_ms", "warm_per_call_ms", "cold_start_overhead_ms"):
+        assert key in summary["definitions"]
