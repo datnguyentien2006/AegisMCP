@@ -94,6 +94,14 @@ class AuditVerifyResult:
 
 _CHAIN_FIELDS = ("seq", "prev_hash", "entry_hash")
 
+# Operator guidance appended to every resume/legacy failure: the legacy
+# (chain-less or corrupt) file cannot be resumed, so it must be rotated
+# aside and a fresh chain started on a new file.
+_ROTATION_GUIDANCE = (
+    " Move/rotate the legacy file aside and restart; "
+    "a fresh chain will start on the new file."
+)
+
 
 def _resolve_chain_mac_key(
     *,
@@ -315,7 +323,7 @@ class RedactingAuditSink:
             return
         except OSError as exc:
             raise AuditChainError(
-                f"audit log unreadable: {self._path}"
+                f"audit log unreadable: {self._path}.{_ROTATION_GUIDANCE}"
             ) from exc
         raw_lines = raw.splitlines()
         if not any(line.strip() for line in raw_lines):
@@ -331,7 +339,8 @@ class RedactingAuditSink:
                 else ""
             )
             raise AuditChainError(
-                f"audit log chain verification failed: {self._path}{detail}"
+                f"audit log chain verification failed: {self._path}{detail}."
+                f"{_ROTATION_GUIDANCE}"
             )
         self._next_seq = last_seq + 1
         self._prev_hash = last_entry_hash

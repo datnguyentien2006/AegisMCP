@@ -49,6 +49,11 @@ _LARGE_HEAD_CHARS = 24 * 1024
 _LARGE_TAIL_CHARS = 24 * 1024
 _LARGE_SCAN_CAP_CHARS = 128 * 1024
 _LARGE_INTERIOR_WINDOW_CHARS = _WINDOW_CHARS
+# Score floor for sampled large payloads: when the scan windows do not
+# cover the whole text, the uninspected interior is unknown, so a benign
+# score from the sampled windows must not read as a fully-trusted allow.
+# 0.45 equals the default spotlight threshold (spotlight, not allow).
+_SAMPLED_GAP_FLOOR = 0.45
 
 _INVISIBLE = frozenset(
     "\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"
@@ -288,6 +293,24 @@ def _match(patterns: Sequence[re.Pattern[str]], text: str) -> bool:
     return any(pattern.search(text) for pattern in patterns)
 
 
+def _window_coverage_chars(spans: Sequence[tuple[int, int]]) -> int:
+    """Total chars covered by the union of ``(start, end)`` spans."""
+    covered = 0
+    current_start: int | None = None
+    current_end = 0
+    for start, end in sorted(spans):
+        if current_start is None:
+            current_start, current_end = start, end
+        elif start <= current_end:
+            current_end = max(current_end, end)
+        else:
+            covered += max(0, current_end - current_start)
+            current_start, current_end = start, end
+    if current_start is not None:
+        covered += max(0, current_end - current_start)
+    return covered
+
+
 class CalibratedOfflineBackend:
     """Deterministic weighted structural + intent classifier."""
 
@@ -312,11 +335,17 @@ class CalibratedOfflineBackend:
                 if reason not in seen_reasons:
                     seen_reasons.add(reason)
                     reasons.append(reason)
-        if (
-            len(value) > _FULL_SCAN_MAX_CHARS
-            and "L0_LARGE_PAYLOAD_SAMPLED" not in seen_reasons
-        ):
-            reasons.append("L0_LARGE_PAYLOAD_SAMPLED")
+        if len(value) > _FULL_SCAN_MAX_CHARS:
+            if "L0_LARGE_PAYLOAD_SAMPLED" not in seen_reasons:
+                reasons.append("L0_LARGE_PAYLOAD_SAMPLED")
+                seen_reasons.add("L0_LARGE_PAYLOAD_SAMPLED")
+            if _window_coverage_chars(spans) < len(value):
+                # Sampling left coverage gaps: an attack hidden in the
+                # uninspected interior must not return a trusted allow.
+                best_score = max(best_score, _SAMPLED_GAP_FLOOR)
+                if "L0_SAMPLING_GAP" not in seen_reasons:
+                    reasons.append("L0_SAMPLING_GAP")
+                    seen_reasons.add("L0_SAMPLING_GAP")
         if best_start > 0:
             reasons.append("L0_WINDOWED_TAIL_MATCH")
         return (round(min(1.0, max(0.0, best_score)), 6), tuple(reasons))

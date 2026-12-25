@@ -120,18 +120,28 @@ class TaintPreservingReadCache:
         # value cached under a weaker ingress/policy can never be served
         # under a stricter one. Optional isolation dimensions are appended
         # only when non-empty, keeping the single-dimension key shape stable.
+        # Every security-dimension value is length-prefixed
+        # (``label:{len}#{value}``) so the encoding is injective:
+        # ("alice|tmh:x", "") can never collide with ("alice", "x"),
+        # and a value containing "|" or a fake segment label cannot
+        # shift dimension boundaries. The base
+        # session|server|tool|args_hash segments stay plain.
+        def _segment(label: str, value: Any) -> str:
+            text = str(value)
+            return f"{label}:{len(text)}#{text}"
+
         key = (
             f"{session_id}|{server_id}|{tool_name}|{canonical_args_hash}|"
-            f"l0:{l0_fingerprint}|pol:{policy_fingerprint}"
+            f"{_segment('l0', l0_fingerprint)}|{_segment('pol', policy_fingerprint)}"
         )
         if principal_id:
-            key += f"|prin:{principal_id}"
+            key += f"|{_segment('prin', principal_id)}"
         if tool_manifest_hash:
-            key += f"|tmh:{tool_manifest_hash}"
+            key += f"|{_segment('tmh', tool_manifest_hash)}"
         if l2_vault_scope:
-            key += f"|vault:{l2_vault_scope}"
+            key += f"|{_segment('vault', l2_vault_scope)}"
         if taint_context_digest:
-            key += f"|taint:{taint_context_digest}"
+            key += f"|{_segment('taint', taint_context_digest)}"
         return key
 
     def _resolve_policy_fingerprint(self, policy_fingerprint: str | None) -> str:

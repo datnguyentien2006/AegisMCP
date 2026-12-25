@@ -3,8 +3,8 @@
   "baseline_commit": "7a9de670d64cd83e06ae9d1ddbbf6b42097851b9",
   "python_version": "3.12.14",
   "platform": "Windows-11-10.0.26300-SP0",
-  "run_timestamp_utc": "2026-12-23T11:36:48.213424+00:00",
-  "total_runtime_seconds": 30.99,
+  "run_timestamp_utc": "2026-12-25T15:04:48.389029+00:00",
+  "total_runtime_seconds": 22.39,
   "summary_counts": {
     "GAP_CONFIRMED_AT_RUNTIME": 0,
     "HOLDS_AT_RUNTIME": 9,

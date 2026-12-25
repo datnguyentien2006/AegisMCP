@@ -413,6 +413,18 @@ class FinOpsGateway:
                 state.trusted_user_intent = user_text
             state.context_tainted = bool(context_tainted)
 
+    def set_context_tainted(self, session_id: str, tainted: bool) -> None:
+        """Set the taint flag for one session (cross-track contract).
+
+        Updates ``context_tainted`` for an existing session; an unknown
+        session gets a minimal state (``trusted_user_intent`` stays
+        ``None``) so a later discovery is anonymous-and-tainted rather
+        than silently clean. Idempotent.
+        """
+        with self._lock:
+            state = self._state(session_id)
+            state.context_tainted = bool(tainted)
+
     def _ensure_initialized(self, state: _SessionFinOpsState) -> bool:
         """Initialize pinned-only, then append the first query's starter set.
 
@@ -431,8 +443,13 @@ class FinOpsGateway:
             )
             state.initialized = True
         if state.initial_query and not state.starter_admitted:
+            # Thread the recorded user text as trusted intent so the
+            # starter set can include the write tool the user actually
+            # asked for; without a begin_turn this stays anonymous.
             state.toolset.admit_starter(
-                state.initial_query, top_k=self.starter_top_k
+                state.initial_query,
+                top_k=self.starter_top_k,
+                trusted_user_intent=state.trusted_user_intent,
             )
             state.starter_admitted = True
         return True

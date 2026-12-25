@@ -495,12 +495,21 @@ def _run_scenario(
     pinners = {"openai": PrefixPinner(), "anthropic": PrefixPinner()}
     first_query = scenario.turns[0]["query"]
     if mode == "v2_pruning":
-        toolset.initialize_session(first_query, top_k=starter_k)
+        # Benchmark scenario queries are user intents by construction,
+        # so they are passed as trusted intent explicitly (the toolset
+        # no longer promotes a bare query to trusted intent itself).
+        toolset.initialize_session(
+            first_query, top_k=starter_k, trusted_user_intent=first_query
+        )
     for turn_idx, turn in enumerate(scenario.turns):
         discovered_this_turn = False
         if mode == "v2_pruning" and turn.get("discovery"):
             started = time.perf_counter_ns()
-            toolset.discover_tools(turn["query"], top_k=discovery_k)
+            # Explicit trusted intent: scenario turn queries are user
+            # intents by construction (see initialize_session above).
+            toolset.discover_tools(
+                turn["query"], top_k=discovery_k, trusted_user_intent=turn["query"]
+            )
             metrics.latencies_ms.append((time.perf_counter_ns() - started) / 1_000_000.0)
             discovered_this_turn = True
         active = all_tools if mode == "off" else toolset.active_tools()

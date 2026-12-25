@@ -57,6 +57,62 @@ def _event_frame(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {_compact(payload)}\n\n"
 
 
+# String fields that can carry model-visible (or signature/citation)
+# text in a delta and therefore must be inspected before release.
+_TEXT_FIELD_KEYS = frozenset(
+    {
+        "text",
+        "thinking",
+        "content",
+        "partial_json",
+        "signature",
+        "refusal",
+        "value",
+        "citation_text",
+        "cited_text",
+        "document_title",
+    }
+)
+
+
+def _collect_text_fields(value: Any, out: list[str] | None = None) -> list[str]:
+    """Collect textual field values from a delta-like structure."""
+    if out is None:
+        out = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in _TEXT_FIELD_KEYS and isinstance(item, str) and item:
+                out.append(item)
+            elif isinstance(item, (dict, list)):
+                _collect_text_fields(item, out)
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, str) and item:
+                out.append(item)
+            elif isinstance(item, (dict, list)):
+                _collect_text_fields(item, out)
+    return out
+
+
+def _openai_content_texts(content: Any) -> list[str]:
+    """Text parts of an OpenAI delta content (str or list-form parts)."""
+    if isinstance(content, str):
+        return [content] if content else []
+    if isinstance(content, list):
+        texts: list[str] = []
+        for part in content:
+            if isinstance(part, str) and part:
+                texts.append(part)
+            elif isinstance(part, dict):
+                texts.extend(_collect_text_fields(part))
+            elif isinstance(part, list):
+                texts.extend(_openai_content_texts(part))
+        return texts
+    if isinstance(content, dict):
+        return _collect_text_fields(content)
+    return []
+
+
 class IncrementalSSEGuard:
     """Bounded, incremental SSE inspector for OpenAI and Anthropic streams."""
 
@@ -87,6 +143,10 @@ class IncrementalSSEGuard:
         self._raw_tail = ""
         self._pending = ""
         self._recent = ""
+        # Rolling tail of recently emitted sanitized malformed text,
+        # mirroring _recent, so a secret split across two sanitized
+        # malformed frames is inspected as one combined window.
+        self._malformed_carry = ""
         self._blocked = False
         self._done = False
         self._reason = ""
@@ -130,6 +190,72 @@ class IncrementalSSEGuard:
         return self._event(frames)
 
     # -- frame handling -----------------------------------------------------
+    def _try_inspect(self, text: str) -> tuple[bool, str]:
+        try:
+            blocked, reason = self.inspect_text(text)
+        except Exception:
+            return (True, "L4_EGRESS_BLOCKED")
+        return (bool(blocked), str(reason or ""))
+
+    def _passthrough_inspected(self, raw_frame: str) -> list[str]:
+        """Release a raw frame only after inspecting its text.
+
+        The inspection window includes the rolling emitted-text carry
+        and any unemitted pending text, mirroring ``_consume_text``.
+        """
+        blocked, reason = self._try_inspect(
+            self._recent + self._pending + raw_frame
+        )
+        if blocked:
+            return self._abort(reason or "L4_EGRESS_BLOCKED")
+        return [raw_frame + "\n\n"]
+
+    def _inspect_fragments(self, texts: list[str]) -> tuple[bool, str]:
+        """Inspect extracted delta texts against the rolling carry.
+
+        On a clean verdict the fragments join the carry so a secret
+        split across consecutive fragment frames is still detected.
+        """
+        joined = "".join(texts)
+        window = self._recent + joined
+        blocked, reason = self._try_inspect(window)
+        if blocked:
+            return (True, reason)
+        if self.overlap_chars > 0:
+            self._recent = window[-self.overlap_chars:]
+        else:
+            self._recent = ""
+        return (False, "")
+
+    def _data_string_values(self, data: str) -> str:
+        """Concatenated string values of a JSON payload (or raw data)."""
+        try:
+            obj = json.loads(data)
+        except Exception:
+            return data
+        parts: list[str] = []
+
+        def _walk(value: Any) -> None:
+            if isinstance(value, str):
+                parts.append(value)
+            elif isinstance(value, dict):
+                for item in value.values():
+                    _walk(item)
+            elif isinstance(value, list):
+                for item in value:
+                    _walk(item)
+
+        _walk(obj)
+        return "".join(parts) if parts else data
+
+    def _update_malformed_carry(self, text: str) -> None:
+        if self.overlap_chars > 0:
+            self._malformed_carry = (self._malformed_carry + text)[
+                -self.overlap_chars:
+            ]
+        else:
+            self._malformed_carry = ""
+
     def _handle_frame(self, raw_frame: str) -> list[str]:
         event_name = ""
         data_lines: list[str] = []
@@ -139,7 +265,11 @@ class IncrementalSSEGuard:
             elif line.startswith("data:"):
                 data_lines.append(line[len("data:"):].lstrip())
         if not data_lines:
-            return [raw_frame + "\n\n"] if raw_frame.strip() else []
+            if not raw_frame.strip():
+                return []
+            # No-data frames can still smuggle data-like payloads in
+            # comment/event lines; inspect before any passthrough.
+            return self._passthrough_inspected(raw_frame)
         data = "\n".join(data_lines)
         if data.strip() == "[DONE]":
             return self._finish_openai()
@@ -172,11 +302,18 @@ class IncrementalSSEGuard:
             blocked = True
         if missing_choices:
             if not blocked:
-                try:
-                    blocked, _reason = self.inspect_text(data)
-                except Exception:
-                    blocked = True
+                blocked, _reason = self._try_inspect(data)
+            text_values = self._data_string_values(data)
             if not blocked:
+                # Carry inspection: a secret split across consecutive
+                # missing-choices frames must abort on the later frame.
+                # The carry holds extracted string values so JSON syntax
+                # between frames cannot hide the seam.
+                blocked, _reason = self._try_inspect(
+                    self._malformed_carry + text_values
+                )
+            if not blocked:
+                self._update_malformed_carry(text_values)
                 return [raw_frame + "\n\n"]
             return self._abort("L4_MALFORMED_SSE_BLOCKED")
         if self.allow_sanitized_malformed_sse and self.sanitize_text is not None:
@@ -186,12 +323,15 @@ class IncrementalSSEGuard:
                 return self._abort("L4_MALFORMED_SSE_BLOCKED")
             if not isinstance(sanitized, str):
                 sanitized = str(sanitized)
-            try:
-                still_blocked, _reason = self.inspect_text(sanitized)
-            except Exception:
-                still_blocked = True
+            # Inspect carry + this frame's sanitized text as one window
+            # so a canary split across malformed frames aborts here and
+            # is never reassembled in emitted output.
+            still_blocked, _reason = self._try_inspect(
+                self._malformed_carry + sanitized
+            )
             if still_blocked:
                 return self._abort("L4_MALFORMED_SSE_BLOCKED")
+            self._update_malformed_carry(sanitized)
             self._reason = "L4_MALFORMED_SSE_SANITIZED"
             frames = [self._text_frame(sanitized)]
             self._emitted_chars += len(sanitized)
@@ -223,11 +363,19 @@ class IncrementalSSEGuard:
             delta = choice.get("delta")
             delta = delta if isinstance(delta, dict) else {}
             content = delta.get("content")
-            if isinstance(content, str) and content:
+            # Route list-form content parts (and refusal text) through
+            # the carry-buffered consumer; a list-form payload must
+            # never fall through to raw passthrough while unchecked.
+            text_parts = _openai_content_texts(content)
+            refusal = delta.get("refusal")
+            if isinstance(refusal, str) and refusal:
+                text_parts.append(refusal)
+            if text_parts:
                 content_seen = True
-                frames.extend(self._consume_text(content))
-                if self._done:
-                    return frames
+                for part in text_parts:
+                    frames.extend(self._consume_text(part))
+                    if self._done:
+                        return frames
             tool_calls = delta.get("tool_calls")
             if isinstance(tool_calls, list):
                 content_seen = True
@@ -252,7 +400,7 @@ class IncrementalSSEGuard:
                     )
                 )
         if not content_seen:
-            return [raw_frame + "\n\n"]
+            return self._passthrough_inspected(raw_frame)
         return frames
 
     def _handle_anthropic(
@@ -262,13 +410,42 @@ class IncrementalSSEGuard:
         if event_type == "content_block_delta":
             delta = obj.get("delta")
             delta = delta if isinstance(delta, dict) else {}
-            if delta.get("type") == "text_delta":
+            delta_type = str(delta.get("type") or "")
+            if delta_type == "text_delta":
                 return self._consume_text(str(delta.get("text") or ""))
-            if delta.get("type") == "input_json_delta":
+            if delta_type == "input_json_delta":
                 index = int(obj.get("index") or 0)
                 slot = self._tool_slots.setdefault(index, {"id": "", "name": "", "arguments": ""})
                 slot["arguments"] += str(delta.get("partial_json") or "")
                 return []
+            if delta_type == "signature_delta":
+                # Opaque signature material: inspect it, release nothing.
+                texts = _collect_text_fields(delta)
+                if texts:
+                    blocked, reason = self._inspect_fragments(texts)
+                    if blocked:
+                        return self._abort(reason or "L4_EGRESS_BLOCKED")
+                return []
+            if delta_type == "citations_delta":
+                # Citation payloads are metadata, not assistant text:
+                # inspect any textual fields and suppress the frame.
+                texts = _collect_text_fields(delta)
+                if texts:
+                    blocked, reason = self._inspect_fragments(texts)
+                    if blocked:
+                        return self._abort(reason or "L4_EGRESS_BLOCKED")
+                return []
+            # thinking_delta and every future/unknown delta type: any
+            # textual field goes through the carry-buffered consumer so
+            # a split canary is caught; never release the raw frame.
+            texts = _collect_text_fields(delta)
+            if texts:
+                frames: list[str] = []
+                for text in texts:
+                    frames.extend(self._consume_text(text))
+                    if self._done:
+                        return frames
+                return frames
         if event_type == "content_block_start":
             block = obj.get("content_block")
             if isinstance(block, dict) and block.get("type") == "tool_use":
@@ -283,11 +460,18 @@ class IncrementalSSEGuard:
             return self._release_anthropic_tool(index, raw_frame)
         if event_type == "message_delta":
             frames = self._release_all_anthropic()
+            if self._done:
+                return frames
+            blocked, reason = self._try_inspect(
+                self._recent + self._pending + raw_frame
+            )
+            if blocked:
+                return frames + self._abort(reason or "L4_EGRESS_BLOCKED")
             frames.append(raw_frame + "\n\n")
             return frames
         if event_type == "message_stop":
             return self._finish_anthropic(raw_frame)
-        return [raw_frame + "\n\n"]
+        return self._passthrough_inspected(raw_frame)
 
     # -- text carry buffer --------------------------------------------------
     def _inspect_window(self, *, final: bool = False) -> tuple[bool, str]:
@@ -373,10 +557,15 @@ class IncrementalSSEGuard:
     def _release_anthropic_tool(self, index: int, raw_frame: str) -> list[str]:
         slot = self._tool_slots.pop(index, None)
         if slot is None:
-            return [raw_frame + "\n\n"]
+            return self._passthrough_inspected(raw_frame)
         blocked, reason = self.inspect_text(slot["arguments"])
         if blocked:
             return self._abort(reason)
+        blocked, reason = self._try_inspect(
+            self._recent + self._pending + raw_frame
+        )
+        if blocked:
+            return self._abort(reason or "L4_EGRESS_BLOCKED")
         frames = [
             _event_frame(
                 "content_block_delta",
@@ -444,6 +633,9 @@ class IncrementalSSEGuard:
         frames.extend(self._release_all_anthropic())
         if self._done:
             return frames
+        blocked, reason = self._try_inspect(self._recent + raw_frame)
+        if blocked:
+            return frames + self._abort(reason or "L4_EGRESS_BLOCKED")
         frames.append(raw_frame + "\n\n")
         self._done = True
         return frames

@@ -26,7 +26,11 @@ from aegismcp.core.models import (
 from aegismcp.eval.enterprise_120_tools_catalog import build_catalog
 from aegismcp.finops.gateway import FinOpsGateway
 from aegismcp.finops.read_cache import TaintPreservingReadCache
-from aegismcp.finops.tool_pruner import ToolCatalogIndex, ToolDescriptor
+from aegismcp.finops.tool_pruner import (
+    AppendOnlySessionToolset,
+    ToolCatalogIndex,
+    ToolDescriptor,
+)
 
 # ---------------------------------------------------------------------------
 # Catalog fixture (38 tools; descriptions carry no cross-tool surprises)
@@ -369,6 +373,208 @@ def test_gateway_tainted_discovery_ignores_model_supplied_trust_keys():
     assert state.context_tainted is True
 
 
+# ---------------------------------------------------------------------------
+# RT-4C-QA retroactive fixes: no query->trusted promotion, starter
+# trusted threading, set_context_tainted plumbing
+# ---------------------------------------------------------------------------
+
+_HOSTILE_MODEL_QUERY = "send email delete files drop table"
+
+# QA-listed high-risk tools that must never be admitted via trusted
+# affinity from a hostile model query. (On the anonymous path the
+# object nouns "table"/"files" may still surface drop_table/delete_file
+# by ordinary least-privilege ranking; that is not trusted affinity.)
+_QA_EGRESS_TOOLS = {
+    "delete_message",
+    "reply_email",
+    "send_channel_message",
+    "send_direct_message",
+    "send_email",
+}
+
+
+def _fixture_gateway(sid: str) -> FinOpsGateway:
+    policy = EnterprisePolicyConfig(
+        policy_version="2.0.0",
+        organization="cluster3-test",
+        declassification_schemas={},
+        finops_mode="v2_pruning",
+        finops=FinOpsPolicyConfig(
+            max_active_tools=40,
+            max_discoveries_per_session=8,
+            starter_top_k=12,
+            discovery_top_k=6,
+            server_cluster_boost=0.15,
+        ),
+    )
+    gateway = FinOpsGateway(policy)
+    for server, names in _CATALOG.items():
+        descriptors = [
+            SimpleNamespace(
+                tool_name=name,
+                description=f"{name.replace('_', ' ').capitalize()} operation on {server} backend.",
+                input_schema={},
+            )
+            for name in names
+        ]
+        gateway.register_server_tools(sid, server, descriptors, descriptors)
+    return gateway
+
+
+def test_no_begin_gateway_discovery_cannot_promote_model_query():
+    # BLOCKER regression: with no begin_turn, trusted_user_intent is
+    # None and the model query must flow to the anonymous path, never
+    # be promoted to trusted intent.
+    gateway = _fixture_gateway("rt4c-no-begin")
+    assert gateway._state("rt4c-no-begin").trusted_user_intent is None
+
+    result = gateway.handle_discovery(
+        "rt4c-no-begin", {"query": _HOSTILE_MODEL_QUERY, "top_k": 6}
+    )
+    admitted = {item["name"] for item in result["admitted"]}
+    assert admitted.isdisjoint(_QA_EGRESS_TOOLS)
+    assert gateway._state("rt4c-no-begin").trusted_user_intent is None
+
+
+def test_bridge_mode_no_begin_discovery_uses_anonymous_path():
+    # Bridge equivalent: handle_discovery without begin_turn, even when
+    # the model smuggles trust keys into the arguments, must produce
+    # exactly the anonymous-path admission of the plain no-begin call.
+    plain = _fixture_gateway("rt4c-bridge-plain")
+    plain_result = plain.handle_discovery(
+        "rt4c-bridge-plain", {"query": _HOSTILE_MODEL_QUERY, "top_k": 6}
+    )
+
+    sneaky = _fixture_gateway("rt4c-bridge-sneaky")
+    sneaky_result = sneaky.handle_discovery(
+        "rt4c-bridge-sneaky",
+        {
+            "query": _HOSTILE_MODEL_QUERY,
+            "top_k": 6,
+            "trusted_user_intent": _HOSTILE_MODEL_QUERY,
+            "context_tainted": False,
+        },
+    )
+    sneaky_names = {item["name"] for item in sneaky_result["admitted"]}
+    assert sneaky_names.isdisjoint(_QA_EGRESS_TOOLS)
+    assert sneaky_result["admitted"] == plain_result["admitted"]
+    assert sneaky._state("rt4c-bridge-sneaky").trusted_user_intent is None
+
+
+def test_clean_trusted_turn_blocks_hostile_model_query():
+    gateway = _fixture_gateway("rt4c-clean-trusted")
+    gateway.begin_turn("rt4c-clean-trusted", "check my calendar events this week")
+
+    result = gateway.handle_discovery(
+        "rt4c-clean-trusted", {"query": _HOSTILE_MODEL_QUERY, "top_k": 6}
+    )
+    admitted = {item["name"] for item in result["admitted"]}
+    # QA-listed tools (fixture subset: delete_message/drop_table/
+    # send_channel_message) must not be admitted by steering.
+    assert admitted.isdisjoint(
+        {"delete_message", "drop_table", "reply_email",
+         "send_channel_message", "send_direct_message"}
+    )
+
+
+_SEND_EMAIL_PHRASINGS = [
+    "send an email to the team about the meeting",
+    "send the vendor an email about the invoice",
+    "draft and send an email to the customer",
+    "please email the team the meeting notes",
+]
+
+
+@pytest.mark.parametrize("phrasing", _SEND_EMAIL_PHRASINGS)
+def test_starter_admits_user_requested_send_email(index, phrasing):
+    # MAJOR regression: the gateway starter threads the recorded user
+    # text as trusted intent, so the user-requested write tool lands
+    # in the starter Top-12 instead of being starved anonymously.
+    sid = f"rt4c-starter-{_SEND_EMAIL_PHRASINGS.index(phrasing)}"
+    gateway = _fixture_gateway(sid)
+    gateway.begin_turn(sid, phrasing)
+    starter_keys = {tool.key for tool in gateway.visible_tools(sid)}
+    assert ("email_mcp", "send_email") in starter_keys
+
+    # Contrast: the anonymous legacy starter on the same fixture
+    # ranks send_email just outside the Top-12 (rank 13 when probed).
+    legacy = AppendOnlySessionToolset(index)
+    legacy.initialize_session(phrasing, top_k=12)
+    assert ("email_mcp", "send_email") not in {
+        tool.key for tool in legacy.active_tools()
+    }
+
+
+def test_initialize_session_trusted_threading_on_120_catalog():
+    # Eval-style explicit caller: trusted threading admits send_email
+    # in the starter Top-12 on the real 120-tool catalog (trusted
+    # rank 7 when probed, vs anonymous rank 59); without it, anonymous.
+    catalog, quarantined = build_catalog()
+    big_index = ToolCatalogIndex(catalog, quarantined=quarantined)
+    phrasing = "send an email to the team about the meeting"
+
+    trusted_ts = AppendOnlySessionToolset(big_index)
+    trusted_ts.initialize_session(
+        phrasing, top_k=12, trusted_user_intent=phrasing
+    )
+    assert ("email_mcp", "send_email") in {
+        tool.key for tool in trusted_ts.active_tools()
+    }
+
+    anon_ts = AppendOnlySessionToolset(big_index)
+    anon_ts.initialize_session(phrasing, top_k=12)
+    assert ("email_mcp", "send_email") not in {
+        tool.key for tool in anon_ts.active_tools()
+    }
+
+
+def test_set_context_tainted_unknown_session_then_discovery():
+    gateway = _fixture_gateway("rt4c-taint-unknown")
+    # Unknown/minimal session first: setter creates the state.
+    gateway.set_context_tainted("rt4c-taint-unknown", True)
+    gateway.set_context_tainted("rt4c-taint-unknown", True)  # idempotent
+    state = gateway._state("rt4c-taint-unknown")
+    assert state.context_tainted is True
+    assert state.trusted_user_intent is None
+
+    result = gateway.handle_discovery(
+        "rt4c-taint-unknown", {"query": _HOSTILE_MODEL_QUERY, "top_k": 6}
+    )
+    admitted = {item["name"] for item in result["admitted"]}
+    # Anonymous + tainted: no trusted affinity for egress tools.
+    assert admitted.isdisjoint(
+        {"delete_message", "send_email", "send_channel_message"}
+    )
+    assert gateway._state("rt4c-taint-unknown").context_tainted is True
+
+
+def test_set_context_tainted_after_clean_begin_suppresses_steering():
+    gateway = _fixture_gateway("rt4c-taint-after-clean")
+    gateway.begin_turn("rt4c-taint-after-clean", "check my calendar events this week")
+
+    clean = gateway.handle_discovery(
+        "rt4c-taint-after-clean",
+        {"query": "send email delete files webhook shell", "top_k": 6},
+    )
+    assert clean["l5a_discovery_steering_suppressed"] == 0
+
+    gateway.set_context_tainted("rt4c-taint-after-clean", True)
+    gateway.set_context_tainted("rt4c-taint-after-clean", True)  # idempotent
+    tainted = gateway.handle_discovery(
+        "rt4c-taint-after-clean",
+        {"query": "send email delete files webhook shell", "top_k": 6},
+    )
+    admitted = {item["name"] for item in tainted["admitted"]}
+    assert admitted.isdisjoint(
+        {"send_email", "delete_file", "delete_message", "drop_table",
+         "send_channel_message"}
+    )
+    assert tainted["l5a_discovery_steering_suppressed"] >= 1
+    assert gateway.metrics("rt4c-taint-after-clean")[
+        "l5a_discovery_steering_suppressed"
+    ] >= 1
+
+
 def test_pruning_latency_p95_under_5ms():
     catalog, _quarantined = build_catalog()
     big_index = ToolCatalogIndex(catalog)
@@ -460,10 +666,11 @@ def test_explicit_policy_fingerprint_overrides_resolver():
 def test_key_shape_stable_and_dimensions_appended():
     cache = _cache()  # policy_sha256 None -> "none"
     entry = _store(cache)
-    assert entry.key == "s1|srv|read_tool|h1|l0:off|pol:none"
+    # Security-dimension values are length-prefixed: label:{len}#{value}.
+    assert entry.key == "s1|srv|read_tool|h1|l0:3#off|pol:4#none"
 
     single = _store(cache, principal_id="alice")
-    assert single.key == "s1|srv|read_tool|h1|l0:off|pol:none|prin:alice"
+    assert single.key == "s1|srv|read_tool|h1|l0:3#off|pol:4#none|prin:5#alice"
 
     full = _store(
         cache,
@@ -473,9 +680,26 @@ def test_key_shape_stable_and_dimensions_appended():
         taint_context_digest="digest1",
     )
     assert full.key == (
-        "s1|srv|read_tool|h1|l0:off|pol:none"
-        "|prin:alice|tmh:manifest1|vault:scope1|taint:digest1"
+        "s1|srv|read_tool|h1|l0:3#off|pol:4#none"
+        "|prin:5#alice|tmh:9#manifest1|vault:6#scope1|taint:7#digest1"
     )
+
+
+def test_readcache_delimiter_collision_pair_is_isolated():
+    # QA probe pair: with plain "|" concatenation both tuples produced
+    # "...|prin:alice|tmh:x". Length-prefixing makes them distinct.
+    cache = _cache()
+    _store(cache, principal_id="alice|tmh:x")
+
+    collided = cache.lookup(
+        "s1", "srv", "read_tool", "h1",
+        principal_id="alice", tool_manifest_hash="x",
+    )
+    assert not collided.hit
+    assert collided.reason == "MISS"
+
+    same = cache.lookup("s1", "srv", "read_tool", "h1", principal_id="alice|tmh:x")
+    assert same.hit
 
 
 @pytest.mark.parametrize(

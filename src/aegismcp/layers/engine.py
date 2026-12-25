@@ -161,6 +161,15 @@ class AegisEngine:
             self.audit_sink = None
         self._audit_events: list[AuditEvent] = []
         self._audit_lock = threading.Lock()
+        # Persistence tracking for bridge dedupe (Finding 7): the IDs of
+        # events successfully written to the current sink, and which
+        # sink object that was. Event IDs (not a prefix count) because
+        # after a mid-session sink swap the persisted set is not a
+        # prefix of the recorded event list. The legacy direct-append
+        # path (no write_sync sink) uses the None sentinel owner with an
+        # empty ID set, so bridge dedupe never applies there.
+        self._audit_persisted_ids: set[str] = set()
+        self._audit_persisted_owner: Any | None = None
         # Per-session budgeted/once progressive leases (Phase 4.5 wiring).
         self._lease_managers: dict[str, Any] = {}
         self._l5_lock = threading.Lock()
@@ -238,13 +247,52 @@ class AegisEngine:
     def _record_locked(self, events: Any) -> None:
         for event in events:
             self._audit_events.append(event)
-            fn = getattr(getattr(self, "audit_sink", None), "write_sync", None)
+            sink = getattr(self, "audit_sink", None)
+            fn = getattr(sink, "write_sync", None)
             if callable(fn):
                 fn(event)
+                # Track persistence only after a successful write (a
+                # raising write_sync propagates unchanged and records
+                # nothing, leaving the event flushable by the bridge).
+                # A sink swap resets the ID set at write time, so the
+                # set always describes events persisted to the current
+                # owner sink; pre-swap events stay unpersisted as far
+                # as the new sink is concerned.
+                if getattr(self, "_audit_persisted_owner", None) is not sink:
+                    self._audit_persisted_owner = sink
+                    self._audit_persisted_ids = set()
+                persisted_ids = getattr(self, "_audit_persisted_ids", None)
+                if not isinstance(persisted_ids, set):
+                    persisted_ids = set()
+                    self._audit_persisted_ids = persisted_ids
+                persisted_ids.add(str(event.event_id))
             elif self.audit_log_path is not None:
+                # Legacy direct-append path: these events are not
+                # persisted through a sink, so the owner sentinel stays
+                # None (with an empty ID set) and bridge dedupe must
+                # not apply.
+                self._audit_persisted_owner = None
+                self._audit_persisted_ids = set()
                 self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
                 with self.audit_log_path.open("a", encoding="utf-8") as handle:
                     handle.write(event.model_dump_json() + "\n")
+
+    def audit_persisted_event_ids(self, sink: Any) -> frozenset[str]:
+        """IDs of recorded events already persisted to ``sink``.
+
+        Empty when ``sink`` is not the sink the engine last persisted
+        to (including the legacy None-sentinel path), so callers can
+        dedupe by event ID without trusting object identity alone.
+        """
+        if sink is None:
+            return frozenset()
+        with self._audit_lock:
+            if getattr(self, "_audit_persisted_owner", None) is not sink:
+                return frozenset()
+            persisted_ids = getattr(self, "_audit_persisted_ids", None)
+            if not isinstance(persisted_ids, (set, frozenset)):
+                return frozenset()
+            return frozenset(str(item) for item in persisted_ids)
 
     def get_audit_events(self, session_id: str | None = None) -> list[AuditEvent]:
         """Return recorded audit events in order (all sessions or filtered)."""
@@ -733,6 +781,10 @@ class AegisEngine:
             integrity=int(combined.integrity),
             hidden_kinds=hidden_kinds,
         )
+        # The ifc ingest above joined the tool-output label into the
+        # session context label; propagate any mid-turn taint drop to
+        # the gateway before later discovery in this same turn.
+        self._sync_l5_taint(session_id)
         return tokenized, combined, events
 
     def _l5b_after_ingest(
@@ -794,6 +846,9 @@ class AegisEngine:
         self.ifc_manager._sessions[session_id] = session.model_copy(
             update={"context_label": joined}
         )
+        # Label mutation site (resource/prompt ingest): keep the gateway
+        # taint flag in step with the joined label.
+        self._sync_l5_taint(session_id)
         return joined
 
     def _redact_surface_text(self, session: SessionSecurityState, text: str) -> str:
@@ -2187,10 +2242,49 @@ class AegisEngine:
         self._record([event])
         return event
 
-    def l5_begin_turn(self, session_id: str, user_text: str) -> None:
+    def _context_tainted_for_session(self, session_id: str) -> bool:
+        """Post-turn taint derivation from the session security label."""
+        session = self.get_or_create_session(session_id)
+        return int(session.context_label.integrity) <= 0
+
+    def _sync_l5_taint(self, session_id: str) -> None:
+        """Push the current session-label taint into the FinOps gateway.
+
+        Merge-order safe: ``set_context_tainted`` may not exist on a
+        gateway built before the Track B contract landed, so it is
+        fetched via a getattr-guarded callable (mirroring the other
+        ``_l5()`` wrappers). No-op when Layer 5A is disabled or the
+        session state does not exist yet.
+        """
+        gateway = self._l5()
+        if gateway is None:
+            return
+        setter = getattr(gateway, "set_context_tainted", None)
+        if not callable(setter):
+            return
+        sessions = getattr(self.ifc_manager, "_sessions", None)
+        if isinstance(sessions, dict):
+            session = sessions.get(session_id)
+            if session is None:
+                return
+        else:
+            session = self.get_or_create_session(session_id)
+        setter(session_id, int(session.context_label.integrity) <= 0)
+
+    def l5_begin_turn(
+        self, session_id: str, user_text: str, *, context_tainted: bool | None = None
+    ) -> None:
         gateway = self._l5()
         if gateway is not None:
-            gateway.begin_turn(session_id, user_text)
+            # begin_user_turn calls _taint_user_turn before this, and the
+            # ifc begin_user_turn has already updated context_label, so
+            # deriving here reflects the post-turn label.
+            tainted = (
+                self._context_tainted_for_session(session_id)
+                if context_tainted is None
+                else bool(context_tainted)
+            )
+            gateway.begin_turn(session_id, user_text, context_tainted=tainted)
             gateway.breaker_reset(session_id)
 
     def l5_register_server_tools(
@@ -2285,6 +2379,9 @@ class AegisEngine:
         gateway = self._l5()
         if gateway is None:
             return None
+        # Sync first: an ingest earlier this turn may have tainted the
+        # context after begin_turn recorded a clean value.
+        self._sync_l5_taint(session_id)
         return gateway.handle_discovery(session_id, arguments)
 
     def l5_is_tool_active(

@@ -911,8 +911,16 @@ class AppendOnlySessionToolset:
         initial_query: str | None,
         always_pinned: Sequence[str] = (),
         top_k: int = 12,
+        *,
+        trusted_user_intent: str | None = None,
     ) -> SessionToolsetState:
-        """Admit pinned tools, the discovery meta-tool slot, then Top-K."""
+        """Admit pinned tools, the discovery meta-tool slot, then Top-K.
+
+        ``trusted_user_intent`` is forwarded to ``index.search`` so a
+        caller that knows the initial query is genuine user text can
+        anchor starter ranking on it; ``None`` keeps the anonymous
+        least-privilege path for direct legacy callers.
+        """
         with self._lock:
             self._active = []
             self._active_keys = set()
@@ -925,6 +933,7 @@ class AppendOnlySessionToolset:
                     initial_query,
                     top_k=top_k,
                     exclude=sorted(self._active_keys),
+                    trusted_user_intent=trusted_user_intent,
                 ):
                     if len(self._active) >= self.max_active_tools - 1:
                         break
@@ -935,12 +944,22 @@ class AppendOnlySessionToolset:
                 prefix_sha256="",
             )
 
-    def admit_starter(self, query: str, top_k: int | None = None) -> list[ToolDescriptor]:
+    def admit_starter(
+        self,
+        query: str,
+        top_k: int | None = None,
+        *,
+        trusted_user_intent: str | None = None,
+    ) -> list[ToolDescriptor]:
         """Append the query's Top-K starter tools (does not consume a discovery).
 
         Used once per session when the first user query arrives, so a
         tools/list issued before any turn can stay pinned-only and the
-        later admission is a pure append.
+        later admission is a pure append. ``trusted_user_intent`` (the
+        recorded user text, when the gateway supplies it) anchors
+        ranking so a user-requested write tool is not starved by the
+        anonymous capability filter; ``None`` keeps the anonymous
+        least-privilege path for direct callers.
         """
         limit = self.default_starter_k if top_k is None else int(top_k)
         with self._lock:
@@ -948,6 +967,7 @@ class AppendOnlySessionToolset:
                 query,
                 top_k=limit,
                 exclude=sorted(self._active_keys),
+                trusted_user_intent=trusted_user_intent,
             )
             admitted: list[ToolDescriptor] = []
             for tool in matches:
@@ -1008,7 +1028,13 @@ class AppendOnlySessionToolset:
         ``exclude`` removes extra keys (e.g. payload-only tools that were
         never L1-verified) from the candidate pool. ``trusted_user_intent``
         anchors ranking when supplied by the gateway (never by the model);
-        ``query`` is then the model steering query.
+        ``query`` is then the model steering query. When
+        ``trusted_user_intent is None`` the query is NOT promoted to
+        trusted intent: it flows to the anonymous least-privilege
+        ``index.search`` path, so a model query with no recorded user
+        turn cannot manufacture trusted affinity for high-risk tools.
+        Callers whose query genuinely is user text must pass
+        ``trusted_user_intent`` explicitly.
         """
         with self._lock:
             if self._discovery_calls >= self.max_discoveries:
@@ -1030,24 +1056,17 @@ class AppendOnlySessionToolset:
             suppressed_before = int(
                 getattr(self.index, "steering_suppressed_count", 0) or 0
             )
-            # A direct caller's query is treated as its own trusted intent:
-            # production model queries always arrive with an explicit
-            # gateway-supplied trusted_user_intent, so this fallback only
-            # preserves legacy ranking for session/eval callers.
-            effective_intent = (
-                trusted_user_intent if trusted_user_intent is not None else query
-            )
-            effective_model_query = (
-                model_query if trusted_user_intent is not None else None
-            )
+            # Never promote the (possibly model-supplied) query to
+            # trusted intent: trusted_user_intent=None flows to the
+            # anonymous index.search path by construction.
             matches = self.index.search(
                 query,
                 server_filter=server_filter,
                 top_k=min(top_k, room),
                 exclude=excluded,
-                trusted_user_intent=effective_intent,
+                trusted_user_intent=trusted_user_intent,
                 context_tainted=context_tainted,
-                model_query=effective_model_query,
+                model_query=model_query,
             )
             admitted = [tool for tool in matches if self._admit(tool)]
             suppressed_delta = (

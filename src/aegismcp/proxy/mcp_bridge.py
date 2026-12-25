@@ -1150,22 +1150,48 @@ class MCPBridge:
             events = list(getter(self.session_id) or [])
         except Exception:
             return
-        if getattr(engine, "audit_sink", None) is self.audit_sink:
-            # The engine already writes to this exact sink synchronously;
-            # flushing here would double-write every event.
-            self._audit_flushed[self.session_id] = len(events)
-            return
-        start = self._audit_flushed.get(self.session_id, 0)
-        written_count = start
+        # Dedupe by persisted event ID, never by position: after a
+        # mid-session sink swap the events already in this sink are not
+        # a prefix of the session list (post-swap records reached this
+        # sink directly while pre-swap events did not). The engine
+        # reports the IDs it successfully persisted to this exact sink;
+        # distinct sinks and the legacy None-sentinel path yield an
+        # empty set, so those events flush normally.
+        persisted_ids: frozenset[str] = frozenset()
+        helper = getattr(engine, "audit_persisted_event_ids", None)
+        if callable(helper):
+            try:
+                reported = helper(self.audit_sink)
+            except Exception:
+                reported = None
+            if isinstance(reported, (set, frozenset)):
+                persisted_ids = frozenset(str(item) for item in reported)
+        if not persisted_ids:
+            ids_attr = getattr(engine, "_audit_persisted_ids", None)
+            if getattr(engine, "_audit_persisted_owner", None) is self.audit_sink and isinstance(
+                ids_attr, (set, frozenset)
+            ):
+                persisted_ids = frozenset(str(item) for item in ids_attr)
+        start = min(
+            max(self._audit_flushed.get(self.session_id, 0), 0), len(events)
+        )
+        accounted = start
         for event in events[start:]:
+            event_id = str(getattr(event, "event_id", "") or "")
+            if event_id and event_id in persisted_ids:
+                accounted += 1
+                continue
             try:
                 written = self.audit_sink.write(event)
                 if hasattr(written, "__await__"):
                     await written
             except Exception:
                 break
-            written_count += 1
-        self._audit_flushed[self.session_id] = written_count
+            accounted += 1
+        # Advance only past events accounted for in this sink (already
+        # persisted there, or written by this flush); a failed write
+        # leaves the offset at that event for a later retry.
+        self._audit_flushed[self.session_id] = accounted
 
     async def _redact_text(self, text: str) -> str:
         fn = getattr(self.backend, "redact_text", None)
