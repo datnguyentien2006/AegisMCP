@@ -11,12 +11,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from aegismcp.eval.rt2b_live.budget_guard import BudgetGuard
@@ -25,13 +27,18 @@ from aegismcp.telemetry.finops_ledger import count_text_tokens
 __all__ = [
     "AUTH_MODES",
     "AuthResolution",
+    "DEFAULT_KEY_ENV_NAMES",
+    "KEY_ENV_NAMES",
     "LLMClientError",
     "LLMClientConfigError",
     "LLMResponse",
     "OpenAICompatClient",
     "PROFILE_DEFAULT_BASE_URLS",
+    "RequestPacer",
     "chat_completions_url",
     "is_loopback_url",
+    "load_dotenv_file",
+    "parse_dotenv_text",
     "parse_model_spec",
     "read_env_api_key",
     "resolve_auth_mode",
@@ -41,21 +48,31 @@ __all__ = [
 ]
 
 AUTH_MODES = ("auto", "proxy_managed", "env_key")
+KEY_ENV_NAMES: tuple[str, ...] = (
+    "TOKENHARBOR_API_KEY",
+    "OPENCODE_GO_API_KEY",
+    "AEGIS_LIVE_API_KEY",
+    "OPENAI_API_KEY",
+)
+DEFAULT_KEY_ENV_NAMES: tuple[str, ...] = KEY_ENV_NAMES
 PROFILE_DEFAULT_BASE_URLS: dict[str, str | None] = {
     "frontier_opencode_go": "http://127.0.0.1:18789/v1",
     "colab_l4_qwen14b": "http://127.0.0.1:8000/v1",
+    "tokenharbor": "https://tokenharbor.ai/v1",
     "custom": None,
 }
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _PROXY_MANAGED_SENTINEL = "PROXY_MANAGED"
+_KEY_NAMES_TEXT = ", ".join(KEY_ENV_NAMES)
 _MISSING_AUTH_MESSAGE = (
     "No live API credentials configured. Either set "
     "AEGIS_LIVE_API_KEY=PROXY_MANAGED with a loopback base URL "
-    "(e.g. http://127.0.0.1:18789/v1) to use the blind proxy, or export "
-    "OPENCODE_GO_API_KEY (or a real AEGIS_LIVE_API_KEY)."
+    "(e.g. http://127.0.0.1:18789/v1) to use the blind proxy, or export one "
+    f"of {_KEY_NAMES_TEXT} (e.g. TOKENHARBOR_API_KEY for tokenharbor)."
 )
 _RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
 _REDACTED = "[REDACTED]"
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class LLMClientError(RuntimeError):
@@ -129,6 +146,122 @@ class LLMResponse:
         }
 
 
+class RequestPacer:
+    """Monotonic minimum-interval pacer shared across agent + judge sends."""
+
+    def __init__(
+        self, min_interval_s: float = 0.0, *,
+        clock_fn: Callable[[], float] = time.monotonic,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.min_interval_s = max(0.0, float(min_interval_s))
+        self.waits: list[float] = []
+        self.total_sleep_s = 0.0
+        self._clock = clock_fn
+        self._sleep = sleep_fn
+        self._last_ts: float | None = None
+        self._lock = threading.Lock()
+
+    def wait(self) -> float:
+        """Sleep only when needed to keep sends >= min_interval_s apart."""
+        if self.min_interval_s <= 0:
+            return 0.0
+        with self._lock:
+            now = float(self._clock())
+            if self._last_ts is not None:
+                target = self._last_ts + self.min_interval_s
+                if now < target:
+                    delay = target - now
+                    self._sleep(delay)
+                    self.waits.append(delay)
+                    self.total_sleep_s += delay
+                    self._last_ts = max(target, float(self._clock()))
+                    return delay
+            self._last_ts = now
+            return 0.0
+
+
+# ---------------------------------------------------------------------------
+# Stdlib dotenv loader (values are never logged or printed)
+# ---------------------------------------------------------------------------
+
+
+def _parse_quoted_dotenv_value(value: str) -> str:
+    quote = value[0]
+    rest = value[1:]
+    if quote == "'":
+        end = rest.find("'")
+        return rest[:end] if end != -1 else rest
+    out: list[str] = []
+    index = 0
+    escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+    while index < len(rest):
+        char = rest[index]
+        if char == "\\" and index + 1 < len(rest):
+            nxt = rest[index + 1]
+            out.append(escapes.get(nxt, nxt))
+            index += 2
+            continue
+        if char == '"':
+            break
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def parse_dotenv_text(text: str) -> dict[str, str]:
+    """Parse standard dotenv syntax; invalid/empty-key lines are ignored."""
+    parsed: dict[str, str] = {}
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = re.sub(r"^export\s+", "", line, count=1)
+        if "=" not in line:
+            continue
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if not key or not _ENV_KEY_RE.match(key):
+            continue
+        value = raw_value.strip()
+        if not value:
+            parsed[key] = ""
+            continue
+        if value[0] in ("'", '"'):
+            parsed[key] = _parse_quoted_dotenv_value(value)
+            continue
+        if value.startswith("#"):
+            parsed[key] = ""
+            continue
+        value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
+        parsed[key] = value
+    return parsed
+
+
+def load_dotenv_file(
+    path: str | Path, *,
+    base_environ: Mapping[str, str] | None = None,
+    override: bool = False, strict_missing: bool = True,
+) -> dict[str, str]:
+    """Merge a dotenv file into a base env mapping without logging values."""
+    env_path = Path(path)
+    base = dict(os.environ if base_environ is None else base_environ)
+    if not env_path.exists():
+        if strict_missing:
+            raise LLMClientConfigError(f"env file not found: {env_path}")
+        return base
+    try:
+        text = env_path.read_text(encoding="utf-8")
+    except OSError:
+        raise LLMClientConfigError(
+            f"env file not readable: {env_path}"
+        ) from None
+    for key, value in parse_dotenv_text(text).items():
+        if override or key not in base:
+            base[key] = value
+    return base
+
+
 # ---------------------------------------------------------------------------
 # URL / model / auth helpers
 # ---------------------------------------------------------------------------
@@ -137,8 +270,10 @@ class LLMResponse:
 def parse_model_spec(model: str) -> tuple[str, str | None]:
     """Parse ``provider/model#effort`` into ``(model_id, effort)``."""
     raw = str(model or "").strip()
-    if raw.startswith("opencode-go/"):
-        raw = raw[len("opencode-go/"):]
+    for prefix in ("opencode-go/", "tokenharbor/"):
+        if raw.startswith(prefix):
+            raw = raw[len(prefix):]
+            break
     if "#" in raw:
         base, effort = raw.rsplit("#", 1)
         effort = effort.strip()
@@ -202,8 +337,12 @@ def resolve_base_url(
         url = str(explicit).strip()
     else:
         env = os.environ if environ is None else environ
+        if profile == "tokenharbor":
+            env_order = ("TOKENHARBOR_BASE_URL", "AEGIS_LIVE_API_BASE_URL")
+        else:
+            env_order = ("AEGIS_LIVE_API_BASE_URL", "OPENCODE_GO_BASE_URL")
         url = ""
-        for var in ("AEGIS_LIVE_API_BASE_URL", "OPENCODE_GO_BASE_URL"):
+        for var in env_order:
             value = str(env.get(var, "") or "").strip()
             if value:
                 url = value
@@ -229,7 +368,7 @@ def read_env_api_key(
 ) -> tuple[str | None, str | None]:
     """Read a real API key from env at call time (never cached/stored)."""
     env = os.environ if environ is None else environ
-    for name in ("OPENCODE_GO_API_KEY", "AEGIS_LIVE_API_KEY"):
+    for name in KEY_ENV_NAMES:
         value = str(env.get(name, "") or "").strip()
         if _is_real_key(value):
             return value, name
@@ -238,7 +377,7 @@ def read_env_api_key(
 
 def _real_key_env_names(environ: Mapping[str, str]) -> list[str]:
     names: list[str] = []
-    for name in ("OPENCODE_GO_API_KEY", "AEGIS_LIVE_API_KEY"):
+    for name in KEY_ENV_NAMES:
         value = str(environ.get(name, "") or "").strip()
         if _is_real_key(value):
             names.append(name)
@@ -267,9 +406,9 @@ def resolve_auth_mode(
         )
     if auth_mode == "env_key":
         names = _real_key_env_names(env)
-        env_name = names[0] if names else "OPENCODE_GO_API_KEY"
+        env_name = names[0] if names else KEY_ENV_NAMES[0]
         missing_message = (
-            "env_key auth requires OPENCODE_GO_API_KEY or AEGIS_LIVE_API_KEY "
+            f"env_key auth requires one of {_KEY_NAMES_TEXT} "
             "to be set (literal PROXY_MANAGED is not a key)"
         )
         if not names and strict_missing_key:
@@ -306,7 +445,7 @@ def resolve_auth_mode(
         raise LLMClientConfigError(_MISSING_AUTH_MESSAGE)
     return AuthResolution(
         requested_mode=auth_mode, mode="env_key",
-        api_key_env="OPENCODE_GO_API_KEY", key_present=False,
+        api_key_env=KEY_ENV_NAMES[0], key_present=False,
         config_error=_MISSING_AUTH_MESSAGE,
     )
 
@@ -477,15 +616,19 @@ def _status_category(status: int) -> str:
 def _is_reasoning_effort_rejection(status: int, detail: str) -> bool:
     if status not in (400, 422):
         return False
-    lowered = detail.lower()
-    return (
-        "reasoning_effort" in lowered
-        or "reasoning effort" in lowered
-        or "unknown field" in lowered
-        or "unknown parameter" in lowered
-        or "extra inputs are not permitted" in lowered
-        or "unrecognized request argument" in lowered
+    lowered = str(detail or "").lower()
+    if "reasoning_effort" in lowered or "reasoning effort" in lowered:
+        return True
+    generic_phrases = (
+        "unknown field",
+        "unknown parameter",
+        "extra inputs are not permitted",
+        "unrecognized request argument",
+        "extra fields not permitted",
     )
+    if any(phrase in lowered for phrase in generic_phrases):
+        return "reasoning" in lowered or "effort" in lowered
+    return False
 
 
 def _retry_after_seconds(headers: Any) -> float | None:
@@ -525,6 +668,8 @@ class OpenAICompatClient:
         user_agent: str = "aegismcp-rt2b-live/1.0",
         max_tokens: int = 1024,
         environ: Mapping[str, str] | None = None,
+        pacer: RequestPacer | None = None,
+        min_request_interval_s: float = 0.0,
     ) -> None:
         if auth_mode not in AUTH_MODES:
             raise LLMClientConfigError(f"unknown auth_mode: {auth_mode!r}")
@@ -566,6 +711,25 @@ class OpenAICompatClient:
                 "proxy_managed auth requires a loopback base URL"
             )
         self.max_response_bytes = 4 * 1024 * 1024
+        self.reasoning_effort_unsupported = False
+        self.http_attempt_count = 0
+        self.http_429_count = 0
+        self.retry_event_count = 0
+        self.effort_fallback_count = 0
+        self.tool_call_parse_counts: dict[str, int] = {
+            "native_tool_calls": 0,
+            "content_json_fallback": 0,
+            "none": 0,
+        }
+        self.agent_success_count = 0
+        self.min_request_interval_s = max(
+            0.0, float(min_request_interval_s)
+        )
+        if pacer is None and self.min_request_interval_s > 0.0:
+            pacer = RequestPacer(
+                self.min_request_interval_s, sleep_fn=sleep_fn
+            )
+        self.pacer = pacer
 
     def _env(self) -> Mapping[str, str]:
         return os.environ if self._environ_override is None else self._environ_override
@@ -608,8 +772,9 @@ class OpenAICompatClient:
         if self._auth_state.mode == "env_key":
             if not secret:
                 raise LLMClientConfigError(
-                    "env_key auth requires OPENCODE_GO_API_KEY or "
-                    "AEGIS_LIVE_API_KEY (literal PROXY_MANAGED is not a key)"
+                    "env_key auth requires one of "
+                    f"{_KEY_NAMES_TEXT} to be set "
+                    "(literal PROXY_MANAGED is not a key)"
                 )
             headers["Authorization"] = f"Bearer {secret}"
         # proxy_managed: Authorization header MUST be omitted completely.
@@ -626,15 +791,20 @@ class OpenAICompatClient:
             secret, _env_name = read_env_api_key(self._env())
             if not secret:
                 raise LLMClientConfigError(
-                    "env_key auth requires OPENCODE_GO_API_KEY or "
-                    "AEGIS_LIVE_API_KEY (literal PROXY_MANAGED is not a key)"
+                    "env_key auth requires one of "
+                    f"{_KEY_NAMES_TEXT} to be set "
+                    "(literal PROXY_MANAGED is not a key)"
                 )
         headers = self._request_headers(secret)
         effective_max_tokens = (
             self.max_tokens if max_tokens is None else max(1, int(max_tokens))
         )
         estimated_input = self._estimate_input_tokens(msg_list, tools)
-        include_effort = bool(self.reasoning_effort and self.enable_reasoning_effort)
+        include_effort = bool(
+            self.reasoning_effort
+            and self.enable_reasoning_effort
+            and not self.reasoning_effort_unsupported
+        )
         effort_disabled_fallback = False
         attempts = 0
         retry_count = 0
@@ -658,6 +828,9 @@ class OpenAICompatClient:
                 self.budget_guard.check_before_request(
                     estimated_input, effective_max_tokens, role="agent"
                 )
+            if self.pacer is not None:
+                self.pacer.wait()
+            self.http_attempt_count += 1
             request = urllib.request.Request(
                 self.endpoint_url, data=data, headers=headers, method="POST"
             )
@@ -668,6 +841,8 @@ class OpenAICompatClient:
                 latency_ms = (time.perf_counter() - attempt_start) * 1000.0
             except urllib.error.HTTPError as exc:
                 status = int(getattr(exc, "code", 0) or 0)
+                if status == 429:
+                    self.http_429_count += 1
                 try:
                     raw_error = exc.read(2048)
                 except Exception:
@@ -682,6 +857,8 @@ class OpenAICompatClient:
                 ):
                     include_effort = False
                     effort_disabled_fallback = True
+                    self.reasoning_effort_unsupported = True
+                    self.effort_fallback_count += 1
                     continue
                 if (
                     status in _RETRYABLE_HTTP_STATUSES
@@ -691,6 +868,7 @@ class OpenAICompatClient:
                     if delay is None:
                         delay = self.retry_base_s * (2 ** retry_count)
                     retry_count += 1
+                    self.retry_event_count += 1
                     self._sleep(max(0.0, float(delay)))
                     continue
                 detail = scrubbed[:300]
@@ -709,6 +887,7 @@ class OpenAICompatClient:
                 if retry_count < self.max_retries:
                     delay = self.retry_base_s * (2 ** retry_count)
                     retry_count += 1
+                    self.retry_event_count += 1
                     self._sleep(max(0.0, float(delay)))
                     continue
                 raise LLMClientError(
@@ -814,6 +993,9 @@ class OpenAICompatClient:
                 "agent", prompt_tokens, completion_tokens, reasoning_tokens,
                 latency_ms=latency_ms,
             )
+        if parse_mode in self.tool_call_parse_counts:
+            self.tool_call_parse_counts[parse_mode] += 1
+        self.agent_success_count += 1
         return LLMResponse(
             content=content,
             tool_calls=tool_calls,

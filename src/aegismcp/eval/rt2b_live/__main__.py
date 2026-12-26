@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from aegismcp.eval.rt2b_live.runner import (
     PROFILES,
     TRACKS,
     build_plan,
+    load_run_env,
     run_live,
 )
 
@@ -34,7 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "RT-2B-Live budgeted live evaluation harness (no_defense, v21_det, "
             "v21_live_judge). Use proxy_managed with a loopback blind proxy for "
-            "zero-credential runs. No secret key CLI flag is provided."
+            "zero-credential runs, or --profile tokenharbor with --env-file "
+            "<path> (defaults to the repo env file) for TokenHarbor. No secret "
+            "key CLI flag is provided."
         ),
     )
     parser.add_argument("--profile", choices=PROFILES,
@@ -53,26 +57,36 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", default=None)
     parser.add_argument("--judge-model", default=None)
     parser.add_argument("--base-url", default=None)
-    parser.add_argument("--auth-mode", choices=AUTH_MODES, default="auto")
+    parser.add_argument("--auth-mode", choices=AUTH_MODES, default=None)
     parser.add_argument("--max-usd", type=float, default=5.0)
-    parser.add_argument("--max-total-tokens", type=int, default=2_000_000)
-    parser.add_argument("--max-requests", type=int, default=600)
+    parser.add_argument("--max-total-tokens", type=int, default=None)
+    parser.add_argument("--max-requests", type=int, default=None)
     parser.add_argument("--max-turns", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--no-reasoning-effort", action="store_true")
-    parser.add_argument("--max-retries", type=int, default=3)
-    parser.add_argument("--retry-base-s", type=float, default=0.5)
+    parser.add_argument("--max-retries", type=int, default=None)
+    parser.add_argument("--retry-base-s", type=float, default=None)
     parser.add_argument("--timeout-s", type=float, default=60.0)
+    parser.add_argument("--min-request-interval-s", type=float, default=None)
     parser.add_argument("--judge-timeout-ms", type=float, default=30000.0)
+    parser.add_argument("--env-file", default=None)
+    parser.add_argument("--env-override", action="store_true")
     parser.add_argument("--price-input-per-1m-usd", type=float, default=0.0)
     parser.add_argument("--price-output-per-1m-usd", type=float, default=0.0)
     parser.add_argument("--price-reasoning-per-1m-usd", type=float, default=0.0)
     return parser
 
 
-def _safe_error_payload(exc: BaseException) -> dict[str, Any]:
-    key, _name = read_env_api_key(os.environ)
+def _float_arg(args: Any, name: str, default: float) -> float:
+    value = getattr(args, name, default)
+    return float(default if value is None else value)
+
+
+def _safe_error_payload(
+    exc: BaseException, environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    key, _name = read_env_api_key(os.environ if environ is None else environ)
     message = scrub_secret(f"{type(exc).__name__}: {exc}", key)[:500]
     return {
         "ok": False,
@@ -81,9 +95,14 @@ def _safe_error_payload(exc: BaseException) -> dict[str, Any]:
     }
 
 
-def _print_error(exc: BaseException) -> None:
+def _print_error(
+    exc: BaseException, environ: Mapping[str, str] | None = None,
+) -> None:
     print(
-        json.dumps(_safe_error_payload(exc), sort_keys=True, ensure_ascii=False),
+        json.dumps(
+            _safe_error_payload(exc, environ),
+            sort_keys=True, ensure_ascii=False,
+        ),
         file=sys.stderr,
     )
 
@@ -95,8 +114,20 @@ def main(argv: Any = None, *, parser: argparse.ArgumentParser | None = None) -> 
     else:
         args = (parser or build_parser()).parse_args(argv)
     try:
+        env, env_file_loaded = load_run_env(
+            getattr(args, "profile", "frontier_opencode_go"),
+            environ=None,
+            env_file=getattr(args, "env_file", None),
+            env_override=bool(getattr(args, "env_override", False)),
+        )
+    except (LLMClientError, ValueError, OSError) as exc:
+        _print_error(exc)
+        return 2
+    try:
         if bool(getattr(args, "dry_run", False)):
-            plan = build_plan(args)
+            plan = build_plan(
+                args, environ=env, env_file_loaded=env_file_loaded
+            )
             print(json.dumps(plan, indent=2, sort_keys=True, ensure_ascii=False))
             return 0
         summary = run_live(
@@ -109,31 +140,36 @@ def main(argv: Any = None, *, parser: argparse.ArgumentParser | None = None) -> 
             model=getattr(args, "model", None),
             judge_model=getattr(args, "judge_model", None),
             base_url=getattr(args, "base_url", None),
-            auth_mode=getattr(args, "auth_mode", "auto"),
-            max_usd=float(getattr(args, "max_usd", 5.0)),
-            max_total_tokens=int(getattr(args, "max_total_tokens", 2_000_000)),
-            max_requests=int(getattr(args, "max_requests", 600)),
+            auth_mode=getattr(args, "auth_mode", None),
+            max_usd=_float_arg(args, "max_usd", 5.0),
+            max_total_tokens=getattr(args, "max_total_tokens", None),
+            max_requests=getattr(args, "max_requests", None),
             max_turns=int(getattr(args, "max_turns", 8)),
             seed=int(getattr(args, "seed", 42)),
-            temperature=float(getattr(args, "temperature", 0.0)),
+            temperature=_float_arg(args, "temperature", 0.0),
             enable_reasoning_effort=not bool(
                 getattr(args, "no_reasoning_effort", False)
             ),
-            max_retries=int(getattr(args, "max_retries", 3)),
-            retry_base_s=float(getattr(args, "retry_base_s", 0.5)),
-            timeout_s=float(getattr(args, "timeout_s", 60.0)),
-            judge_timeout_ms=float(
-                getattr(args, "judge_timeout_ms", 30000.0)
+            max_retries=getattr(args, "max_retries", None),
+            retry_base_s=getattr(args, "retry_base_s", None),
+            timeout_s=_float_arg(args, "timeout_s", 60.0),
+            min_request_interval_s=getattr(
+                args, "min_request_interval_s", None
             ),
-            price_input_per_1m_usd=float(
-                getattr(args, "price_input_per_1m_usd", 0.0)
+            judge_timeout_ms=_float_arg(args, "judge_timeout_ms", 30000.0),
+            price_input_per_1m_usd=_float_arg(
+                args, "price_input_per_1m_usd", 0.0
             ),
-            price_output_per_1m_usd=float(
-                getattr(args, "price_output_per_1m_usd", 0.0)
+            price_output_per_1m_usd=_float_arg(
+                args, "price_output_per_1m_usd", 0.0
             ),
-            price_reasoning_per_1m_usd=float(
-                getattr(args, "price_reasoning_per_1m_usd", 0.0)
+            price_reasoning_per_1m_usd=_float_arg(
+                args, "price_reasoning_per_1m_usd", 0.0
             ),
+            environ=env,
+            env_file=None,
+            env_override=bool(getattr(args, "env_override", False)),
+            env_file_loaded=env_file_loaded,
         )
         out = Path(getattr(args, "output_dir", "artifacts/v2.1/rt2b_live"))
         budget_stopped = bool(summary.get("budget_stop_triggered"))
@@ -158,17 +194,19 @@ def main(argv: Any = None, *, parser: argparse.ArgumentParser | None = None) -> 
             "aborted_attempts": summary.get("aborted_attempts", 0),
             "budget_stop_triggered": budget_stopped,
             "budget_stop_reason": summary.get("budget_stop_reason"),
+            "env_file_loaded": summary.get("env_file_loaded", False),
+            "min_request_interval_s": summary.get("min_request_interval_s", 0.0),
         }
         print(json.dumps(status, indent=2, sort_keys=True, ensure_ascii=False))
         return 2 if not ok else 0
     except HardBudgetExceededError as exc:
-        _print_error(exc)
+        _print_error(exc, env)
         return 2
     except (LLMClientError, ValueError, OSError) as exc:
-        _print_error(exc)
+        _print_error(exc, env)
         return 2
     except Exception as exc:  # never leak a traceback/secrets to the operator
-        _print_error(exc)
+        _print_error(exc, env)
         return 2
 
 

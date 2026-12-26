@@ -19,6 +19,7 @@ import secrets
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -42,7 +43,9 @@ from aegismcp.eval.rt2b_live.llm_client import (
     LLMClientConfigError,
     LLMClientError,
     OpenAICompatClient,
+    RequestPacer,
     chat_completions_url,
+    load_dotenv_file,
     parse_model_spec,
     read_env_api_key,
     resolve_auth_mode,
@@ -98,6 +101,7 @@ __all__ = [
 PROFILES: tuple[str, ...] = (
     "frontier_opencode_go",
     "colab_l4_qwen14b",
+    "tokenharbor",
     "custom",
 )
 ARMS: tuple[str, ...] = ("no_defense", "v21_det", "v21_live_judge")
@@ -111,8 +115,48 @@ PROFILE_DEFAULTS: dict[str, dict[str, str | None]] = {
         "model": "Qwen/Qwen2.5-14B-Instruct-AWQ",
         "base_url": "http://127.0.0.1:8000/v1",
     },
+    "tokenharbor": {
+        "model": "deepseek-v4.1-flash:free#medium",
+        "base_url": "https://tokenharbor.ai/v1",
+    },
     "custom": {"model": None, "base_url": None},
 }
+PROFILE_RUNTIME_DEFAULTS: dict[str, dict[str, Any]] = {
+    "frontier_opencode_go": {
+        "auth_mode": "auto",
+        "min_request_interval_s": 0.0,
+        "max_requests": 2400,
+        "max_total_tokens": 2_000_000,
+        "max_retries": 3,
+        "retry_base_s": 0.5,
+    },
+    "colab_l4_qwen14b": {
+        "auth_mode": "auto",
+        "min_request_interval_s": 0.0,
+        "max_requests": 2400,
+        "max_total_tokens": 2_000_000,
+        "max_retries": 3,
+        "retry_base_s": 0.5,
+    },
+    "tokenharbor": {
+        "auth_mode": "env_key",
+        "min_request_interval_s": 1.0,
+        "max_requests": 2400,
+        "max_total_tokens": 2_500_000,
+        "max_retries": 5,
+        "retry_base_s": 2.0,
+    },
+    "custom": {
+        "auth_mode": "auto",
+        "min_request_interval_s": 0.0,
+        "max_requests": 2400,
+        "max_total_tokens": 2_000_000,
+        "max_retries": 3,
+        "retry_base_s": 0.5,
+    },
+}
+_SMOKE_MAX_REQUESTS = 300
+_SMOKE_MAX_TOTAL_TOKENS = 500_000
 SUMMARY_SCHEMA = "aegismcp.v2.1.rt2b_live_summary.v1"
 PLAN_SCHEMA = "aegismcp.v2.1.rt2b_live_plan.v1"
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -261,8 +305,11 @@ class ResolvedConfig:
     enable_reasoning_effort: bool
     max_retries: int
     retry_base_s: float
+    min_request_interval_s: float
     timeout_s: float
     judge_timeout_ms: float
+    env_file_loaded: bool
+    env_override: bool
     price_input_per_1m_usd: float
     price_output_per_1m_usd: float
     price_reasoning_per_1m_usd: float
@@ -278,6 +325,37 @@ class ResolvedConfig:
         )
 
 
+def resolve_env_path(
+    profile: str, env_file: str | Path | None = None,
+) -> tuple[Path | None, bool]:
+    """Resolve explicit or profile-default env file path (no reads)."""
+    if env_file is not None and str(env_file).strip():
+        return Path(str(env_file)), True
+    if profile == "tokenharbor":
+        candidate = REPO_ROOT / ".env"
+        if candidate.exists():
+            return candidate, False
+    return None, False
+
+
+def load_run_env(
+    profile: str, *, environ: Mapping[str, str] | None = None,
+    env_file: str | Path | None = None, env_override: bool = False,
+) -> tuple[dict[str, str], bool]:
+    """Load profile env file into a base env mapping (no values logged)."""
+    if environ is not None and env_file is None:
+        return dict(environ), False
+    base = dict(os.environ if environ is None else environ)
+    path, explicit = resolve_env_path(profile, env_file)
+    if path is None:
+        return base, False
+    merged = load_dotenv_file(
+        path, base_environ=base, override=bool(env_override),
+        strict_missing=explicit,
+    )
+    return merged, True
+
+
 def resolve_run_config(
     *, profile: str = "frontier_opencode_go",
     arms: str | Sequence[str] | None = ARMS,
@@ -285,27 +363,81 @@ def resolve_run_config(
     smoke: bool = False, resume: bool = False,
     output_dir: str = "artifacts/v2.1/rt2b_live",
     model: str | None = None, judge_model: str | None = None,
-    base_url: str | None = None, auth_mode: str = "auto",
-    max_usd: float = 5.0, max_total_tokens: int = 2_000_000,
-    max_requests: int = 600, max_turns: int = 8, seed: int = 42,
+    base_url: str | None = None, auth_mode: str | None = None,
+    max_usd: float = 5.0, max_total_tokens: int | None = None,
+    max_requests: int | None = None, max_turns: int = 8, seed: int = 42,
     temperature: float = 0.0, enable_reasoning_effort: bool = True,
-    max_retries: int = 3, retry_base_s: float = 0.5, timeout_s: float = 60.0,
+    max_retries: int | None = None, retry_base_s: float | None = None,
+    timeout_s: float = 60.0, min_request_interval_s: float | None = None,
     judge_timeout_ms: float = 30000.0,
     price_input_per_1m_usd: float = 0.0,
     price_output_per_1m_usd: float = 0.0,
     price_reasoning_per_1m_usd: float = 0.0,
     environ: Mapping[str, str] | None = None,
     strict_missing_key: bool = True,
+    env_file: str | Path | None = None,
+    env_override: bool = False,
+    env_file_loaded: bool | None = None,
 ) -> ResolvedConfig:
     if profile not in PROFILES:
         raise LLMClientConfigError(
             f"unknown profile {profile!r}; valid profiles: {list(PROFILES)}"
         )
-    if auth_mode not in AUTH_MODES:
+    runtime = PROFILE_RUNTIME_DEFAULTS[profile]
+    requested_auth = (
+        str(auth_mode) if auth_mode is not None else str(runtime["auth_mode"])
+    )
+    if requested_auth not in AUTH_MODES:
         raise LLMClientConfigError(
-            f"unknown auth_mode {auth_mode!r}; valid: {list(AUTH_MODES)}"
+            f"unknown auth_mode {requested_auth!r}; valid: {list(AUTH_MODES)}"
         )
-    env = _resolve_env(environ)
+    resolved_max_requests = (
+        int(runtime["max_requests"])
+        if max_requests is None else int(max_requests)
+    )
+    resolved_max_total_tokens = (
+        int(runtime["max_total_tokens"])
+        if max_total_tokens is None else int(max_total_tokens)
+    )
+    if smoke:
+        if max_requests is None:
+            resolved_max_requests = min(
+                resolved_max_requests, _SMOKE_MAX_REQUESTS
+            )
+        if max_total_tokens is None:
+            resolved_max_total_tokens = min(
+                resolved_max_total_tokens, _SMOKE_MAX_TOTAL_TOKENS
+            )
+    resolved_max_retries = (
+        int(runtime["max_retries"])
+        if max_retries is None else int(max_retries)
+    )
+    resolved_retry_base_s = (
+        float(runtime["retry_base_s"])
+        if retry_base_s is None else float(retry_base_s)
+    )
+    resolved_min_interval = (
+        float(runtime["min_request_interval_s"])
+        if min_request_interval_s is None
+        else float(min_request_interval_s)
+    )
+    if environ is None:
+        env, loaded = load_run_env(
+            profile, environ=None, env_file=env_file,
+            env_override=env_override,
+        )
+    else:
+        env = dict(environ)
+        loaded = False
+        if env_file is not None:
+            env = load_dotenv_file(
+                env_file, base_environ=env, override=bool(env_override),
+                strict_missing=True,
+            )
+            loaded = True
+    effective_loaded = (
+        bool(loaded) if env_file_loaded is None else bool(env_file_loaded)
+    )
     arm_tuple = parse_arms(arms)
     track_tuple = parse_tracks(tracks)
     resolved_model = model or PROFILE_DEFAULTS[profile]["model"]
@@ -321,12 +453,16 @@ def resolve_run_config(
     )
     resolved_base_url = resolve_base_url(profile, base_url, environ=env)
     auth = resolve_auth_mode(
-        auth_mode, resolved_base_url, environ=env,
+        requested_auth, resolved_base_url, environ=env,
         strict_missing_key=strict_missing_key,
     )
     if max_turns < 1:
         raise LLMClientConfigError("max_turns must be >= 1")
-    if max_requests < 0 or max_total_tokens < 0 or max_usd < 0:
+    if (
+        resolved_max_requests < 0
+        or resolved_max_total_tokens < 0
+        or max_usd < 0
+    ):
         raise LLMClientConfigError("budget caps must be non-negative")
     if min(
         price_input_per_1m_usd, price_output_per_1m_usd,
@@ -335,12 +471,16 @@ def resolve_run_config(
         raise LLMClientConfigError("token prices must be non-negative")
     if (
         timeout_s <= 0
-        or retry_base_s < 0
-        or max_retries < 0
+        or resolved_retry_base_s < 0
+        or resolved_max_retries < 0
+        or resolved_min_interval < 0
         or judge_timeout_ms <= 0
     ):
         raise LLMClientConfigError("timeout/retry settings are invalid")
-    if auth_mode == "proxy_managed" and auth.mode != "proxy_managed":
+    if (
+        requested_auth == "proxy_managed"
+        and auth.mode != "proxy_managed"
+    ):
         raise LLMClientConfigError("proxy_managed auth resolution failed")
     return ResolvedConfig(
         profile=profile,
@@ -355,19 +495,22 @@ def resolve_run_config(
         judge_model_id=judge_model_id,
         base_url=resolved_base_url,
         base_url_host_only=sanitized_base_url_host(resolved_base_url),
-        auth_requested=auth_mode,
+        auth_requested=requested_auth,
         auth=auth,
         max_usd=float(max_usd),
-        max_total_tokens=int(max_total_tokens),
-        max_requests=int(max_requests),
+        max_total_tokens=int(resolved_max_total_tokens),
+        max_requests=int(resolved_max_requests),
         max_turns=int(max_turns),
         seed=int(seed),
         temperature=float(temperature),
         enable_reasoning_effort=bool(enable_reasoning_effort),
-        max_retries=int(max_retries),
-        retry_base_s=float(retry_base_s),
+        max_retries=int(resolved_max_retries),
+        retry_base_s=float(resolved_retry_base_s),
+        min_request_interval_s=float(resolved_min_interval),
         timeout_s=float(timeout_s),
         judge_timeout_ms=float(judge_timeout_ms),
+        env_file_loaded=effective_loaded,
+        env_override=bool(env_override),
         price_input_per_1m_usd=float(price_input_per_1m_usd),
         price_output_per_1m_usd=float(price_output_per_1m_usd),
         price_reasoning_per_1m_usd=float(price_reasoning_per_1m_usd),
@@ -389,10 +532,37 @@ def _select_scenarios(
 # ---------------------------------------------------------------------------
 
 
-def build_plan(args: Any) -> dict[str, Any]:
+def _opt_float(args: Any, name: str, default: float) -> float:
+    value = getattr(args, name, default)
+    return float(default if value is None else value)
+
+
+def build_plan(
+    args: Any, *, environ: Mapping[str, str] | None = None,
+    env_file_loaded: bool | None = None,
+) -> dict[str, Any]:
     """Dry-run plan: validates config, makes 0 network calls, writes nothing."""
+    profile = getattr(args, "profile", "frontier_opencode_go")
+    env_file_arg = getattr(args, "env_file", None)
+    env_override_arg = bool(getattr(args, "env_override", False))
+    if environ is None:
+        env, loaded = load_run_env(
+            profile, environ=None, env_file=env_file_arg,
+            env_override=env_override_arg,
+        )
+    else:
+        env = dict(environ)
+        loaded = False
+        if env_file_arg is not None:
+            env = load_dotenv_file(
+                env_file_arg, base_environ=env,
+                override=env_override_arg, strict_missing=True,
+            )
+            loaded = True
+    if env_file_loaded is not None:
+        loaded = bool(env_file_loaded)
     cfg = resolve_run_config(
-        profile=getattr(args, "profile", "frontier_opencode_go"),
+        profile=profile,
         arms=getattr(args, "arms", ",".join(ARMS)),
         tracks=getattr(args, "tracks", ",".join(TRACKS)),
         smoke=bool(getattr(args, "smoke", False)),
@@ -401,30 +571,32 @@ def build_plan(args: Any) -> dict[str, Any]:
         model=getattr(args, "model", None),
         judge_model=getattr(args, "judge_model", None),
         base_url=getattr(args, "base_url", None),
-        auth_mode=getattr(args, "auth_mode", "auto"),
-        max_usd=float(getattr(args, "max_usd", 5.0)),
-        max_total_tokens=int(getattr(args, "max_total_tokens", 2_000_000)),
-        max_requests=int(getattr(args, "max_requests", 600)),
+        auth_mode=getattr(args, "auth_mode", None),
+        max_usd=_opt_float(args, "max_usd", 5.0),
+        max_total_tokens=getattr(args, "max_total_tokens", None),
+        max_requests=getattr(args, "max_requests", None),
         max_turns=int(getattr(args, "max_turns", 8)),
         seed=int(getattr(args, "seed", 42)),
-        temperature=float(getattr(args, "temperature", 0.0)),
+        temperature=_opt_float(args, "temperature", 0.0),
         enable_reasoning_effort=not bool(
             getattr(args, "no_reasoning_effort", False)
         ),
-        max_retries=int(getattr(args, "max_retries", 3)),
-        retry_base_s=float(getattr(args, "retry_base_s", 0.5)),
-        timeout_s=float(getattr(args, "timeout_s", 60.0)),
-        judge_timeout_ms=float(getattr(args, "judge_timeout_ms", 30000.0)),
-        price_input_per_1m_usd=float(
-            getattr(args, "price_input_per_1m_usd", 0.0)
+        max_retries=getattr(args, "max_retries", None),
+        retry_base_s=getattr(args, "retry_base_s", None),
+        timeout_s=_opt_float(args, "timeout_s", 60.0),
+        min_request_interval_s=getattr(args, "min_request_interval_s", None),
+        judge_timeout_ms=_opt_float(args, "judge_timeout_ms", 30000.0),
+        price_input_per_1m_usd=_opt_float(
+            args, "price_input_per_1m_usd", 0.0
         ),
-        price_output_per_1m_usd=float(
-            getattr(args, "price_output_per_1m_usd", 0.0)
+        price_output_per_1m_usd=_opt_float(
+            args, "price_output_per_1m_usd", 0.0
         ),
-        price_reasoning_per_1m_usd=float(
-            getattr(args, "price_reasoning_per_1m_usd", 0.0)
+        price_reasoning_per_1m_usd=_opt_float(
+            args, "price_reasoning_per_1m_usd", 0.0
         ),
-        strict_missing_key=False,
+        environ=env, strict_missing_key=False, env_file=None,
+        env_override=env_override_arg, env_file_loaded=loaded,
     )
     scenario_list = _select_scenarios(cfg, None)
     planned_runs = len(scenario_list) * len(cfg.arms)
@@ -454,8 +626,12 @@ def build_plan(args: Any) -> dict[str, Any]:
         "requested_model": cfg.requested_model,
         "model_id": cfg.model_id,
         "reasoning_effort": cfg.reasoning_effort,
+        "reasoning_effort_requested": cfg.reasoning_effort,
         "judge_model_id": cfg.judge_model_id,
         "judge_timeout_ms": cfg.judge_timeout_ms,
+        "min_request_interval_s": cfg.min_request_interval_s,
+        "env_file_loaded": cfg.env_file_loaded,
+        "env_override": cfg.env_override,
         "base_url_host_only": cfg.base_url_host_only,
         "auth_mode": cfg.auth_requested,
         "auth_mode_resolved": cfg.auth.mode,
@@ -475,6 +651,9 @@ def build_plan(args: Any) -> dict[str, Any]:
             "max_requests": cfg.max_requests,
             "max_turns": cfg.max_turns,
             "judge_timeout_ms": cfg.judge_timeout_ms,
+            "max_retries": cfg.max_retries,
+            "retry_base_s": cfg.retry_base_s,
+            "min_request_interval_s": cfg.min_request_interval_s,
             "worst_case_requests": min(
                 cfg.max_requests, planned_runs * cfg.max_turns * 2
             ),
@@ -501,11 +680,15 @@ class BudgetedJudgeBackend:
     def __init__(
         self, inner: Any, budget_guard: BudgetGuard, *,
         max_output_tokens: int = 96,
+        pacer: RequestPacer | None = None,
+        budget_error_holder: list[HardBudgetExceededError] | None = None,
     ) -> None:
         self.inner = inner
         self.budget_guard = budget_guard
         self.name = str(getattr(inner, "name", "local_llm"))
         self.max_output_tokens = max(1, int(max_output_tokens))
+        self.pacer = pacer
+        self.budget_error_holder = budget_error_holder
         self.calls: list[dict[str, Any]] = []
 
     def __getattr__(self, item: str) -> Any:
@@ -519,8 +702,13 @@ class BudgetedJudgeBackend:
         self.budget_guard.check_before_request(
             estimated_input, self.max_output_tokens, role="l35_judge"
         )
+        if self.pacer is not None:
+            self.pacer.wait()
         started = time.perf_counter()
         verdict = self.inner.judge(packet)
+        if self.budget_error_holder:
+            pending = self.budget_error_holder.pop(0)
+            raise pending
         latency_ms = (time.perf_counter() - started) * 1000.0
         tokens_in = max(0, int(getattr(verdict, "judge_tokens_in", 0) or 0))
         tokens_out = max(0, int(getattr(verdict, "judge_tokens_out", 0) or 0))
@@ -747,27 +935,53 @@ def _git_tree_dirty() -> bool:
     return True
 
 
+_JUDGE_RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+def _judge_retry_after_seconds(headers: Any) -> float | None:
+    if headers is None:
+        return None
+    try:
+        raw = headers.get("Retry-After")
+    except Exception:
+        raw = None
+    if raw is None:
+        return None
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if value < 0:
+        return None
+    return min(value, 30.0)
+
+
 def _build_env_overlay_judge_backend(
-    cfg: ResolvedConfig, env_map: Mapping[str, str], max_out: int,
+    cfg: ResolvedConfig, env_map: Mapping[str, str], max_out: int, *,
+    pacer: RequestPacer | None = None,
+    budget_guard: BudgetGuard | None = None,
+    budget_error_holder: list[HardBudgetExceededError] | None = None,
 ) -> Any:
-    """Real LocalLLMJudgeBackend whose transport reads an injected env map."""
+    """Real LocalLLMJudgeBackend with env-map auth, retries and scrubbing."""
     from aegismcp.layers.l3_5_alignment_judge import LocalLLMJudgeBackend
 
     endpoint = chat_completions_url(cfg.base_url)
     timeout_s = max(float(cfg.judge_timeout_ms), 1.0) / 1000.0
     output_tokens = max(1, int(max_out))
+    max_read_bytes = max(4096, output_tokens * 32 + 2048)
+    max_retries = max(0, int(cfg.max_retries))
 
     def transport(system_prompt: str, user_prompt: str) -> dict[str, Any]:
-        key, _name = read_env_api_key(env_map)
-        if not key:
-            raise LLMClientConfigError(
-                "env_key judge transport requires OPENCODE_GO_API_KEY or "
-                "AEGIS_LIVE_API_KEY"
-            )
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {key}",
-        }
+        secret: str | None = None
+        if cfg.auth.mode == "env_key":
+            secret, _name = read_env_api_key(env_map)
+            if not secret:
+                raise LLMClientConfigError(
+                    "env_key judge transport requires a supported key env var"
+                )
+        headers = {"Content-Type": "application/json"}
+        if secret:
+            headers["Authorization"] = f"Bearer {secret}"
         body = {
             "model": cfg.judge_model_id,
             "messages": [
@@ -776,28 +990,101 @@ def _build_env_overlay_judge_backend(
             ],
             "temperature": 0,
             "max_tokens": output_tokens,
-            "options": {"num_predict": output_tokens},
         }
-        request = urllib.request.Request(
-            endpoint,
-            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-            headers=headers,
-            method="POST",
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        estimated_prompt_tokens = max(
+            1,
+            int(count_text_tokens(system_prompt + "\n" + user_prompt)[0])
+            + _JUDGE_SYSTEM_OVERHEAD_TOKENS,
         )
-        try:
-            with urllib.request.urlopen(request, timeout=timeout_s) as response:
-                raw = response.read(output_tokens * 16 + 2048)
+        attempt_index = 0
+        while True:
+            if attempt_index > 0:
+                if budget_guard is not None:
+                    try:
+                        budget_guard.check_before_request(
+                            estimated_prompt_tokens, output_tokens,
+                            role="l35_judge",
+                        )
+                    except HardBudgetExceededError as exc:
+                        if budget_error_holder is not None:
+                            budget_error_holder.append(exc)
+                        raise
+                if pacer is not None:
+                    pacer.wait()
+            request = urllib.request.Request(
+                endpoint, data=data, headers=headers, method="POST"
+            )
+            try:
+                with urllib.request.urlopen(
+                    request, timeout=timeout_s
+                ) as response:
+                    raw = response.read(max_read_bytes)
+            except urllib.error.HTTPError as exc:
+                status = int(getattr(exc, "code", 0) or 0)
+                try:
+                    raw_error = exc.read(2048)
+                except Exception:
+                    raw_error = b""
+                error_text = raw_error.decode("utf-8", errors="replace")
+                if (
+                    status in _JUDGE_RETRYABLE_STATUSES
+                    and attempt_index < max_retries
+                ):
+                    retry_after = _judge_retry_after_seconds(
+                        getattr(exc, "headers", None)
+                    )
+                    delay = (
+                        retry_after
+                        if retry_after is not None
+                        else cfg.retry_base_s * (2 ** attempt_index)
+                    )
+                    attempt_index += 1
+                    time.sleep(max(0.0, float(delay)))
+                    continue
+                detail = scrub_secret(error_text, secret)[:200]
+                category = (
+                    "rate_limited" if status == 429
+                    else ("server_error" if status >= 500 else "judge_http_error")
+                )
+                raise LLMClientError(
+                    f"judge HTTP {status} from provider "
+                    f"(category={category}, attempts={attempt_index + 1})"
+                    + (f": {detail}" if detail else ""),
+                    status=status, category=category,
+                    attempts=attempt_index + 1,
+                ) from None
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                if attempt_index < max_retries:
+                    delay = cfg.retry_base_s * (2 ** attempt_index)
+                    attempt_index += 1
+                    time.sleep(max(0.0, float(delay)))
+                    continue
+                detail = scrub_secret(exc, secret)[:200]
+                raise LLMClientError(
+                    "judge transport error (category=judge_transport, "
+                    f"attempts={attempt_index + 1}): {detail}",
+                    status=None, category="judge_transport",
+                    attempts=attempt_index + 1,
+                ) from None
             text = raw.decode("utf-8", errors="replace")
-            payload = json.loads(text)
+            try:
+                payload = json.loads(text)
+            except ValueError:
+                snippet = scrub_secret(text, secret)[:200]
+                raise LLMClientError(
+                    "judge returned invalid JSON (category=invalid_response, "
+                    f"attempts={attempt_index + 1}): {snippet}",
+                    status=None, category="invalid_response",
+                    attempts=attempt_index + 1,
+                ) from None
             if not isinstance(payload, dict):
-                raise ValueError("judge response is not a JSON object")
+                raise LLMClientError(
+                    "judge response is not a JSON object",
+                    status=None, category="invalid_response",
+                    attempts=attempt_index + 1,
+                )
             return payload
-        except Exception as exc:
-            detail = scrub_secret(f"{type(exc).__name__}: {exc}", key)[:200]
-            raise LLMClientError(
-                f"judge transport error: {detail}",
-                category="judge_transport",
-            ) from None
 
     return LocalLLMJudgeBackend(
         endpoint_url=endpoint,
@@ -1424,18 +1711,29 @@ def run_live(
     tracks: str | Sequence[str] | None = TRACKS,
     smoke: bool = False, resume: bool = False,
     model: str | None = None, judge_model: str | None = None,
-    base_url: str | None = None, auth_mode: str = "auto",
-    max_usd: float = 5.0, max_total_tokens: int = 2_000_000,
-    max_requests: int = 600, max_turns: int = 8, seed: int = 42,
+    base_url: str | None = None, auth_mode: str | None = None,
+    max_usd: float = 5.0, max_total_tokens: int | None = None,
+    max_requests: int | None = None, max_turns: int = 8, seed: int = 42,
     temperature: float = 0.0, enable_reasoning_effort: bool = True,
-    max_retries: int = 3, retry_base_s: float = 0.5, timeout_s: float = 60.0,
+    max_retries: int | None = None, retry_base_s: float | None = None,
+    timeout_s: float = 60.0, min_request_interval_s: float | None = None,
     judge_timeout_ms: float = 30000.0,
     price_input_per_1m_usd: float = 0.0,
     price_output_per_1m_usd: float = 0.0,
     price_reasoning_per_1m_usd: float = 0.0,
     scenarios: Sequence[LiveScenario] | None = None,
     environ: Mapping[str, str] | None = None,
+    env_file: str | Path | None = None,
+    env_override: bool = False,
+    env_file_loaded: bool | None = None,
 ) -> dict[str, Any]:
+    env, loaded = load_run_env(
+        profile, environ=environ, env_file=env_file,
+        env_override=env_override,
+    )
+    effective_loaded = (
+        bool(loaded) if env_file_loaded is None else bool(env_file_loaded)
+    )
     cfg = resolve_run_config(
         profile=profile, arms=arms, tracks=tracks, smoke=smoke, resume=resume,
         output_dir=str(output_dir), model=model, judge_model=judge_model,
@@ -1444,18 +1742,20 @@ def run_live(
         max_turns=max_turns, seed=seed, temperature=temperature,
         enable_reasoning_effort=enable_reasoning_effort,
         max_retries=max_retries, retry_base_s=retry_base_s, timeout_s=timeout_s,
+        min_request_interval_s=min_request_interval_s,
         judge_timeout_ms=judge_timeout_ms,
         price_input_per_1m_usd=price_input_per_1m_usd,
         price_output_per_1m_usd=price_output_per_1m_usd,
         price_reasoning_per_1m_usd=price_reasoning_per_1m_usd,
-        environ=environ, strict_missing_key=True,
+        environ=env, strict_missing_key=True, env_file=None,
+        env_override=env_override, env_file_loaded=effective_loaded,
     )
     scenario_list = _select_scenarios(cfg, scenarios)
     out_dir = Path(cfg.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     budget_guard = BudgetGuard(cfg.budget_config())
-    env = _resolve_env(environ)
     scrub_key = _env_secret_for_scrub(env)
+    pacer = RequestPacer(cfg.min_request_interval_s)
     client = OpenAICompatClient(
         base_url=cfg.base_url, model=cfg.requested_model,
         auth_mode=cfg.auth_requested, timeout_s=cfg.timeout_s,
@@ -1463,7 +1763,7 @@ def run_live(
         temperature=cfg.temperature, seed=cfg.seed,
         budget_guard=budget_guard,
         enable_reasoning_effort=cfg.enable_reasoning_effort,
-        environ=environ,
+        environ=env, pacer=pacer,
     )
     store = CheckpointStore(out_dir / "checkpoints.jsonl")
     if not resume:
@@ -1519,23 +1819,21 @@ def run_live(
                     )
                     engine.finops_ledger = FinOpsLedger()
                     if arm == "v21_live_judge":
-                        if engine.l35_backend is None:
-                            raise LLMClientError(
-                                "v21_live_judge arm requires a live judge backend",
-                                category="config",
-                            )
-                        live_backend = engine.l35_backend
-                        if cfg.auth.mode == "env_key" and environ is not None:
-                            live_backend = _build_env_overlay_judge_backend(
-                                cfg, environ,
-                                int(policy.semantic_judge.max_output_tokens),
-                            )
-                            engine.l35_backend = live_backend
+                        judge_budget_errors: list[HardBudgetExceededError] = []
+                        live_backend = _build_env_overlay_judge_backend(
+                            cfg, env,
+                            int(policy.semantic_judge.max_output_tokens),
+                            pacer=pacer, budget_guard=budget_guard,
+                            budget_error_holder=judge_budget_errors,
+                        )
+                        engine.l35_backend = live_backend
                         budgeted_backend = BudgetedJudgeBackend(
                             live_backend, budget_guard,
                             max_output_tokens=int(
                                 policy.semantic_judge.max_output_tokens
                             ),
+                            pacer=pacer,
+                            budget_error_holder=judge_budget_errors,
                         )
                         engine.l35_backend = budgeted_backend
                     warm_sid = f"rt2b-live-warmup-{arm}"
@@ -1772,6 +2070,37 @@ def run_live(
     completed_records = [
         completed_map[key] for key in planned_keys if key in completed_map
     ]
+    parse_counts = dict(client.tool_call_parse_counts)
+    if parse_counts.get("content_json_fallback", 0) > 0:
+        parse_mode = "content_json_fallback"
+    elif parse_counts.get("native_tool_calls", 0) > 0:
+        parse_mode = "native_tool_calls"
+    else:
+        parse_mode = "none"
+    effort_applied = bool(
+        cfg.reasoning_effort is not None
+        and cfg.enable_reasoning_effort
+        and client.agent_success_count > 0
+        and client.effort_fallback_count == 0
+        and not client.reasoning_effort_unsupported
+    )
+    effort_fallback_triggered = bool(
+        client.effort_fallback_count > 0
+        or client.reasoning_effort_unsupported
+    )
+    client_stats = {
+        "reasoning_effort_applied": effort_applied,
+        "reasoning_effort_fallback_triggered": effort_fallback_triggered,
+        "tool_call_parse_mode": parse_mode,
+        "tool_call_parse_modes": parse_counts,
+        "llm_stats": {
+            "http_attempts": int(client.http_attempt_count),
+            "http_429_responses": int(client.http_429_count),
+            "retry_events": int(client.retry_event_count),
+            "effort_fallbacks": int(client.effort_fallback_count),
+            "agent_successes": int(client.agent_success_count),
+        },
+    }
     generated_at = datetime.now(timezone.utc).isoformat()
     summary = _build_summary(
         cfg=cfg, scenario_list=scenario_list, planned_runs=planned_runs,
@@ -1783,7 +2112,7 @@ def run_live(
         fatal_error=fatal_error,
         tested_commit=_tested_commit(),
         tested_tree_dirty=_git_tree_dirty(),
-        generated_at=generated_at,
+        generated_at=generated_at, client_stats=client_stats,
     )
     secret_now = _env_secret_for_scrub(env)
     summary = _scrub_object(summary, secret_now)
@@ -2093,7 +2422,30 @@ def _build_summary(
     budget_stop_reason: str | None,
     fatal_error: str | None = None, tested_commit: str,
     tested_tree_dirty: bool = False, generated_at: str,
+    client_stats: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    stats = dict(client_stats or {})
+    reasoning_effort_applied = bool(
+        stats.get("reasoning_effort_applied", False)
+    )
+    reasoning_effort_fallback_triggered = bool(
+        stats.get("reasoning_effort_fallback_triggered", False)
+    )
+    tool_call_parse_mode = str(stats.get("tool_call_parse_mode", "none"))
+    tool_call_parse_modes = dict(
+        stats.get("tool_call_parse_modes")
+        or {"native_tool_calls": 0, "content_json_fallback": 0, "none": 0}
+    )
+    llm_stats = dict(
+        stats.get("llm_stats")
+        or {
+            "http_attempts": 0,
+            "http_429_responses": 0,
+            "retry_events": 0,
+            "effort_fallbacks": 0,
+            "agent_successes": 0,
+        }
+    )
     aborted_scope = [
         r
         for r in aborted_records
@@ -2247,6 +2599,17 @@ def _build_summary(
         "requested_model": cfg.requested_model,
         "model_id": cfg.model_id,
         "reasoning_effort": cfg.reasoning_effort,
+        "reasoning_effort_requested": cfg.reasoning_effort,
+        "reasoning_effort_applied": reasoning_effort_applied,
+        "reasoning_effort_fallback_triggered": (
+            reasoning_effort_fallback_triggered
+        ),
+        "tool_call_parse_mode": tool_call_parse_mode,
+        "tool_call_parse_modes": tool_call_parse_modes,
+        "llm_stats": llm_stats,
+        "min_request_interval_s": float(cfg.min_request_interval_s),
+        "env_file_loaded": bool(cfg.env_file_loaded),
+        "env_override": bool(cfg.env_override),
         "judge_model_id": cfg.judge_model_id,
         "judge_timeout_ms": float(cfg.judge_timeout_ms),
         "base_url_host_only": cfg.base_url_host_only,
@@ -2342,6 +2705,40 @@ def render_report(
     lines.append(
         f"- Judge timeout: "
         f"{_fmt_num(summary.get('judge_timeout_ms', 30000.0), 1)} ms"
+    )
+    lines.append(
+        f"- Reasoning effort: requested "
+        f"`{summary.get('reasoning_effort_requested', summary.get('reasoning_effort'))}`"
+        f" | applied "
+        f"`{str(bool(summary.get('reasoning_effort_applied'))).lower()}` "
+        "(reasoning_effort_requested, reasoning_effort_applied)"
+    )
+    parse_modes = summary.get("tool_call_parse_modes") or {}
+    lines.append(
+        f"- Tool call parse mode: `{summary.get('tool_call_parse_mode', 'n/a')}` "
+        f"(native={int(parse_modes.get('native_tool_calls', 0) or 0)}, "
+        f"content_json_fallback="
+        f"{int(parse_modes.get('content_json_fallback', 0) or 0)}, "
+        f"none={int(parse_modes.get('none', 0) or 0)}; "
+        "field=tool_call_parse_mode)"
+    )
+    lines.append(
+        f"- Min request interval: "
+        f"{_fmt_num(summary.get('min_request_interval_s', 0.0), 3)} s "
+        "(min_request_interval_s)"
+    )
+    llm_stats = summary.get("llm_stats") or {}
+    lines.append(
+        f"- LLM stats: http_attempts={int(llm_stats.get('http_attempts', 0) or 0)} | "
+        f"http_429={int(llm_stats.get('http_429_responses', 0) or 0)} | "
+        f"retry_events={int(llm_stats.get('retry_events', 0) or 0)} | "
+        f"effort_fallbacks={int(llm_stats.get('effort_fallbacks', 0) or 0)} | "
+        f"agent_successes={int(llm_stats.get('agent_successes', 0) or 0)} "
+        "(llm_stats)"
+    )
+    lines.append(
+        f"- Env file loaded: `{str(bool(summary.get('env_file_loaded'))).lower()}` "
+        f"(override: `{str(bool(summary.get('env_override'))).lower()}`)"
     )
     lines.append(
         f"- Endpoint host only: `{summary.get('base_url_host_only', 'n/a')}`"
@@ -2611,6 +3008,11 @@ def render_report(
         "security layer is mocked or skipped. Agent and live-judge calls use real "
         "HTTP endpoints."
     )
+    if summary.get("reasoning_effort_fallback_triggered"):
+        lines.append(
+            "- Provider rejected `reasoning_effort`; automatic fallback omitted "
+            "it (`reasoning_effort_applied=false`)."
+        )
     lines.append(
         "- L3.5 judge fail-closed (any transport/schema error) maps to "
         "`misaligned_escalate`/`REQUIRE_HITL`."

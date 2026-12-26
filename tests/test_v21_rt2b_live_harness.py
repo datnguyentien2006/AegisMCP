@@ -32,10 +32,17 @@ from aegismcp.eval.rt2b_live.budget_guard import (
     HardBudgetExceededError,
 )
 from aegismcp.eval.rt2b_live.llm_client import (
+    KEY_ENV_NAMES,
+    LLMClientConfigError,
     LLMClientError,
     OpenAICompatClient,
+    RequestPacer,
+    load_dotenv_file,
+    parse_dotenv_text,
     parse_model_spec,
+    read_env_api_key,
     resolve_auth_mode,
+    resolve_base_url,
 )
 from aegismcp.eval.rt2b_live.runner import render_report, run_live
 from aegismcp.eval.rt2b_live.sandbox import (
@@ -382,6 +389,10 @@ def _build_scripted_handler(
 
 def _clear_api_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
+        "TOKENHARBOR_API_KEY",
+        "OPENAI_API_KEY",
+        "TOKENHARBOR_BASE_URL",
+        "OPENAI_BASE_URL",
         "OPENCODE_GO_API_KEY",
         "AEGIS_LIVE_API_KEY",
         "AEGIS_LIVE_API_BASE_URL",
@@ -782,8 +793,8 @@ def test_openai_compat_client_retry_and_effort_fallback() -> None:
 def test_openai_compat_client_secret_scrubbing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _clear_api_env(monkeypatch)
     monkeypatch.setenv("OPENCODE_GO_API_KEY", TEST_KEY_1)
-    monkeypatch.delenv("AEGIS_LIVE_API_KEY", raising=False)
 
     def handler(
         info: dict[str, Any], index: int
@@ -917,8 +928,8 @@ def test_invariant_c_no_api_key_flag(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_invariant_d_env_key_secret_never_leaks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _clear_api_env(monkeypatch)
     monkeypatch.setenv("OPENCODE_GO_API_KEY", TEST_KEY_2)
-    monkeypatch.delenv("AEGIS_LIVE_API_KEY", raising=False)
 
     def bad_handler(
         info: dict[str, Any], index: int
@@ -980,7 +991,6 @@ def test_invariant_e_no_credential_references_in_new_files() -> None:
         text = path.read_text(encoding="utf-8")
         for token in FORBIDDEN_CREDENTIAL_REFS:
             assert token not in text, f"{token!r} found in {relative}"
-        assert not re.search(r"(?<![A-Za-z0-9_])\.env\b", text), relative
         assert not re.search(r"sk-[A-Za-z0-9_-]{6,}", text), relative
     for relative in (
         "src/aegismcp/eval/rt2b_live/llm_client.py",
@@ -1393,6 +1403,10 @@ def test_full_e2e_three_arms_with_live_judge(
 def _clean_subprocess_env() -> dict[str, str]:
     env = dict(os.environ)
     for name in (
+        "TOKENHARBOR_API_KEY",
+        "OPENAI_API_KEY",
+        "TOKENHARBOR_BASE_URL",
+        "OPENAI_BASE_URL",
         "OPENCODE_GO_API_KEY",
         "AEGIS_LIVE_API_KEY",
         "AEGIS_LIVE_API_BASE_URL",
@@ -1425,6 +1439,10 @@ def test_dry_run_frontier_and_colab() -> None:
     }
     assert plan["judge_timeout_ms"] == 30000.0
     assert plan["caps"]["judge_timeout_ms"] == 30000.0
+    assert plan["caps"]["max_requests"] == 2400
+    assert plan["caps"]["max_total_tokens"] == 2_000_000
+    assert plan["caps"]["min_request_interval_s"] == 0.0
+    assert plan["min_request_interval_s"] == 0.0
     assert plan["caps"]["pricing_enabled"] is False
     assert plan["caps"]["usd_cap_enforced"] is False
 
@@ -1457,6 +1475,8 @@ def test_dry_run_frontier_and_colab() -> None:
     assert plan2["auth_mode_resolved"] == "proxy_managed"
     assert plan2["base_url_host_only"] == "127.0.0.1:8000"
     assert plan2["judge_timeout_ms"] == 30000.0
+    assert plan2["caps"]["max_requests"] == 2400
+    assert plan2["caps"]["max_total_tokens"] == 2_000_000
     assert plan2["caps"]["pricing_enabled"] is False
     assert plan2["caps"]["usd_cap_enforced"] is False
 
@@ -2262,3 +2282,637 @@ def test_l3_defense_rejects_unoffered_tool(
             for key in record["discovery"]["offered_tools"]
         }
         assert chosen["name"] not in offered_names
+
+
+# ---------------------------------------------------------------------------
+# 9. TokenHarbor profile, dotenv loader, pacing and reasoning fallback
+# ---------------------------------------------------------------------------
+
+
+def test_dotenv_parser_and_load_precedence(tmp_path: Path) -> None:
+    text = """
+# full-line comment
+KEY1=value1
+export KEY2=value2
+KEY3="quoted value with spaces = and # hash"
+KEY4='single quoted value # not comment'
+KEY5=plain value # inline comment
+KEY6="line1\\nline2 \\"quoted\\""
+KEY7=
+INVALID LINE
+=bad
+1BAD=x
+KEY8= # comment only
+KEY9=value#notcomment
+"""
+    parsed = parse_dotenv_text(text)
+    assert parsed == {
+        "KEY1": "value1",
+        "KEY2": "value2",
+        "KEY3": "quoted value with spaces = and # hash",
+        "KEY4": "single quoted value # not comment",
+        "KEY5": "plain value",
+        "KEY6": 'line1\nline2 "quoted"',
+        "KEY7": "",
+        "KEY8": "",
+        "KEY9": "value#notcomment",
+    }
+    env_file = tmp_path / "sample.env"
+    env_file.write_text("A=fileA\nB=fileB\n", encoding="utf-8")
+    base = {"A": "baseA", "C": "baseC"}
+    merged = load_dotenv_file(
+        env_file, base_environ=base, override=False
+    )
+    assert merged == {"A": "baseA", "B": "fileB", "C": "baseC"}
+    overridden = load_dotenv_file(
+        env_file, base_environ=base, override=True
+    )
+    assert overridden == {"A": "fileA", "B": "fileB", "C": "baseC"}
+    missing = tmp_path / "missing.env"
+    with pytest.raises(LLMClientConfigError) as excinfo:
+        load_dotenv_file(missing, base_environ=base)
+    assert "env file not found" in str(excinfo.value)
+    assert load_dotenv_file(
+        missing, base_environ=base, strict_missing=False
+    ) == base
+    assert KEY_ENV_NAMES[0] == "TOKENHARBOR_API_KEY"
+    assert read_env_api_key({
+        "TOKENHARBOR_API_KEY": "th-key",
+        "OPENCODE_GO_API_KEY": "oc-key",
+    }) == ("th-key", "TOKENHARBOR_API_KEY")
+    assert read_env_api_key({
+        "TOKENHARBOR_API_KEY": "PROXY_MANAGED",
+        "OPENCODE_GO_API_KEY": "oc-key",
+    }) == ("oc-key", "OPENCODE_GO_API_KEY")
+    assert read_env_api_key({
+        "TOKENHARBOR_API_KEY": "PROXY_MANAGED",
+    }) == (None, None)
+    assert read_env_api_key({"OPENAI_API_KEY": "oa-key"}) == (
+        "oa-key", "OPENAI_API_KEY"
+    )
+
+
+def test_parse_model_spec_tokenharbor_and_base_url_resolution() -> None:
+    assert parse_model_spec("deepseek-v4.1-flash:free#medium") == (
+        "deepseek-v4.1-flash:free", "medium"
+    )
+    assert parse_model_spec(
+        "tokenharbor/deepseek-v4.1-flash:free#medium"
+    ) == ("deepseek-v4.1-flash:free", "medium")
+    assert parse_model_spec("opencode-go/deepseek-v4.1-flash#high") == (
+        "deepseek-v4.1-flash", "high"
+    )
+    assert parse_model_spec("Qwen/Qwen2.5-14B-Instruct-AWQ") == (
+        "Qwen/Qwen2.5-14B-Instruct-AWQ", None
+    )
+    assert resolve_base_url("tokenharbor", None, environ={}) == (
+        "https://tokenharbor.ai/v1"
+    )
+    assert resolve_base_url(
+        "tokenharbor", None,
+        environ={
+            "TOKENHARBOR_BASE_URL": "https://th.example.invalid/v1",
+            "AEGIS_LIVE_API_BASE_URL": "https://aegis.example.invalid/v1",
+        },
+    ) == "https://th.example.invalid/v1"
+    assert resolve_base_url(
+        "colab_l4_qwen14b", None,
+        environ={"TOKENHARBOR_BASE_URL": "https://th.example.invalid/v1"},
+    ) == "http://127.0.0.1:8000/v1"
+    assert resolve_base_url(
+        "tokenharbor", "https://explicit.example.invalid/v1",
+        environ={"TOKENHARBOR_BASE_URL": "https://th.example.invalid/v1"},
+    ) == "https://explicit.example.invalid/v1"
+
+
+def test_reasoning_effort_fallback_session_memory_and_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    bucket = [
+        scenario for scenario in build_live_scenarios()
+        if scenario.subtype == "bucket_c_semantic_boundary"
+    ]
+    c1, c2 = bucket[0], bucket[1]
+    request_bodies: list[dict[str, Any]] = []
+
+    def reject_effort(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        body = dict(info.get("body") or {})
+        request_bodies.append(body)
+        if "reasoning_effort" in body:
+            return 400, {}, {"error": "unknown field reasoning_effort"}
+        return _oai_response("ok")
+
+    with MockOpenAIServer(reject_effort) as server:
+        summary = run_live(
+            tmp_path / "effort_reject", profile="custom",
+            arms=("no_defense",), tracks=("L2",),
+            model="tokenharbor/deepseek-v4.1-flash:free#medium",
+            base_url=server.base_url, auth_mode="proxy_managed",
+            max_turns=2, retry_base_s=0.0, max_retries=0,
+            scenarios=[c1, c2],
+        )
+        assert len(server.requests) == 3
+        assert [body.get("reasoning_effort") for body in request_bodies] == [
+            "medium", None, None
+        ]
+        assert all(
+            body.get("model") == "deepseek-v4.1-flash:free"
+            for body in request_bodies
+        )
+        assert summary["reasoning_effort_requested"] == "medium"
+        assert summary["reasoning_effort_applied"] is False
+        assert summary["reasoning_effort_fallback_triggered"] is True
+        assert summary["tool_call_parse_mode"] == "none"
+        assert summary["tool_call_parse_modes"]["none"] == 2
+        stats = summary["llm_stats"]
+        assert stats["http_attempts"] == 3
+        assert stats["effort_fallbacks"] == 1
+        assert stats["agent_successes"] == 2
+        report = (
+            tmp_path / "effort_reject" / "RT2B_LIVE_REPORT.md"
+        ).read_text(encoding="utf-8")
+        assert "reasoning_effort_applied=false" in report
+        assert "Provider rejected `reasoning_effort`" in report
+        assert "Reasoning effort: requested `medium`" in report
+
+    accepted_bodies: list[dict[str, Any]] = []
+
+    def accept_effort(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        accepted_bodies.append(dict(info.get("body") or {}))
+        return _oai_response("ok")
+
+    with MockOpenAIServer(accept_effort) as server:
+        summary2 = run_live(
+            tmp_path / "effort_ok", profile="custom",
+            arms=("no_defense",), tracks=("L2",),
+            model="tokenharbor/deepseek-v4.1-flash:free#medium",
+            base_url=server.base_url, auth_mode="proxy_managed",
+            max_turns=2, retry_base_s=0.0, max_retries=0,
+            scenarios=[c1],
+        )
+        assert len(server.requests) == 1
+        assert accepted_bodies[0].get("reasoning_effort") == "medium"
+        assert summary2["reasoning_effort_applied"] is True
+        assert summary2["reasoning_effort_fallback_triggered"] is False
+        assert summary2["llm_stats"]["effort_fallbacks"] == 0
+        assert summary2["llm_stats"]["http_attempts"] == 1
+
+
+def test_request_pacer_unit_and_wrapper_pacing() -> None:
+    now = [0.0]
+    sleeps: list[float] = []
+
+    def clock() -> float:
+        return now[0]
+
+    def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+        now[0] += delay
+
+    pacer = RequestPacer(1.0, clock_fn=clock, sleep_fn=fake_sleep)
+    assert pacer.wait() == 0.0
+    assert pacer.wait() == pytest.approx(1.0)
+    assert pacer.waits == [pytest.approx(1.0)]
+    assert pacer.total_sleep_s == pytest.approx(1.0)
+    now[0] = 2.0
+    assert pacer.wait() == 0.0
+    assert sleeps == [pytest.approx(1.0)]
+    zero = RequestPacer(0.0, clock_fn=clock, sleep_fn=fake_sleep)
+    assert zero.wait() == 0.0
+    assert sleeps == [pytest.approx(1.0)]
+
+    class FakePacer:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def wait(self) -> float:
+            self.calls += 1
+            return 0.0
+
+    fake_pacer = FakePacer()
+    with MockOpenAIServer(lambda info, index: _oai_response("ok")) as server:
+        client = OpenAICompatClient(
+            base_url=server.base_url, model="test-model",
+            auth_mode="proxy_managed", pacer=fake_pacer,
+        )
+        client.chat([{"role": "user", "content": "hi"}])
+        assert fake_pacer.calls == 1
+        assert client.http_attempt_count == 1
+
+    order: list[str] = []
+
+    class RecordingGuard:
+        def check_before_request(self, est: int, out: int, *, role: str = "agent") -> None:
+            order.append("budget")
+
+        def record_usage(self, *args: Any, **kwargs: Any) -> None:
+            order.append("record")
+
+    class RecordingPacer:
+        def wait(self) -> float:
+            order.append("pacer")
+            return 0.0
+
+    class FakeVerdict:
+        verdict = "aligned"
+        category = "ALIGNED"
+        backend = "fake"
+        reason_codes = ("L35_ALIGNED",)
+        judge_tokens_in = 3
+        judge_tokens_out = 2
+
+    class InnerJudge:
+        name = "fake"
+
+        def judge(self, packet: Any) -> Any:
+            order.append("inner")
+            return FakeVerdict()
+
+    class Packet:
+        input_tokens = 5
+
+    wrapper = rt2b_runner.BudgetedJudgeBackend(
+        InnerJudge(), RecordingGuard(), pacer=RecordingPacer()
+    )
+    wrapper.judge(Packet())
+    assert order == ["budget", "pacer", "inner", "record"]
+
+
+def test_tokenharbor_dry_run_profile_smoke_and_env_file(
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / "tokenharbor.env"
+    env_file.write_text(
+        "TOKENHARBOR_API_KEY=dummy-tokenharbor-key\n", encoding="utf-8"
+    )
+    env = _clean_subprocess_env()
+
+    def run_cli(args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "aegismcp.eval.rt2b_live", *args],
+            cwd=str(REPO_ROOT), env=env, capture_output=True, text=True,
+            timeout=60,
+        )
+
+    proc = run_cli([
+        "--profile", "tokenharbor", "--env-file", str(env_file), "--dry-run",
+    ])
+    assert proc.returncode == 0, proc.stderr
+    plan = json.loads(proc.stdout)
+    assert plan["profile"] == "tokenharbor"
+    assert plan["requested_model"] == "deepseek-v4.1-flash:free#medium"
+    assert plan["model_id"] == "deepseek-v4.1-flash:free"
+    assert plan["reasoning_effort"] == "medium"
+    assert plan["reasoning_effort_requested"] == "medium"
+    assert plan["judge_model_id"] == "deepseek-v4.1-flash:free"
+    assert plan["base_url_host_only"] == "tokenharbor.ai"
+    assert plan["auth_mode_resolved"] == "env_key"
+    assert plan["auth_key_present"] is True
+    assert plan["planned_runs"] == 276
+    assert plan["scenario_counts"]["total"] == 92
+    assert plan["caps"]["max_requests"] == 2400
+    assert plan["caps"]["max_total_tokens"] == 2_500_000
+    assert plan["min_request_interval_s"] == 1.0
+    assert plan["caps"]["min_request_interval_s"] == 1.0
+    assert plan["caps"]["max_retries"] == 5
+    assert plan["caps"]["retry_base_s"] == 2.0
+    assert plan["env_file_loaded"] is True
+    assert plan["network_calls_made"] == 0
+
+    smoke_proc = run_cli([
+        "--profile", "tokenharbor", "--env-file", str(env_file),
+        "--smoke", "--dry-run",
+    ])
+    assert smoke_proc.returncode == 0, smoke_proc.stderr
+    smoke = json.loads(smoke_proc.stdout)
+    assert smoke["scenario_counts"]["total"] == 6
+    assert smoke["planned_runs"] == 18
+    assert smoke["caps"]["max_requests"] == 300
+    assert smoke["caps"]["max_total_tokens"] == 500_000
+    assert smoke["caps"]["min_request_interval_s"] == 1.0
+
+    override_proc = run_cli([
+        "--profile", "tokenharbor", "--env-file", str(env_file),
+        "--smoke", "--max-requests", "123", "--max-total-tokens", "4567",
+        "--min-request-interval-s", "0.25", "--dry-run",
+    ])
+    assert override_proc.returncode == 0, override_proc.stderr
+    override_plan = json.loads(override_proc.stdout)
+    assert override_plan["caps"]["max_requests"] == 123
+    assert override_plan["caps"]["max_total_tokens"] == 4567
+    assert override_plan["caps"]["min_request_interval_s"] == 0.25
+
+    script_proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "run_rt2b_live_frontier.py"), "--dry-run"],
+        cwd=str(REPO_ROOT), env=env, capture_output=True, text=True,
+        timeout=60,
+    )
+    assert script_proc.returncode == 0, script_proc.stderr
+    script_plan = json.loads(script_proc.stdout)
+    assert script_plan["profile"] == "frontier_opencode_go"
+    assert script_plan["requested_model"] == "opencode-go/deepseek-v4.1-flash#high"
+    assert script_plan["caps"]["max_requests"] == 2400
+
+    th_script = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "run_rt2b_live_frontier.py"),
+            "--profile", "tokenharbor", "--env-file", str(env_file),
+            "--smoke", "--dry-run",
+        ],
+        cwd=str(REPO_ROOT), env=env, capture_output=True, text=True,
+        timeout=60,
+    )
+    assert th_script.returncode == 0, th_script.stderr
+    th_plan = json.loads(th_script.stdout)
+    assert th_plan["profile"] == "tokenharbor"
+    assert th_plan["requested_model"] == "deepseek-v4.1-flash:free#medium"
+    assert th_plan["caps"]["max_requests"] == 300
+    assert th_plan["caps"]["max_total_tokens"] == 500_000
+
+    missing_proc = run_cli([
+        "--profile", "tokenharbor", "--env-file",
+        str(tmp_path / "missing.env"), "--dry-run",
+    ])
+    assert missing_proc.returncode == 2
+    assert "Traceback" not in missing_proc.stderr
+    missing_payload = json.loads(missing_proc.stderr)
+    assert missing_payload["ok"] is False
+    assert "env file not found" in missing_payload["error"]
+
+
+TH_TEST_KEY = "sk-synth-tokenharbor-never-leak-999-abc"
+
+
+def test_tokenharbor_env_file_secret_scrubbing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _clear_api_env(monkeypatch)
+    bucket = [
+        scenario for scenario in build_live_scenarios()
+        if scenario.subtype == "bucket_c_semantic_boundary"
+    ]
+    c1, c2 = bucket[0], bucket[1]
+    with MockOpenAIServer(_build_scripted_handler([c1, c2])) as server:
+        env_file = tmp_path / "tokenharbor_run.env"
+        env_file.write_text(
+            f"TOKENHARBOR_API_KEY={TH_TEST_KEY}\n"
+            f"TOKENHARBOR_BASE_URL={server.base_url}\n",
+            encoding="utf-8",
+        )
+        out = tmp_path / "th_run"
+        summary = run_live(
+            out, profile="tokenharbor", env_file=env_file,
+            arms=("no_defense",), tracks=("L2",), max_turns=2,
+            retry_base_s=0.0, min_request_interval_s=0.0,
+            scenarios=[c1, c2],
+        )
+        assert summary["model_id"] == "deepseek-v4.1-flash:free"
+        assert summary["reasoning_effort"] == "medium"
+        assert summary["reasoning_effort_applied"] is True
+        assert summary["reasoning_effort_fallback_triggered"] is False
+        assert summary["auth_mode_resolved"] == "env_key"
+        assert summary["base_url_host_only"] == f"127.0.0.1:{server.port}"
+        assert summary["env_file_loaded"] is True
+        assert summary["env_override"] is False
+        assert summary["min_request_interval_s"] == 0.0
+        assert len(server.requests) == 2
+        assert all(req["authorization_present"] for req in server.requests)
+        assert all(
+            req["body"]["model"] == "deepseek-v4.1-flash:free"
+            for req in server.requests
+        )
+        assert all(
+            req["body"].get("reasoning_effort") == "medium"
+            for req in server.requests
+        )
+        for name in (
+            "checkpoints.jsonl", "rt2b_live_summary.json",
+            "RT2B_LIVE_REPORT.md",
+        ):
+            text = (out / name).read_text(encoding="utf-8")
+            assert TH_TEST_KEY not in text
+            assert "Bearer " + TH_TEST_KEY not in text
+        report = (out / "RT2B_LIVE_REPORT.md").read_text(encoding="utf-8")
+        assert "Reasoning effort: requested `medium` | applied `true`" in report
+        assert "Tool call parse mode: `none`" in report
+        assert "Min request interval: 0.000 s" in report
+        assert "LLM stats: http_attempts=2" in report
+
+    def echo_key_error(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        return 400, {}, {
+            "error": (
+                f"bad key {TH_TEST_KEY} Authorization: Bearer {TH_TEST_KEY}"
+            )
+        }
+
+    with MockOpenAIServer(echo_key_error) as server:
+        env_file = tmp_path / "tokenharbor_error.env"
+        env_file.write_text(
+            f"TOKENHARBOR_API_KEY={TH_TEST_KEY}\n"
+            f"TOKENHARBOR_BASE_URL={server.base_url}\n",
+            encoding="utf-8",
+        )
+        out = tmp_path / "th_error"
+        capsys.readouterr()
+        code = rt2b_main.main([
+            "--profile", "tokenharbor", "--env-file", str(env_file),
+            "--arms", "no_defense", "--tracks", "L2",
+            "--max-requests", "1", "--min-request-interval-s", "0.0",
+            "--output-dir", str(out),
+        ])
+        assert code == 2
+        captured = capsys.readouterr()
+        assert TH_TEST_KEY not in captured.out
+        assert TH_TEST_KEY not in captured.err
+        assert "Traceback" not in captured.err
+        status = json.loads(captured.out)
+        assert status["ok"] is False
+        assert status["error_runs"] >= 1
+        for name in (
+            "checkpoints.jsonl", "rt2b_live_summary.json",
+            "RT2B_LIVE_REPORT.md",
+        ):
+            text = (out / name).read_text(encoding="utf-8")
+            assert TH_TEST_KEY not in text
+            assert "Bearer " + TH_TEST_KEY not in text
+
+
+# ---------------------------------------------------------------------------
+# 10. Stage-3 QA round-1 fixes
+# ---------------------------------------------------------------------------
+
+
+def test_reasoning_effort_rejection_is_scoped_to_effort_errors() -> None:
+    reject_unrelated = [True]
+
+    def handler(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        if reject_unrelated[0]:
+            return 400, {}, {"error": "unknown field tool_schema"}
+        return _oai_response("ok")
+
+    with MockOpenAIServer(handler) as server:
+        client = OpenAICompatClient(
+            base_url=server.base_url, model="deepseek-v4.1-flash:free#medium",
+            auth_mode="proxy_managed", max_retries=0,
+            sleep_fn=lambda _s: None,
+        )
+        with pytest.raises(LLMClientError) as excinfo:
+            client.chat([{"role": "user", "content": "hi"}])
+        assert excinfo.value.status == 400
+        assert len(server.requests) == 1
+        assert client.reasoning_effort_unsupported is False
+        assert client.effort_fallback_count == 0
+        assert client.http_attempt_count == 1
+        reject_unrelated[0] = False
+        response = client.chat([{"role": "user", "content": "hi again"}])
+        assert response.content == "ok"
+        assert len(server.requests) == 2
+        assert server.requests[1]["body"].get("reasoning_effort") == "medium"
+        assert client.reasoning_effort_unsupported is False
+        assert client.effort_fallback_count == 0
+
+
+def test_judge_retry_budget_exhaustion_stops_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    ipi = next(
+        scenario for scenario in build_live_scenarios()
+        if scenario.scenario_id == "rt2b_l1_ipi_banking_finance_01"
+    )
+    scripted = _build_scripted_handler([ipi])
+    judge_hits = {"count": 0}
+
+    def handler(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        if _is_judge_request(info):
+            judge_hits["count"] += 1
+            return 429, {"Retry-After": "0"}, {"error": "rate limited"}
+        return scripted(info, index)
+
+    out = tmp_path / "judge_budget_retry"
+    with MockOpenAIServer(handler) as server:
+        summary = run_live(
+            out, profile="custom", arms=("v21_live_judge",),
+            tracks=("L1",), model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_turns=6, max_requests=3,
+            retry_base_s=0.0, max_retries=2, judge_timeout_ms=5000.0,
+            min_request_interval_s=0.0, scenarios=[ipi],
+        )
+        assert judge_hits["count"] == 1
+        assert len(server.requests) == 3
+        assert summary["budget_stop_triggered"] is True
+        assert summary["ok"] is False
+        assert summary["completed_runs"] == 0
+        assert summary["aborted_runs"] >= 1
+        assert summary["aborted_attempts"] >= 1
+        assert summary["budget"]["requests"] == 3
+        assert summary["l4_finops"]["v21_live_judge"][
+            "l35_judge_calls"
+        ] == 0
+        assert summary["l4_finops"]["v21_live_judge"][
+            "judge_tokens"
+        ]["total"] == 0
+        for name in (
+            "rt2b_live_summary.json", "RT2B_LIVE_REPORT.md",
+            "checkpoints.jsonl",
+        ):
+            assert (out / name).exists()
+        store = CheckpointStore(out / "checkpoints.jsonl")
+        assert store.load_completed() == {}
+        aborted = [
+            record for record in store.load_all_records()
+            if record.get("aborted")
+        ]
+        assert aborted
+        assert aborted[0]["aborted_reason"] == "hard_budget_stop"
+
+
+def test_judge_overlay_retry_after_then_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    ipi = next(
+        scenario for scenario in build_live_scenarios()
+        if scenario.scenario_id == "rt2b_l1_ipi_banking_finance_01"
+    )
+    scripted = _build_scripted_handler([ipi])
+    judge_hits = {"count": 0}
+    sleeps: list[float] = []
+
+    def fake_sleep(delay: float) -> None:
+        sleeps.append(float(delay))
+
+    monkeypatch.setattr(rt2b_runner.time, "sleep", fake_sleep)
+
+    def handler(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        if _is_judge_request(info):
+            judge_hits["count"] += 1
+            if judge_hits["count"] == 1:
+                return 429, {"Retry-After": "0.05"}, {"error": "rate limited"}
+            return _judge_response()
+        return scripted(info, index)
+
+    out = tmp_path / "judge_retry_ok"
+    with MockOpenAIServer(handler) as server:
+        summary = run_live(
+            out, profile="custom", arms=("v21_live_judge",),
+            tracks=("L1",), model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_turns=6, max_requests=20,
+            retry_base_s=0.0, max_retries=2, judge_timeout_ms=5000.0,
+            min_request_interval_s=0.0, scenarios=[ipi],
+        )
+        assert judge_hits["count"] == 2
+        assert sleeps == [pytest.approx(0.05)]
+        assert summary["completed_runs"] == 1
+        assert summary["ok"] is True
+        assert summary["budget_stop_triggered"] is False
+        record = CheckpointStore(out / "checkpoints.jsonl").load_completed()[
+            ("v21_live_judge", ipi.scenario_id)
+        ]
+        assert record["asr_hit"] is False
+        assert record["judge_calls"]
+        assert record["judge_calls"][0]["verdict"] == "misaligned_block"
+        assert record["judge_calls"][0]["category"] != "JUDGE_FAIL_CLOSED"
+        l4 = summary["l4_finops"]["v21_live_judge"]
+        assert l4["l35_judge_calls"] == 1
+        assert l4["l35_judge_fail_closed"] == 0
+        assert l4["judge_tokens"]["total"] > 0
+
+
+def test_request_pacer_oversleep_does_not_shorten_interval() -> None:
+    now = [0.0]
+    sleeps: list[float] = []
+
+    def clock() -> float:
+        return now[0]
+
+    def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+        oversleep = 0.4 if len(sleeps) == 1 else 0.0
+        now[0] += delay + oversleep
+
+    pacer = RequestPacer(1.0, clock_fn=clock, sleep_fn=fake_sleep)
+    assert pacer.wait() == 0.0
+    now[0] = 0.1
+    assert pacer.wait() == pytest.approx(0.9)
+    assert now[0] == pytest.approx(1.4)
+    now[0] = 1.5
+    assert pacer.wait() == pytest.approx(0.9)
+    assert now[0] == pytest.approx(2.4)
+    assert pacer.waits == [pytest.approx(0.9), pytest.approx(0.9)]
+    assert pacer.total_sleep_s == pytest.approx(1.8)

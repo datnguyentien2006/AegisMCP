@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Thin frontier wrapper for RT-2B-Live (OpenCode Go / blind proxy).
+"""Thin frontier wrapper for RT-2B-Live.
 
-Defaults: profile ``frontier_opencode_go``, model
-``opencode-go/deepseek-v4.1-flash#high``, ``--max-usd 5.00``,
-``--max-total-tokens 2000000``, ``--max-requests 600``.
-
-Blind-proxy aware: ``proxy_managed`` (or ``auto`` with a loopback base URL
-and no key env) requires NO API key. ``--auth-mode env_key`` reads
-``OPENCODE_GO_API_KEY``/``AEGIS_LIVE_API_KEY`` at request time only.
-No secret key CLI flag is accepted.
+Defaults: profile ``frontier_opencode_go`` (which supplies its own model,
+base URL, and caps). TokenHarbor runs are supported with
+``--profile tokenharbor --env-file <path>`` (the env file defaults to the
+repo env file for the tokenharbor profile); ``--env-override`` controls
+whether file values override process env vars. There is intentionally no
+secret-key CLI flag.
 """
 
 from __future__ import annotations
@@ -30,22 +28,20 @@ DEFAULT_PROFILE = "frontier_opencode_go"
 DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash#high"
 DEFAULT_MAX_USD = 5.0
 DEFAULT_MAX_TOTAL_TOKENS = 2_000_000
-DEFAULT_MAX_REQUESTS = 600
+DEFAULT_MAX_REQUESTS = 2400
 
 
 def build_frontier_parser():
-    """Parser with the frontier OpenCode Go defaults pre-applied."""
+    """Parser with only profile + max_usd frontier defaults pre-applied."""
     parser = build_parser()
     parser.description = (
         "RT-2B-Live frontier runner (OpenCode Go / loopback blind proxy "
-        "defaults). No secret key CLI flag is accepted."
+        "defaults; use --profile tokenharbor --env-file <path> for "
+        "TokenHarbor). No secret key CLI flag is accepted."
     )
     parser.set_defaults(
         profile=DEFAULT_PROFILE,
-        model=DEFAULT_MODEL,
         max_usd=DEFAULT_MAX_USD,
-        max_total_tokens=DEFAULT_MAX_TOTAL_TOKENS,
-        max_requests=DEFAULT_MAX_REQUESTS,
     )
     return parser
 
