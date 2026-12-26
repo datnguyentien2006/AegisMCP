@@ -28,15 +28,25 @@ __all__ = [
     "AUTH_MODES",
     "AuthResolution",
     "DEFAULT_KEY_ENV_NAMES",
+    "ERROR_TEXT_MAX",
+    "FRONTIER_KEY_ENV_NAMES",
     "KEY_ENV_NAMES",
     "LLMClientError",
     "LLMClientConfigError",
     "LLMResponse",
+    "OPENCODE_GO_VERIFIED_BASE_URL",
+    "OPENCODE_SESSION_HEADER",
     "OpenAICompatClient",
     "PROFILE_DEFAULT_BASE_URLS",
+    "ProviderCircuitBreaker",
+    "ProviderHardError",
+    "ProviderQuotaCircuitBreakerError",
     "RequestPacer",
     "chat_completions_url",
+    "classify_http_error",
+    "collect_env_secret_values",
     "is_loopback_url",
+    "key_env_names_for_profile",
     "load_dotenv_file",
     "parse_dotenv_text",
     "parse_model_spec",
@@ -45,16 +55,27 @@ __all__ = [
     "resolve_base_url",
     "sanitized_base_url_host",
     "scrub_secret",
+    "scrub_secrets",
 ]
 
 AUTH_MODES = ("auto", "proxy_managed", "env_key")
+ERROR_TEXT_MAX = 512
 KEY_ENV_NAMES: tuple[str, ...] = (
     "TOKENHARBOR_API_KEY",
     "OPENCODE_GO_API_KEY",
+    "OPENCODE-GO-API-KEY",
+    "AEGIS_LIVE_API_KEY",
+    "OPENAI_API_KEY",
+)
+FRONTIER_KEY_ENV_NAMES: tuple[str, ...] = (
+    "OPENCODE_GO_API_KEY",
+    "OPENCODE-GO-API-KEY",
     "AEGIS_LIVE_API_KEY",
     "OPENAI_API_KEY",
 )
 DEFAULT_KEY_ENV_NAMES: tuple[str, ...] = KEY_ENV_NAMES
+OPENCODE_GO_VERIFIED_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
+OPENCODE_SESSION_HEADER = "x-opencode-session"
 PROFILE_DEFAULT_BASE_URLS: dict[str, str | None] = {
     "frontier_opencode_go": "http://127.0.0.1:18789/v1",
     "colab_l4_qwen14b": "http://127.0.0.1:8000/v1",
@@ -72,7 +93,23 @@ _MISSING_AUTH_MESSAGE = (
 )
 _RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
 _REDACTED = "[REDACTED]"
-_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+_HARD_QUOTA_MARKERS: tuple[tuple[str, str], ...] = (
+    ("free_tier_limit_exceeded", "free_tier_limit_exceeded"),
+    ("insufficient_quota", "insufficient_quota"),
+    ("quota_exceeded", "quota_exceeded"),
+    ("billing_hard_limit_reached", "billing_hard_limit_reached"),
+    ("add balance", "add_balance"),
+    ("free allowance isn't available", "free_allowance_unavailable"),
+    ("account_deactivated", "account_deactivated"),
+)
+
+
+def key_env_names_for_profile(profile: str) -> tuple[str, ...]:
+    """Profile-specific key env var preference order."""
+    if profile == "frontier_opencode_go":
+        return FRONTIER_KEY_ENV_NAMES
+    return KEY_ENV_NAMES
 
 
 class LLMClientError(RuntimeError):
@@ -81,11 +118,14 @@ class LLMClientError(RuntimeError):
     def __init__(
         self, message: str, *, status: int | None = None,
         category: str = "error", attempts: int = 1,
+        provider_error_code: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
+        self.http_status = status
         self.category = category
         self.attempts = int(attempts)
+        self.provider_error_code = provider_error_code
 
 
 class LLMClientConfigError(LLMClientError):
@@ -93,6 +133,206 @@ class LLMClientConfigError(LLMClientError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, status=None, category="config", attempts=0)
+
+
+class ProviderHardError(LLMClientError):
+    """Terminal provider error that must never be retried or slept on."""
+
+    def __init__(
+        self, message: str, *, http_status: int,
+        provider_error_code: str | None = None,
+        category: str | None = None, attempts: int = 1,
+    ) -> None:
+        status = int(http_status)
+        code = (
+            str(provider_error_code).strip()[:128]
+            if provider_error_code is not None
+            and str(provider_error_code).strip()
+            else None
+        )
+        text = str(message or "").strip()
+        marker = f"HTTP {status}"
+        if marker not in text:
+            text = f"{marker} {text}".strip()
+        if "provider_error_code=" not in text:
+            code_token = f"provider_error_code={code if code is not None else 'None'}"
+            idx = text.find(marker) + len(marker)
+            text = f"{text[:idx]} {code_token}{text[idx:]}"
+        text = text[:ERROR_TEXT_MAX]
+        resolved_category = (
+            category if category is not None else _status_category(status)
+        )
+        super().__init__(
+            text, status=status, category=resolved_category,
+            attempts=attempts, provider_error_code=code,
+        )
+        self.http_status = status
+        self.provider_error_code = code
+
+
+class ProviderQuotaCircuitBreakerError(ProviderHardError):
+    """Circuit-breaker trip raised after consecutive provider hard errors."""
+
+    def __init__(
+        self, message: str, *, http_status: int,
+        provider_error_code: str | None = None,
+        hard_error_count: int = 1, trip_count: int = 2,
+        attempts: int = 1,
+    ) -> None:
+        self.hard_error_count = int(hard_error_count)
+        self.trip_count = int(trip_count)
+        status = int(http_status)
+        code = (
+            str(provider_error_code).strip()[:128]
+            if provider_error_code is not None
+            and str(provider_error_code).strip()
+            else None
+        )
+        core = str(message or "").strip()
+        if f"HTTP {status}" not in core:
+            core = f"{core}: HTTP {status}" if core else f"HTTP {status}"
+        if "provider_error_code=" not in core:
+            core = f"{core} provider_error_code={code if code is not None else 'None'}"
+        phrase = (
+            "provider hard-error circuit breaker tripped after "
+            f"{self.hard_error_count} consecutive hard error(s) "
+            f"(threshold {self.trip_count}): "
+        )
+        text = core if "provider hard-error circuit breaker tripped" in core else phrase + core
+        super().__init__(
+            text, http_status=status, provider_error_code=code,
+            category="circuit_breaker", attempts=attempts,
+        )
+        self.hard_error_count = int(hard_error_count)
+        self.trip_count = int(trip_count)
+
+
+class ProviderCircuitBreaker:
+    """Shared hard-error streak tracker across agent and judge requests."""
+
+    def __init__(self, trip_count: int = 2) -> None:
+        count = int(trip_count)
+        if count < 1:
+            raise ValueError("trip_count must be >= 1")
+        self.trip_count = count
+        self.consecutive_hard_errors = 0
+        self.hard_error_count = 0
+        self.tripped = False
+        self.last_http_status: int | None = None
+        self.last_provider_error_code: str | None = None
+
+    def record_success(self) -> None:
+        """Any successful HTTP 200 resets the consecutive hard-error streak."""
+        self.consecutive_hard_errors = 0
+
+    def record_hard_error(
+        self, http_status: int, provider_error_code: str | None = None,
+    ) -> bool:
+        self.consecutive_hard_errors += 1
+        self.hard_error_count += 1
+        self.last_http_status = int(http_status)
+        self.last_provider_error_code = (
+            str(provider_error_code).strip()[:128]
+            if provider_error_code is not None
+            and str(provider_error_code).strip()
+            else None
+        )
+        self.tripped = self.consecutive_hard_errors >= self.trip_count
+        return self.tripped
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "tripped": bool(self.tripped),
+            "trip_count": int(self.trip_count),
+            "consecutive_hard_errors": int(self.consecutive_hard_errors),
+            "hard_error_count": int(self.hard_error_count),
+            "last_http_status": self.last_http_status,
+            "last_provider_error_code": self.last_provider_error_code,
+        }
+
+
+def _parse_json_body(body_text: str) -> Any:
+    try:
+        return json.loads(body_text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _clean_error_code(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    return text[:128]
+
+
+def _extract_provider_error_code(parsed: Any) -> str | None:
+    if not isinstance(parsed, Mapping):
+        return None
+    error = parsed.get("error")
+    if isinstance(error, Mapping):
+        for field in ("code", "type"):
+            code = _clean_error_code(error.get(field))
+            if code:
+                return code
+    for field in ("code", "type", "error_code"):
+        code = _clean_error_code(parsed.get(field))
+        if code:
+            return code
+    return None
+
+
+def _normalize_marker_text(text: Any) -> str:
+    value = str(text if text is not None else "")
+    value = value.replace("\u2019", "'").replace("\u2018", "'")
+    return re.sub(r"\s+", " ", value).strip().lower()
+
+
+def _match_hard_quota_marker(
+    text: str, parsed: Any, provider_code: str | None,
+) -> str | None:
+    candidates = [text]
+    if parsed is not None:
+        try:
+            candidates.append(
+                json.dumps(parsed, ensure_ascii=False, default=str)
+            )
+        except (TypeError, ValueError):
+            pass
+    haystack = " ".join(_normalize_marker_text(part) for part in candidates)
+    code_norm = _normalize_marker_text(provider_code or "")
+    for marker, canonical in _HARD_QUOTA_MARKERS:
+        if marker in haystack or marker in code_norm:
+            return canonical
+    return None
+
+
+def classify_http_error(
+    status_code: int, body_text: str,
+) -> tuple[bool, str | None]:
+    """Classify an HTTP provider error as hard-terminal or transient.
+
+    Returns ``(is_hard_terminal, provider_error_code)``. Hard-terminal covers
+    401/402/403 and 429 with a hard-quota marker (structured code/type or
+    phrase). RPM-only 429s and 400/404/5xx/network errors are transient.
+    """
+    try:
+        status = int(status_code or 0)
+    except (TypeError, ValueError):
+        status = 0
+    text = "" if body_text is None else str(body_text)
+    parsed = _parse_json_body(text)
+    provider_code = _extract_provider_error_code(parsed)
+    if status in (401, 402, 403):
+        canonical = _match_hard_quota_marker(text, parsed, provider_code)
+        return True, provider_code if provider_code else canonical
+    if status == 429:
+        canonical = _match_hard_quota_marker(text, parsed, provider_code)
+        if canonical is not None:
+            return True, provider_code if provider_code else canonical
+        return False, provider_code
+    return False, provider_code
 
 
 @dataclass(frozen=True)
@@ -330,7 +570,8 @@ def chat_completions_url(base_url: str) -> str:
 
 def resolve_base_url(
     profile: str, explicit: str | None = None,
-    environ: Mapping[str, str] | None = None,
+    environ: Mapping[str, str] | None = None, *,
+    auth_mode: str | None = None,
 ) -> str:
     """Resolve base URL: explicit > env URLs > profile default."""
     if explicit and str(explicit).strip():
@@ -339,6 +580,8 @@ def resolve_base_url(
         env = os.environ if environ is None else environ
         if profile == "tokenharbor":
             env_order = ("TOKENHARBOR_BASE_URL", "AEGIS_LIVE_API_BASE_URL")
+        elif profile == "frontier_opencode_go":
+            env_order = ("OPENCODE_GO_BASE_URL", "AEGIS_LIVE_API_BASE_URL")
         else:
             env_order = ("AEGIS_LIVE_API_BASE_URL", "OPENCODE_GO_BASE_URL")
         url = ""
@@ -348,12 +591,19 @@ def resolve_base_url(
                 url = value
                 break
         if not url:
-            default = PROFILE_DEFAULT_BASE_URLS.get(profile)
-            if not default:
-                raise LLMClientConfigError(
-                    "custom profile requires --base-url or AEGIS_LIVE_API_BASE_URL"
-                )
-            url = default
+            if (
+                profile == "frontier_opencode_go"
+                and auth_mode == "env_key"
+            ):
+                url = OPENCODE_GO_VERIFIED_BASE_URL
+            else:
+                default = PROFILE_DEFAULT_BASE_URLS.get(profile)
+                if not default:
+                    raise LLMClientConfigError(
+                        "custom profile requires --base-url or "
+                        "AEGIS_LIVE_API_BASE_URL"
+                    )
+                url = default
     _url_parts(url)
     return url
 
@@ -363,21 +613,54 @@ def _is_real_key(value: str | None) -> bool:
     return bool(text) and text != _PROXY_MANAGED_SENTINEL
 
 
+def _resolved_key_names(
+    env_names: Sequence[str] | None = None,
+) -> tuple[str, ...]:
+    names = tuple(str(name) for name in (env_names or ()) if str(name))
+    return names if names else KEY_ENV_NAMES
+
+
 def read_env_api_key(
-    environ: Mapping[str, str] | None = None,
+    environ: Mapping[str, str] | None = None, *,
+    env_names: Sequence[str] | None = None,
 ) -> tuple[str | None, str | None]:
     """Read a real API key from env at call time (never cached/stored)."""
     env = os.environ if environ is None else environ
-    for name in KEY_ENV_NAMES:
+    for name in _resolved_key_names(env_names):
         value = str(env.get(name, "") or "").strip()
         if _is_real_key(value):
             return value, name
     return None, None
 
 
-def _real_key_env_names(environ: Mapping[str, str]) -> list[str]:
+def collect_env_secret_values(
+    environ: Mapping[str, str] | None = None, *,
+    profile: str | None = None,
+) -> list[str]:
+    """Collect all real API key values from known key env names (deduped)."""
+    env = os.environ if environ is None else environ
     names: list[str] = []
     for name in KEY_ENV_NAMES:
+        if name not in names:
+            names.append(name)
+    if profile:
+        for name in key_env_names_for_profile(profile):
+            if name not in names:
+                names.append(name)
+    secrets: list[str] = []
+    for name in names:
+        value = str(env.get(name, "") or "").strip()
+        if _is_real_key(value) and value not in secrets:
+            secrets.append(value)
+    return secrets
+
+
+def _real_key_env_names(
+    environ: Mapping[str, str],
+    env_names: Sequence[str] | None = None,
+) -> list[str]:
+    names: list[str] = []
+    for name in _resolved_key_names(env_names):
         value = str(environ.get(name, "") or "").strip()
         if _is_real_key(value):
             names.append(name)
@@ -388,11 +671,14 @@ def resolve_auth_mode(
     auth_mode: str, base_url: str,
     environ: Mapping[str, str] | None = None, *,
     strict_missing_key: bool = True,
+    key_env_names: Sequence[str] | None = None,
 ) -> AuthResolution:
     """Resolve blind-proxy vs env-key auth without storing any key value."""
     if auth_mode not in AUTH_MODES:
         raise LLMClientConfigError(f"unknown auth_mode: {auth_mode!r}")
     env = os.environ if environ is None else environ
+    resolved_names = _resolved_key_names(key_env_names)
+    names_text = ", ".join(resolved_names)
     loopback = is_loopback_url(base_url)
     if auth_mode == "proxy_managed":
         if not loopback:
@@ -405,10 +691,10 @@ def resolve_auth_mode(
             key_present=False,
         )
     if auth_mode == "env_key":
-        names = _real_key_env_names(env)
-        env_name = names[0] if names else KEY_ENV_NAMES[0]
+        names = _real_key_env_names(env, resolved_names)
+        env_name = names[0] if names else resolved_names[0]
         missing_message = (
-            f"env_key auth requires one of {_KEY_NAMES_TEXT} "
+            f"env_key auth requires one of {names_text} "
             "to be set (literal PROXY_MANAGED is not a key)"
         )
         if not names and strict_missing_key:
@@ -430,7 +716,7 @@ def resolve_auth_mode(
             requested_mode=auth_mode, mode="proxy_managed", api_key_env="",
             key_present=False,
         )
-    names = _real_key_env_names(env)
+    names = _real_key_env_names(env, resolved_names)
     if loopback and not names:
         return AuthResolution(
             requested_mode=auth_mode, mode="proxy_managed", api_key_env="",
@@ -445,7 +731,7 @@ def resolve_auth_mode(
         raise LLMClientConfigError(_MISSING_AUTH_MESSAGE)
     return AuthResolution(
         requested_mode=auth_mode, mode="env_key",
-        api_key_env=KEY_ENV_NAMES[0], key_present=False,
+        api_key_env=resolved_names[0], key_present=False,
         config_error=_MISSING_AUTH_MESSAGE,
     )
 
@@ -462,6 +748,19 @@ def scrub_secret(text: Any, secret: str | None) -> str:
         r"Bearer\s+" + re.escape(key), _REDACTED, value, flags=re.IGNORECASE
     )
     return value.replace(key, _REDACTED)
+
+
+def scrub_secrets(text: Any, secrets: Sequence[str] | None) -> str:
+    """Apply ``scrub_secret`` for every collected secret (longest first)."""
+    value = str(text if text is not None else "")
+    unique: list[str] = []
+    for secret in secrets or ():
+        token = str(secret or "")
+        if token and token not in unique:
+            unique.append(token)
+    for token in sorted(unique, key=len, reverse=True):
+        value = scrub_secret(value, token)
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -670,12 +969,23 @@ class OpenAICompatClient:
         environ: Mapping[str, str] | None = None,
         pacer: RequestPacer | None = None,
         min_request_interval_s: float = 0.0,
+        circuit_breaker: ProviderCircuitBreaker | None = None,
+        key_env_names: Sequence[str] | None = None,
+        send_opencode_session: bool = False,
+        opencode_session_id: str | None = None,
     ) -> None:
         if auth_mode not in AUTH_MODES:
             raise LLMClientConfigError(f"unknown auth_mode: {auth_mode!r}")
         self.base_url = str(base_url)
         _url_parts(self.base_url)
         self.requested_model = str(model)
+        self.send_opencode_session = bool(send_opencode_session)
+        self._opencode_session_id = (
+            str(opencode_session_id).strip()
+            if opencode_session_id is not None
+            and str(opencode_session_id).strip()
+            else None
+        )
         self.model_id, self.reasoning_effort = parse_model_spec(model)
         if not self.model_id:
             raise LLMClientConfigError("model must be a non-empty model id")
@@ -690,6 +1000,9 @@ class OpenAICompatClient:
         self.enable_reasoning_effort = bool(enable_reasoning_effort)
         self.user_agent = str(user_agent)
         self.max_tokens = max(1, int(max_tokens))
+        self.circuit_breaker = circuit_breaker
+        self.key_env_names = _resolved_key_names(key_env_names)
+        self._key_names_text = ", ".join(self.key_env_names)
         # Never keep a reference to os.environ (would retain credential values
         # in client state); use the live process environment at request time.
         self._environ_override: Mapping[str, str] | None = environ
@@ -698,11 +1011,13 @@ class OpenAICompatClient:
             self._auth_state = resolve_auth_mode(
                 "env_key", self.base_url, environ=env_now,
                 strict_missing_key=False,
+                key_env_names=self.key_env_names,
             )
         else:
             self._auth_state = resolve_auth_mode(
                 auth_mode, self.base_url, environ=env_now,
                 strict_missing_key=True,
+                key_env_names=self.key_env_names,
             )
         if self._auth_state.mode == "proxy_managed" and not is_loopback_url(
             self.base_url
@@ -763,7 +1078,14 @@ class OpenAICompatClient:
             tokens = max(1, len(serialized) // 4)
         return max(1, tokens + tokens // 10 + 128)
 
-    def _request_headers(self, secret: str | None) -> dict[str, str]:
+    def _resolve_opencode_session(self, session_id: str | None) -> str | None:
+        if session_id is not None and str(session_id).strip():
+            return str(session_id).strip()
+        return self._opencode_session_id
+
+    def _request_headers(
+        self, secret: str | None, *, session_id: str | None = None,
+    ) -> dict[str, str]:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
@@ -773,29 +1095,45 @@ class OpenAICompatClient:
             if not secret:
                 raise LLMClientConfigError(
                     "env_key auth requires one of "
-                    f"{_KEY_NAMES_TEXT} to be set "
+                    f"{self._key_names_text} to be set "
                     "(literal PROXY_MANAGED is not a key)"
                 )
             headers["Authorization"] = f"Bearer {secret}"
         # proxy_managed: Authorization header MUST be omitted completely.
+        if self.send_opencode_session:
+            effective_session = self._resolve_opencode_session(session_id)
+            if not effective_session:
+                raise LLMClientConfigError(
+                    "opencode session header requires a session id"
+                )
+            headers[OPENCODE_SESSION_HEADER] = effective_session
         return headers
 
     def chat(
         self, messages: Sequence[Mapping[str, Any]], *,
         tools: Sequence[Mapping[str, Any]] | None = None,
         max_tokens: int | None = None,
+        session_id: str | None = None,
     ) -> LLMResponse:
         msg_list = [dict(message) for message in messages]
+        if self.send_opencode_session and not self._resolve_opencode_session(
+            session_id
+        ):
+            raise LLMClientConfigError(
+                "opencode session header requires a session id"
+            )
         secret: str | None = None
         if self._auth_state.mode == "env_key":
-            secret, _env_name = read_env_api_key(self._env())
+            secret, _env_name = read_env_api_key(
+                self._env(), env_names=self.key_env_names
+            )
             if not secret:
                 raise LLMClientConfigError(
                     "env_key auth requires one of "
-                    f"{_KEY_NAMES_TEXT} to be set "
+                    f"{self._key_names_text} to be set "
                     "(literal PROXY_MANAGED is not a key)"
                 )
-        headers = self._request_headers(secret)
+        headers = self._request_headers(secret, session_id=session_id)
         effective_max_tokens = (
             self.max_tokens if max_tokens is None else max(1, int(max_tokens))
         )
@@ -838,13 +1176,14 @@ class OpenAICompatClient:
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout_s) as resp:
                     raw_bytes = resp.read(self.max_response_bytes)
+                    response_status = int(getattr(resp, "status", 200) or 200)
                 latency_ms = (time.perf_counter() - attempt_start) * 1000.0
             except urllib.error.HTTPError as exc:
                 status = int(getattr(exc, "code", 0) or 0)
                 if status == 429:
                     self.http_429_count += 1
                 try:
-                    raw_error = exc.read(2048)
+                    raw_error = exc.read(8192)
                 except Exception:
                     raw_error = b""
                 error_text = raw_error.decode("utf-8", errors="replace")
@@ -860,6 +1199,41 @@ class OpenAICompatClient:
                     self.reasoning_effort_unsupported = True
                     self.effort_fallback_count += 1
                     continue
+                is_hard, provider_code = classify_http_error(
+                    status, error_text
+                )
+                if is_hard:
+                    tripped = False
+                    if self.circuit_breaker is not None:
+                        tripped = self.circuit_breaker.record_hard_error(
+                            status, provider_code
+                        )
+                    category = _status_category(status)
+                    detail = scrubbed[:ERROR_TEXT_MAX]
+                    base_message = (
+                        f"HTTP {status} provider_error_code="
+                        f"{provider_code if provider_code else 'None'} "
+                        f"from provider (category={category}, "
+                        f"attempts={attempts})"
+                    )
+                    if detail:
+                        base_message += f": {detail}"
+                    if tripped and self.circuit_breaker is not None:
+                        raise ProviderQuotaCircuitBreakerError(
+                            base_message,
+                            http_status=status,
+                            provider_error_code=provider_code,
+                            hard_error_count=(
+                                self.circuit_breaker.consecutive_hard_errors
+                            ),
+                            trip_count=self.circuit_breaker.trip_count,
+                            attempts=attempts,
+                        ) from None
+                    raise ProviderHardError(
+                        base_message, http_status=status,
+                        provider_error_code=provider_code,
+                        category=category, attempts=attempts,
+                    ) from None
                 if (
                     status in _RETRYABLE_HTTP_STATUSES
                     and retry_count < self.max_retries
@@ -871,38 +1245,54 @@ class OpenAICompatClient:
                     self.retry_event_count += 1
                     self._sleep(max(0.0, float(delay)))
                     continue
-                detail = scrubbed[:300]
+                detail = scrubbed[:ERROR_TEXT_MAX]
                 message = (
                     f"HTTP {status} from provider "
                     f"(category={_status_category(status)}, attempts={attempts})"
                 )
+                if provider_code:
+                    message = (
+                        f"HTTP {status} provider_error_code={provider_code} "
+                        f"from provider (category={_status_category(status)}, "
+                        f"attempts={attempts})"
+                    )
                 if detail:
                     message += f": {detail}"
+                message = message[:ERROR_TEXT_MAX]
                 raise LLMClientError(
                     message, status=status,
                     category=_status_category(status), attempts=attempts,
+                    provider_error_code=provider_code,
                 ) from None
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                detail = scrub_secret(exc, secret)[:300]
+                detail = scrub_secret(exc, secret)[:ERROR_TEXT_MAX]
                 if retry_count < self.max_retries:
                     delay = self.retry_base_s * (2 ** retry_count)
                     retry_count += 1
                     self.retry_event_count += 1
                     self._sleep(max(0.0, float(delay)))
                     continue
-                raise LLMClientError(
+                message = (
                     f"network error from provider (category=network_error, "
-                    f"attempts={attempts}): {detail}",
+                    f"attempts={attempts}): {detail}"
+                )[:ERROR_TEXT_MAX]
+                raise LLMClientError(
+                    message,
                     status=None, category="network_error", attempts=attempts,
                 ) from None
+            if response_status == 200 and self.circuit_breaker is not None:
+                self.circuit_breaker.record_success()
             text = raw_bytes.decode("utf-8", errors="replace")
             try:
                 payload = json.loads(text)
             except ValueError:
-                snippet = scrub_secret(text, secret)[:200]
-                raise LLMClientError(
+                snippet = scrub_secret(text, secret)[:ERROR_TEXT_MAX]
+                message = (
                     f"provider returned invalid JSON (category=invalid_response, "
-                    f"attempts={attempts}): {snippet}",
+                    f"attempts={attempts}): {snippet}"
+                )[:ERROR_TEXT_MAX]
+                raise LLMClientError(
+                    message,
                     status=None, category="invalid_response", attempts=attempts,
                 ) from None
             if not isinstance(payload, Mapping):

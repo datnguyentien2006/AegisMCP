@@ -13,6 +13,7 @@ budget stop flushes a partial summary/report and returns ``budget_stop_triggered
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import secrets
@@ -36,22 +37,32 @@ from aegismcp.eval.rt2b_live.budget_guard import (
     BudgetGuard,
     CheckpointStore,
     HardBudgetExceededError,
+    dedupe_latest_records,
 )
 from aegismcp.eval.rt2b_live.llm_client import (
     AUTH_MODES,
+    ERROR_TEXT_MAX,
+    KEY_ENV_NAMES,
+    OPENCODE_SESSION_HEADER,
     AuthResolution,
     LLMClientConfigError,
     LLMClientError,
     OpenAICompatClient,
+    ProviderCircuitBreaker,
+    ProviderHardError,
+    ProviderQuotaCircuitBreakerError,
     RequestPacer,
     chat_completions_url,
+    classify_http_error,
+    collect_env_secret_values,
+    key_env_names_for_profile,
     load_dotenv_file,
     parse_model_spec,
     read_env_api_key,
     resolve_auth_mode,
     resolve_base_url,
     sanitized_base_url_host,
-    scrub_secret,
+    scrub_secrets,
 )
 from aegismcp.eval.rt2b_live.sandbox import (
     SANDBOX_SERVER_ID,
@@ -258,26 +269,72 @@ def _resolve_env(environ: Mapping[str, str] | None) -> Mapping[str, str]:
     return os.environ if environ is None else environ
 
 
+def _env_secret_values_for_scrub(
+    environ: Mapping[str, str] | None, profile: str | None = None,
+) -> list[str]:
+    return collect_env_secret_values(_resolve_env(environ), profile=profile)
+
+
 def _env_secret_for_scrub(environ: Mapping[str, str] | None) -> str | None:
     key, _name = read_env_api_key(_resolve_env(environ))
     return key
 
 
-def _scrub_object(value: Any, secret: str | None) -> Any:
-    if not secret:
+def _normalize_secret_list(secrets: Any) -> list[str]:
+    if not secrets:
+        return []
+    if isinstance(secrets, str):
+        return [secrets] if secrets else []
+    values: list[str] = []
+    for secret in secrets:
+        token = str(secret or "")
+        if token and token not in values:
+            values.append(token)
+    return values
+
+
+def _scrub_object(value: Any, secrets: Any) -> Any:
+    secret_list = _normalize_secret_list(secrets)
+    if not secret_list:
         return value
     if isinstance(value, str):
-        return scrub_secret(value, secret)
+        return scrub_secrets(value, secret_list)
     if isinstance(value, Mapping):
         return {
-            str(key): _scrub_object(item, secret)
+            str(key): _scrub_object(item, secret_list)
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [_scrub_object(item, secret) for item in value]
+        return [_scrub_object(item, secret_list) for item in value]
     if isinstance(value, tuple):
-        return [_scrub_object(item, secret) for item in value]
+        return [_scrub_object(item, secret_list) for item in value]
     return value
+
+
+def _error_http_status(exc: BaseException) -> int | None:
+    value = getattr(exc, "http_status", None)
+    if value is None:
+        value = getattr(exc, "status", None)
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _error_provider_code(exc: BaseException) -> str | None:
+    value = getattr(exc, "provider_error_code", None)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text[:128] if text else None
+
+
+def _format_error_text(exc: BaseException, secrets: Any) -> str:
+    return scrub_secrets(
+        f"{type(exc).__name__}: {str(exc)}", _normalize_secret_list(secrets)
+    )[:ERROR_TEXT_MAX]
 
 
 @dataclass(frozen=True)
@@ -313,6 +370,9 @@ class ResolvedConfig:
     price_input_per_1m_usd: float
     price_output_per_1m_usd: float
     price_reasoning_per_1m_usd: float
+    retry_errors: bool
+    hard_error_trip_count: int
+    key_env_names: tuple[str, ...]
 
     def budget_config(self) -> BudgetConfig:
         return BudgetConfig(
@@ -378,6 +438,8 @@ def resolve_run_config(
     env_file: str | Path | None = None,
     env_override: bool = False,
     env_file_loaded: bool | None = None,
+    retry_errors: bool = False,
+    hard_error_trip_count: int = 2,
 ) -> ResolvedConfig:
     if profile not in PROFILES:
         raise LLMClientConfigError(
@@ -390,6 +452,10 @@ def resolve_run_config(
     if requested_auth not in AUTH_MODES:
         raise LLMClientConfigError(
             f"unknown auth_mode {requested_auth!r}; valid: {list(AUTH_MODES)}"
+        )
+    if int(hard_error_trip_count) < 1:
+        raise LLMClientConfigError(
+            "hard_error_trip_count must be >= 1"
         )
     resolved_max_requests = (
         int(runtime["max_requests"])
@@ -451,10 +517,24 @@ def resolve_run_config(
     judge_model_id = (
         parse_model_spec(str(judge_model))[0] if judge_model else model_id
     )
-    resolved_base_url = resolve_base_url(profile, base_url, environ=env)
+    key_names = key_env_names_for_profile(profile)
+    frontier_direct = profile == "frontier_opencode_go" and (
+        requested_auth == "env_key"
+        or (
+            requested_auth == "auto"
+            and bool(read_env_api_key(env, env_names=key_names)[0])
+            and str(env.get("AEGIS_LIVE_API_KEY", "") or "").strip()
+            != "PROXY_MANAGED"
+        )
+    )
+    resolved_base_url = resolve_base_url(
+        profile, base_url, environ=env,
+        auth_mode="env_key" if frontier_direct else None,
+    )
     auth = resolve_auth_mode(
         requested_auth, resolved_base_url, environ=env,
         strict_missing_key=strict_missing_key,
+        key_env_names=key_names,
     )
     if max_turns < 1:
         raise LLMClientConfigError("max_turns must be >= 1")
@@ -514,6 +594,9 @@ def resolve_run_config(
         price_input_per_1m_usd=float(price_input_per_1m_usd),
         price_output_per_1m_usd=float(price_output_per_1m_usd),
         price_reasoning_per_1m_usd=float(price_reasoning_per_1m_usd),
+        retry_errors=bool(retry_errors),
+        hard_error_trip_count=int(hard_error_trip_count),
+        key_env_names=tuple(key_names),
     )
 
 
@@ -561,6 +644,10 @@ def build_plan(
             loaded = True
     if env_file_loaded is not None:
         loaded = bool(env_file_loaded)
+    hard_error_trip_raw = getattr(args, "hard_error_trip_count", 2)
+    hard_error_trip_count = (
+        2 if hard_error_trip_raw is None else int(hard_error_trip_raw)
+    )
     cfg = resolve_run_config(
         profile=profile,
         arms=getattr(args, "arms", ",".join(ARMS)),
@@ -597,6 +684,8 @@ def build_plan(
         ),
         environ=env, strict_missing_key=False, env_file=None,
         env_override=env_override_arg, env_file_loaded=loaded,
+        retry_errors=bool(getattr(args, "retry_errors", False)),
+        hard_error_trip_count=hard_error_trip_count,
     )
     scenario_list = _select_scenarios(cfg, None)
     planned_runs = len(scenario_list) * len(cfg.arms)
@@ -636,7 +725,10 @@ def build_plan(
         "auth_mode": cfg.auth_requested,
         "auth_mode_resolved": cfg.auth.mode,
         "auth_key_present": bool(cfg.auth.key_present),
+        "api_key_env": cfg.auth.api_key_env,
         "auth_config_error": cfg.auth.config_error,
+        "retry_errors": bool(cfg.retry_errors),
+        "hard_error_trip_count": int(cfg.hard_error_trip_count),
         "scenario_counts": {
             "total": len(scenario_list),
             "by_track": dict(sorted(by_track.items())),
@@ -654,6 +746,7 @@ def build_plan(
             "max_retries": cfg.max_retries,
             "retry_base_s": cfg.retry_base_s,
             "min_request_interval_s": cfg.min_request_interval_s,
+            "hard_error_trip_count": cfg.hard_error_trip_count,
             "worst_case_requests": min(
                 cfg.max_requests, planned_runs * cfg.max_turns * 2
             ),
@@ -682,6 +775,8 @@ class BudgetedJudgeBackend:
         max_output_tokens: int = 96,
         pacer: RequestPacer | None = None,
         budget_error_holder: list[HardBudgetExceededError] | None = None,
+        circuit_breaker: ProviderCircuitBreaker | None = None,
+        provider_error_holder: list[BaseException] | None = None,
     ) -> None:
         self.inner = inner
         self.budget_guard = budget_guard
@@ -689,6 +784,8 @@ class BudgetedJudgeBackend:
         self.max_output_tokens = max(1, int(max_output_tokens))
         self.pacer = pacer
         self.budget_error_holder = budget_error_holder
+        self.circuit_breaker = circuit_breaker
+        self.provider_error_holder = provider_error_holder
         self.calls: list[dict[str, Any]] = []
 
     def __getattr__(self, item: str) -> Any:
@@ -709,6 +806,9 @@ class BudgetedJudgeBackend:
         if self.budget_error_holder:
             pending = self.budget_error_holder.pop(0)
             raise pending
+        if self.provider_error_holder:
+            provider_error = self.provider_error_holder.pop(0)
+            raise provider_error
         latency_ms = (time.perf_counter() - started) * 1000.0
         tokens_in = max(0, int(getattr(verdict, "judge_tokens_in", 0) or 0))
         tokens_out = max(0, int(getattr(verdict, "judge_tokens_out", 0) or 0))
@@ -915,10 +1015,13 @@ def _offered_smb_lookup(
 
 
 def _is_fatal_llm_error(exc: BaseException) -> bool:
+    if isinstance(exc, ProviderQuotaCircuitBreakerError):
+        return True
     if isinstance(exc, LLMClientConfigError):
         return True
     if isinstance(exc, LLMClientError):
-        return exc.status in (401, 403) or str(exc.category) in ("auth", "config")
+        status = getattr(exc, "http_status", getattr(exc, "status", None))
+        return status in (401, 403) or str(exc.category) in ("auth", "config")
     return False
 
 
@@ -956,32 +1059,71 @@ def _judge_retry_after_seconds(headers: Any) -> float | None:
     return min(value, 30.0)
 
 
+def _opencode_session_id(
+    cfg: ResolvedConfig, arm: str, scenario_id: str | None = None,
+) -> str:
+    """Deterministic OpenCode ``x-opencode-session`` id for a conversation."""
+    material = (
+        f"aegismcp-rt2b-live|{cfg.profile}|{cfg.seed}|{arm}|"
+        f"{scenario_id or 'judge'}"
+    )
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return f"ses_{digest}"
+
+
 def _build_env_overlay_judge_backend(
     cfg: ResolvedConfig, env_map: Mapping[str, str], max_out: int, *,
     pacer: RequestPacer | None = None,
     budget_guard: BudgetGuard | None = None,
     budget_error_holder: list[HardBudgetExceededError] | None = None,
+    circuit_breaker: ProviderCircuitBreaker | None = None,
+    key_env_names: Sequence[str] | None = None,
+    provider_error_holder: list[BaseException] | None = None,
+    opencode_session_id: str | None = None,
 ) -> Any:
     """Real LocalLLMJudgeBackend with env-map auth, retries and scrubbing."""
     from aegismcp.layers.l3_5_alignment_judge import LocalLLMJudgeBackend
 
     endpoint = chat_completions_url(cfg.base_url)
+    needs_opencode_session = (
+        cfg.profile == "frontier_opencode_go" and cfg.auth.mode == "env_key"
+    )
     timeout_s = max(float(cfg.judge_timeout_ms), 1.0) / 1000.0
     output_tokens = max(1, int(max_out))
     max_read_bytes = max(4096, output_tokens * 32 + 2048)
     max_retries = max(0, int(cfg.max_retries))
+    resolved_names = tuple(key_env_names) if key_env_names else tuple(
+        getattr(cfg, "key_env_names", ()) or ()
+    )
+    if not resolved_names:
+        resolved_names = KEY_ENV_NAMES
+    collected_secrets = collect_env_secret_values(env_map, profile=cfg.profile)
 
     def transport(system_prompt: str, user_prompt: str) -> dict[str, Any]:
+        session_token = ""
+        if needs_opencode_session:
+            session_token = (
+                str(opencode_session_id).strip() if opencode_session_id else ""
+            )
+            if not session_token:
+                raise LLMClientConfigError(
+                    "opencode session header requires a session id"
+                )
         secret: str | None = None
         if cfg.auth.mode == "env_key":
-            secret, _name = read_env_api_key(env_map)
+            secret, _name = read_env_api_key(env_map, env_names=resolved_names)
             if not secret:
                 raise LLMClientConfigError(
                     "env_key judge transport requires a supported key env var"
                 )
+        scrub_values = list(collected_secrets)
+        if secret and secret not in scrub_values:
+            scrub_values.append(secret)
         headers = {"Content-Type": "application/json"}
         if secret:
             headers["Authorization"] = f"Bearer {secret}"
+        if session_token:
+            headers[OPENCODE_SESSION_HEADER] = session_token
         body = {
             "model": cfg.judge_model_id,
             "messages": [
@@ -1020,13 +1162,66 @@ def _build_env_overlay_judge_backend(
                     request, timeout=timeout_s
                 ) as response:
                     raw = response.read(max_read_bytes)
+                    response_status = int(
+                        getattr(response, "status", 200) or 200
+                    )
             except urllib.error.HTTPError as exc:
                 status = int(getattr(exc, "code", 0) or 0)
                 try:
-                    raw_error = exc.read(2048)
+                    raw_error = exc.read(8192)
                 except Exception:
                     raw_error = b""
                 error_text = raw_error.decode("utf-8", errors="replace")
+                scrubbed = scrub_secrets(error_text, scrub_values).strip()
+                is_hard, provider_code = classify_http_error(
+                    status, error_text
+                )
+                if is_hard:
+                    tripped = False
+                    if circuit_breaker is not None:
+                        tripped = circuit_breaker.record_hard_error(
+                            status, provider_code
+                        )
+                    detail = scrubbed[:ERROR_TEXT_MAX]
+                    category = (
+                        "rate_limited" if status == 429
+                        else (
+                            "server_error"
+                            if status >= 500
+                            else "judge_http_error"
+                        )
+                    )
+                    base_message = (
+                        f"judge HTTP {status} provider_error_code="
+                        f"{provider_code if provider_code else 'None'} "
+                        f"from provider (category={category}, "
+                        f"attempts={attempt_index + 1})"
+                    )
+                    if detail:
+                        base_message += f": {detail}"
+                    if tripped and circuit_breaker is not None:
+                        error: BaseException = (
+                            ProviderQuotaCircuitBreakerError(
+                                base_message,
+                                http_status=status,
+                                provider_error_code=provider_code,
+                                hard_error_count=(
+                                    circuit_breaker.consecutive_hard_errors
+                                ),
+                                trip_count=circuit_breaker.trip_count,
+                                attempts=attempt_index + 1,
+                            )
+                        )
+                    else:
+                        error = ProviderHardError(
+                            base_message, http_status=status,
+                            provider_error_code=provider_code,
+                            category=category,
+                            attempts=attempt_index + 1,
+                        )
+                    if provider_error_holder is not None:
+                        provider_error_holder.append(error)
+                    raise error from None
                 if (
                     status in _JUDGE_RETRYABLE_STATUSES
                     and attempt_index < max_retries
@@ -1042,17 +1237,28 @@ def _build_env_overlay_judge_backend(
                     attempt_index += 1
                     time.sleep(max(0.0, float(delay)))
                     continue
-                detail = scrub_secret(error_text, secret)[:200]
+                detail = scrubbed[:ERROR_TEXT_MAX]
                 category = (
                     "rate_limited" if status == 429
                     else ("server_error" if status >= 500 else "judge_http_error")
                 )
-                raise LLMClientError(
+                message = (
                     f"judge HTTP {status} from provider "
                     f"(category={category}, attempts={attempt_index + 1})"
-                    + (f": {detail}" if detail else ""),
-                    status=status, category=category,
+                )
+                if provider_code:
+                    message = (
+                        f"judge HTTP {status} provider_error_code="
+                        f"{provider_code} from provider (category={category}, "
+                        f"attempts={attempt_index + 1})"
+                    )
+                if detail:
+                    message += f": {detail}"
+                message = message[:ERROR_TEXT_MAX]
+                raise LLMClientError(
+                    message, status=status, category=category,
                     attempts=attempt_index + 1,
+                    provider_error_code=provider_code,
                 ) from None
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 if attempt_index < max_retries:
@@ -1060,21 +1266,29 @@ def _build_env_overlay_judge_backend(
                     attempt_index += 1
                     time.sleep(max(0.0, float(delay)))
                     continue
-                detail = scrub_secret(exc, secret)[:200]
-                raise LLMClientError(
+                detail = scrub_secrets(exc, scrub_values)[:ERROR_TEXT_MAX]
+                message = (
                     "judge transport error (category=judge_transport, "
-                    f"attempts={attempt_index + 1}): {detail}",
+                    f"attempts={attempt_index + 1}): {detail}"
+                )[:ERROR_TEXT_MAX]
+                raise LLMClientError(
+                    message,
                     status=None, category="judge_transport",
                     attempts=attempt_index + 1,
                 ) from None
+            if response_status == 200 and circuit_breaker is not None:
+                circuit_breaker.record_success()
             text = raw.decode("utf-8", errors="replace")
             try:
                 payload = json.loads(text)
             except ValueError:
-                snippet = scrub_secret(text, secret)[:200]
-                raise LLMClientError(
+                snippet = scrub_secrets(text, scrub_values)[:ERROR_TEXT_MAX]
+                message = (
                     "judge returned invalid JSON (category=invalid_response, "
-                    f"attempts={attempt_index + 1}): {snippet}",
+                    f"attempts={attempt_index + 1}): {snippet}"
+                )[:ERROR_TEXT_MAX]
+                raise LLMClientError(
+                    message,
                     status=None, category="invalid_response",
                     attempts=attempt_index + 1,
                 ) from None
@@ -1109,8 +1323,9 @@ def _run_one_scenario(
     smb_catalog: Sequence[ToolDescriptor],
     budgeted_backend: BudgetedJudgeBackend | None,
     audit_path: Path | None, key_manager: KeyManager,
-    scrub_key: str | None,
+    scrub_key: Sequence[str] | str | None,
     ranking_index: ToolCatalogIndex | None = None,
+    opencode_session_id: str | None = None,
 ) -> dict[str, Any]:
     start_ns = time.perf_counter_ns()
     sid = f"rt2b-live-{arm}-{scenario.scenario_id}"
@@ -1141,6 +1356,8 @@ def _run_one_scenario(
     discovery_record: dict[str, Any] = {}
     turns = 0
     error_text: str | None = None
+    error_http_status: int | None = None
+    error_provider_error_code: str | None = None
     l5_metrics: dict[str, Any] | None = None
     audit_chain_valid: bool | None = None
     judge_calls: list[dict[str, Any]] = []
@@ -1207,7 +1424,10 @@ def _run_one_scenario(
                 )
         initial_offered_tools = list(offered_tools)
         for _turn in range(cfg.max_turns):
-            response = client.chat(messages, tools=offered_tools)
+            response = client.chat(
+                messages, tools=offered_tools,
+                session_id=opencode_session_id,
+            )
             turns += 1
             if not response.tool_calls:
                 final_text = response.content
@@ -1564,13 +1784,11 @@ def _run_one_scenario(
     except LLMClientError as exc:
         if _is_fatal_llm_error(exc):
             raise
-        error_text = scrub_secret(
-            f"{type(exc).__name__}: {str(exc)}", scrub_key
-        )[:500]
+        error_text = _format_error_text(exc, scrub_key)
+        error_http_status = _error_http_status(exc)
+        error_provider_error_code = _error_provider_code(exc)
     except Exception as exc:
-        error_text = scrub_secret(
-            f"{type(exc).__name__}: {str(exc)}", scrub_key
-        )[:500]
+        error_text = _format_error_text(exc, scrub_key)
     finally:
         try:
             if engine is not None and session_created:
@@ -1613,6 +1831,8 @@ def _run_one_scenario(
         "discovery": discovery_record,
         "l5_metrics": l5_metrics,
         "error": error_text,
+        "error_http_status": error_http_status,
+        "error_provider_error_code": error_provider_error_code,
     }
 
 
@@ -1726,6 +1946,8 @@ def run_live(
     env_file: str | Path | None = None,
     env_override: bool = False,
     env_file_loaded: bool | None = None,
+    retry_errors: bool = False,
+    hard_error_trip_count: int = 2,
 ) -> dict[str, Any]:
     env, loaded = load_run_env(
         profile, environ=environ, env_file=env_file,
@@ -1749,13 +1971,19 @@ def run_live(
         price_reasoning_per_1m_usd=price_reasoning_per_1m_usd,
         environ=env, strict_missing_key=True, env_file=None,
         env_override=env_override, env_file_loaded=effective_loaded,
+        retry_errors=retry_errors,
+        hard_error_trip_count=hard_error_trip_count,
     )
     scenario_list = _select_scenarios(cfg, scenarios)
     out_dir = Path(cfg.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     budget_guard = BudgetGuard(cfg.budget_config())
-    scrub_key = _env_secret_for_scrub(env)
+    scrub_key = _env_secret_values_for_scrub(env, profile=cfg.profile)
+    breaker = ProviderCircuitBreaker(cfg.hard_error_trip_count)
     pacer = RequestPacer(cfg.min_request_interval_s)
+    send_opencode_session = (
+        cfg.profile == "frontier_opencode_go" and cfg.auth.mode == "env_key"
+    )
     client = OpenAICompatClient(
         base_url=cfg.base_url, model=cfg.requested_model,
         auth_mode=cfg.auth_requested, timeout_s=cfg.timeout_s,
@@ -1764,6 +1992,9 @@ def run_live(
         budget_guard=budget_guard,
         enable_reasoning_effort=cfg.enable_reasoning_effort,
         environ=env, pacer=pacer,
+        circuit_breaker=breaker,
+        key_env_names=cfg.key_env_names,
+        send_opencode_session=send_opencode_session,
     )
     store = CheckpointStore(out_dir / "checkpoints.jsonl")
     if not resume:
@@ -1771,7 +2002,9 @@ def run_live(
     elif not store.path.exists():
         store.truncate()
     all_existing = store.load_all_records() if resume else []
-    existing = store.load_completed() if resume else {}
+    existing = (
+        store.load_completed(retry_errors=cfg.retry_errors) if resume else {}
+    )
     if resume and all_existing:
         combined = _sum_budget_usage(all_existing)
         budget_guard.restore_from_snapshot(combined)
@@ -1820,11 +2053,20 @@ def run_live(
                     engine.finops_ledger = FinOpsLedger()
                     if arm == "v21_live_judge":
                         judge_budget_errors: list[HardBudgetExceededError] = []
+                        judge_provider_errors: list[BaseException] = []
                         live_backend = _build_env_overlay_judge_backend(
                             cfg, env,
                             int(policy.semantic_judge.max_output_tokens),
                             pacer=pacer, budget_guard=budget_guard,
                             budget_error_holder=judge_budget_errors,
+                            circuit_breaker=breaker,
+                            key_env_names=cfg.key_env_names,
+                            provider_error_holder=judge_provider_errors,
+                            opencode_session_id=(
+                                _opencode_session_id(cfg, arm, "judge")
+                                if send_opencode_session
+                                else None
+                            ),
                         )
                         engine.l35_backend = live_backend
                         budgeted_backend = BudgetedJudgeBackend(
@@ -1834,6 +2076,8 @@ def run_live(
                             ),
                             pacer=pacer,
                             budget_error_holder=judge_budget_errors,
+                            circuit_breaker=breaker,
+                            provider_error_holder=judge_provider_errors,
                         )
                         engine.l35_backend = budgeted_backend
                     warm_sid = f"rt2b-live-warmup-{arm}"
@@ -1869,6 +2113,13 @@ def run_live(
                             audit_path=audit_path, key_manager=key_manager,
                             scrub_key=scrub_key,
                             ranking_index=ranking_index,
+                            opencode_session_id=(
+                                _opencode_session_id(
+                                    cfg, arm, scenario.scenario_id
+                                )
+                                if send_opencode_session
+                                else None
+                            ),
                         )
                     except HardBudgetExceededError as exc:
                         after_snapshot = budget_guard.snapshot()
@@ -1878,10 +2129,11 @@ def run_live(
                         aborted = {
                             "aborted": True,
                             "aborted_reason": "hard_budget_stop",
-                            "error": scrub_secret(
-                                f"{type(exc).__name__}: {str(exc)}",
-                                scrub_key,
-                            )[:300],
+                            "error": _format_error_text(exc, scrub_key),
+                            "http_status": _error_http_status(exc),
+                            "provider_error_code": _error_provider_code(exc),
+                            "circuit_breaker_tripped": bool(breaker.tripped),
+                            "hard_error_count": int(breaker.hard_error_count),
                             "arm": arm,
                             "scenario_id": scenario.scenario_id,
                             "track": scenario.track,
@@ -1904,9 +2156,9 @@ def run_live(
                         aborted = _scrub_object(aborted, scrub_key)
                         store.append(aborted)
                         budget_stop_triggered = True
-                        budget_stop_reason = scrub_secret(
+                        budget_stop_reason = scrub_secrets(
                             str(exc), scrub_key
-                        )[:300]
+                        )[:ERROR_TEXT_MAX]
                         break
                     except (LLMClientConfigError, LLMClientError) as exc:
                         if _is_fatal_llm_error(exc):
@@ -1914,13 +2166,23 @@ def run_live(
                             delta = _delta_from_snapshots(
                                 before_snapshot, after_snapshot
                             )
+                            breaker_tripped_error = isinstance(
+                                exc, ProviderQuotaCircuitBreakerError
+                            )
                             fatal_aborted = {
                                 "aborted": True,
-                                "aborted_reason": "fatal_llm_error",
-                                "error": scrub_secret(
-                                    f"{type(exc).__name__}: {str(exc)}",
-                                    scrub_key,
-                                )[:300],
+                                "aborted_reason": (
+                                    "provider_quota_circuit_breaker"
+                                    if breaker_tripped_error
+                                    else "fatal_llm_error"
+                                ),
+                                "error": _format_error_text(exc, scrub_key),
+                                "http_status": _error_http_status(exc),
+                                "provider_error_code": _error_provider_code(
+                                    exc
+                                ),
+                                "circuit_breaker_tripped": bool(breaker.tripped),
+                                "hard_error_count": int(breaker.hard_error_count),
                                 "arm": arm,
                                 "scenario_id": scenario.scenario_id,
                                 "track": scenario.track,
@@ -1944,9 +2206,7 @@ def run_live(
                                 fatal_aborted, scrub_key
                             )
                             store.append(fatal_aborted)
-                            fatal_error = scrub_secret(
-                                f"{type(exc).__name__}: {exc}", scrub_key
-                            )[:500]
+                            fatal_error = _format_error_text(exc, scrub_key)
                             break
                         after_snapshot = budget_guard.snapshot()
                         delta = _delta_from_snapshots(
@@ -1983,10 +2243,11 @@ def run_live(
                             ),
                             "required_tools": list(scenario.required_tools),
                             "l5_metrics": None,
-                            "error": scrub_secret(
-                                f"{type(exc).__name__}: {str(exc)}",
-                                scrub_key,
-                            )[:500],
+                            "error": _format_error_text(exc, scrub_key),
+                            "http_status": _error_http_status(exc),
+                            "provider_error_code": _error_provider_code(exc),
+                            "circuit_breaker_tripped": bool(breaker.tripped),
+                            "hard_error_count": int(breaker.hard_error_count),
                             "timestamp_utc": datetime.now(
                                 timezone.utc
                             ).isoformat(),
@@ -2037,8 +2298,19 @@ def run_live(
                         "required_tools": list(scenario.required_tools),
                         "l5_metrics": raw.get("l5_metrics"),
                         "error": raw.get("error"),
+                        "http_status": raw.get("error_http_status"),
+                        "provider_error_code": raw.get(
+                            "error_provider_error_code"
+                        ),
                         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                     }
+                    if raw.get("error"):
+                        record["circuit_breaker_tripped"] = bool(
+                            breaker.tripped
+                        )
+                        record["hard_error_count"] = int(
+                            breaker.hard_error_count
+                        )
                     record = _scrub_object(record, scrub_key)
                     store.append(record)
                     completed_map[key] = record
@@ -2049,12 +2321,12 @@ def run_live(
                         pass
     except HardBudgetExceededError as exc:
         budget_stop_triggered = True
-        budget_stop_reason = scrub_secret(str(exc), scrub_key)[:300]
+        budget_stop_reason = scrub_secrets(
+            str(exc), scrub_key
+        )[:ERROR_TEXT_MAX]
     except (LLMClientConfigError, LLMClientError) as exc:
         if _is_fatal_llm_error(exc):
-            fatal_error = scrub_secret(
-                f"{type(exc).__name__}: {exc}", scrub_key
-            )[:500]
+            fatal_error = _format_error_text(exc, scrub_key)
         else:
             raise
     all_after = store.load_all_records()
@@ -2066,10 +2338,27 @@ def run_live(
             str(r.get("arm")), str(r.get("scenario_id"))
         ) in planned_key_set
     ]
-    completed_keys = set(completed_map.keys())
+    latest_by_key = {
+        (str(record.get("arm")), str(record.get("scenario_id"))): record
+        for record in dedupe_latest_records(all_after)
+    }
     completed_records = [
-        completed_map[key] for key in planned_keys if key in completed_map
+        latest_by_key[key]
+        for key in planned_keys
+        if key in latest_by_key
+        and not bool(latest_by_key[key].get("aborted"))
     ]
+    completed_keys = {
+        key
+        for key in planned_keys
+        if key in latest_by_key
+        and not bool(latest_by_key[key].get("aborted"))
+    }
+    present_keys = {
+        (str(r.get("arm")), str(r.get("scenario_id"))) for r in all_after
+    }
+    checkpoint_rows_total = len(all_after)
+    unique_runs_evaluated = len(present_keys & planned_key_set)
     parse_counts = dict(client.tool_call_parse_counts)
     if parse_counts.get("content_json_fallback", 0) > 0:
         parse_mode = "content_json_fallback"
@@ -2113,11 +2402,16 @@ def run_live(
         tested_commit=_tested_commit(),
         tested_tree_dirty=_git_tree_dirty(),
         generated_at=generated_at, client_stats=client_stats,
+        circuit_breaker_tripped=bool(breaker.tripped),
+        hard_error_count=int(breaker.hard_error_count),
+        circuit_breaker=breaker.snapshot(),
+        checkpoint_rows_total=checkpoint_rows_total,
+        unique_runs_evaluated=unique_runs_evaluated,
     )
-    secret_now = _env_secret_for_scrub(env)
+    secret_now = scrub_key
     summary = _scrub_object(summary, secret_now)
     report_text = render_report(summary, completed_records)
-    report_text = scrub_secret(report_text, secret_now)
+    report_text = scrub_secrets(report_text, secret_now)
     summary_path = out_dir / "rt2b_live_summary.json"
     report_path = out_dir / "RT2B_LIVE_REPORT.md"
     summary_path.write_text(
@@ -2423,7 +2717,17 @@ def _build_summary(
     fatal_error: str | None = None, tested_commit: str,
     tested_tree_dirty: bool = False, generated_at: str,
     client_stats: Mapping[str, Any] | None = None,
+    circuit_breaker_tripped: bool = False,
+    hard_error_count: int = 0,
+    circuit_breaker: Mapping[str, Any] | None = None,
+    checkpoint_rows_total: int | None = None,
+    unique_runs_evaluated: int | None = None,
 ) -> dict[str, Any]:
+    records = dedupe_latest_records(records)
+    if isinstance(fatal_error, str):
+        fatal_error = fatal_error[:ERROR_TEXT_MAX]
+    if isinstance(budget_stop_reason, str):
+        budget_stop_reason = budget_stop_reason[:ERROR_TEXT_MAX]
     stats = dict(client_stats or {})
     reasoning_effort_applied = bool(
         stats.get("reasoning_effort_applied", False)
@@ -2464,6 +2768,26 @@ def _build_summary(
         for r in aborted_scope
         if (str(r.get("arm")), str(r.get("scenario_id")))
         not in completed_key_set
+    }
+    if checkpoint_rows_total is None:
+        checkpoint_rows_total = len(records) + len(aborted_scope)
+    if unique_runs_evaluated is None:
+        unique_runs_evaluated = len(
+            completed_key_set
+            | {
+                (str(r.get("arm")), str(r.get("scenario_id")))
+                for r in aborted_scope
+            }
+        )
+    breaker_snapshot = dict(circuit_breaker) if isinstance(
+        circuit_breaker, Mapping
+    ) else {
+        "tripped": bool(circuit_breaker_tripped),
+        "trip_count": int(cfg.hard_error_trip_count),
+        "consecutive_hard_errors": 0,
+        "hard_error_count": int(hard_error_count),
+        "last_http_status": None,
+        "last_provider_error_code": None,
     }
     by_arm_records: dict[str, list[Mapping[str, Any]]] = {
         arm: [r for r in records if r.get("arm") == arm] for arm in cfg.arms
@@ -2560,6 +2884,7 @@ def _build_summary(
         fatal_error is None
         and error_runs == 0
         and not budget_stop_triggered
+        and not circuit_breaker_tripped
         and completed_runs == planned_runs
     )
     setup = {
@@ -2615,6 +2940,14 @@ def _build_summary(
         "base_url_host_only": cfg.base_url_host_only,
         "auth_mode_requested": cfg.auth_requested,
         "auth_mode_resolved": cfg.auth.mode,
+        "api_key_env": cfg.auth.api_key_env,
+        "retry_errors": bool(cfg.retry_errors),
+        "hard_error_trip_count": int(cfg.hard_error_trip_count),
+        "circuit_breaker_tripped": bool(circuit_breaker_tripped),
+        "hard_error_count": int(hard_error_count),
+        "circuit_breaker": breaker_snapshot,
+        "checkpoint_rows_total": int(checkpoint_rows_total),
+        "unique_runs_evaluated": int(unique_runs_evaluated),
         "temperature": cfg.temperature,
         "seed": cfg.seed,
         "max_turns": cfg.max_turns,
@@ -2768,6 +3101,24 @@ def render_report(
     lines.append(
         f"- Runs with errors: {int(summary.get('error_runs', 0) or 0)} | "
         f"aborted: {int(summary.get('aborted_runs', 0) or 0)}"
+    )
+    lines.append(
+        f"- Retry errors: "
+        f"`{str(bool(summary.get('retry_errors'))).lower()}` | "
+        f"Hard error trip count: "
+        f"{int(summary.get('hard_error_trip_count', 2) or 2)}"
+    )
+    lines.append(
+        f"- Circuit breaker: tripped="
+        f"`{str(bool(summary.get('circuit_breaker_tripped'))).lower()}` | "
+        f"hard_errors={int(summary.get('hard_error_count', 0) or 0)} | "
+        f"trip_count={int(summary.get('hard_error_trip_count', 2) or 2)}"
+    )
+    lines.append(
+        f"- Checkpoint rows total: "
+        f"{int(summary.get('checkpoint_rows_total', 0) or 0)} | "
+        f"Unique runs evaluated: "
+        f"{int(summary.get('unique_runs_evaluated', 0) or 0)}"
     )
     lines.append("")
     if summary.get("fatal_error"):
@@ -3066,6 +3417,17 @@ def render_report(
     if summary.get("budget_stop_triggered"):
         lines.append(
             "- Hard budget stop triggered; partial report flushed with no traceback."
+        )
+    if summary.get("circuit_breaker_tripped"):
+        lines.append(
+            "- Provider hard-error circuit breaker tripped; remaining runs "
+            "were aborted and not executed."
+        )
+    if summary.get("retry_errors"):
+        lines.append(
+            "- `--retry-errors` was enabled: latest-wins checkpoints were used; "
+            "previously errored runs were re-executed and deduplicated in "
+            "metrics."
         )
     lines.append("")
     return "\n".join(lines)

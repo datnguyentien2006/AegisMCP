@@ -13,9 +13,10 @@ from typing import Any
 from aegismcp.eval.rt2b_live.budget_guard import HardBudgetExceededError
 from aegismcp.eval.rt2b_live.llm_client import (
     AUTH_MODES,
+    ERROR_TEXT_MAX,
     LLMClientError,
-    read_env_api_key,
-    scrub_secret,
+    collect_env_secret_values,
+    scrub_secrets,
 )
 from aegismcp.eval.rt2b_live.runner import (
     ARMS,
@@ -37,8 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
             "RT-2B-Live budgeted live evaluation harness (no_defense, v21_det, "
             "v21_live_judge). Use proxy_managed with a loopback blind proxy for "
             "zero-credential runs, or --profile tokenharbor with --env-file "
-            "<path> (defaults to the repo env file) for TokenHarbor. No secret "
-            "key CLI flag is provided."
+            "<path> (defaults to the repo env file) for TokenHarbor. Direct "
+            "OpenCode Go runs use --profile frontier_opencode_go --auth-mode "
+            "env_key --env-file <path>. No secret key CLI flag is provided."
         ),
     )
     parser.add_argument("--profile", choices=PROFILES,
@@ -72,6 +74,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--judge-timeout-ms", type=float, default=30000.0)
     parser.add_argument("--env-file", default=None)
     parser.add_argument("--env-override", action="store_true")
+    parser.add_argument(
+        "--retry-errors", action="store_true",
+        help="re-execute runs whose latest checkpoint row errored/aborted",
+    )
+    parser.add_argument(
+        "--hard-error-trip-count", type=int, default=2,
+        help="consecutive provider hard errors before the circuit breaker trips",
+    )
     parser.add_argument("--price-input-per-1m-usd", type=float, default=0.0)
     parser.add_argument("--price-output-per-1m-usd", type=float, default=0.0)
     parser.add_argument("--price-reasoning-per-1m-usd", type=float, default=0.0)
@@ -86,8 +96,11 @@ def _float_arg(args: Any, name: str, default: float) -> float:
 def _safe_error_payload(
     exc: BaseException, environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    key, _name = read_env_api_key(os.environ if environ is None else environ)
-    message = scrub_secret(f"{type(exc).__name__}: {exc}", key)[:500]
+    env = os.environ if environ is None else environ
+    secrets = collect_env_secret_values(env)
+    message = scrub_secrets(f"{type(exc).__name__}: {exc}", secrets)[
+        :ERROR_TEXT_MAX
+    ]
     return {
         "ok": False,
         "error_type": type(exc).__name__,
@@ -113,6 +126,8 @@ def main(argv: Any = None, *, parser: argparse.ArgumentParser | None = None) -> 
         args = argv
     else:
         args = (parser or build_parser()).parse_args(argv)
+    hard_trip_raw = getattr(args, "hard_error_trip_count", 2)
+    hard_trip_count = 2 if hard_trip_raw is None else int(hard_trip_raw)
     try:
         env, env_file_loaded = load_run_env(
             getattr(args, "profile", "frontier_opencode_go"),
@@ -170,16 +185,22 @@ def main(argv: Any = None, *, parser: argparse.ArgumentParser | None = None) -> 
             env_file=None,
             env_override=bool(getattr(args, "env_override", False)),
             env_file_loaded=env_file_loaded,
+            retry_errors=bool(getattr(args, "retry_errors", False)),
+            hard_error_trip_count=hard_trip_count,
         )
         out = Path(getattr(args, "output_dir", "artifacts/v2.1/rt2b_live"))
         budget_stopped = bool(summary.get("budget_stop_triggered"))
         error_runs = int(summary.get("error_runs", 0) or 0)
         fatal_error = summary.get("fatal_error")
+        circuit_breaker_tripped = bool(
+            summary.get("circuit_breaker_tripped", False)
+        )
         ok = (
             bool(summary.get("ok", True))
             and fatal_error is None
             and error_runs == 0
             and not budget_stopped
+            and not circuit_breaker_tripped
         )
         status = {
             "ok": ok,
@@ -196,6 +217,18 @@ def main(argv: Any = None, *, parser: argparse.ArgumentParser | None = None) -> 
             "budget_stop_reason": summary.get("budget_stop_reason"),
             "env_file_loaded": summary.get("env_file_loaded", False),
             "min_request_interval_s": summary.get("min_request_interval_s", 0.0),
+            "retry_errors": bool(summary.get("retry_errors", False)),
+            "hard_error_trip_count": int(
+                summary.get("hard_error_trip_count", 2) or 2
+            ),
+            "circuit_breaker_tripped": circuit_breaker_tripped,
+            "hard_error_count": int(summary.get("hard_error_count", 0) or 0),
+            "checkpoint_rows_total": int(
+                summary.get("checkpoint_rows_total", 0) or 0
+            ),
+            "unique_runs_evaluated": int(
+                summary.get("unique_runs_evaluated", 0) or 0
+            ),
         }
         print(json.dumps(status, indent=2, sort_keys=True, ensure_ascii=False))
         return 2 if not ok else 0

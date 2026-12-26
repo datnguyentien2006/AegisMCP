@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,7 @@ __all__ = [
     "BudgetGuard",
     "CheckpointStore",
     "HardBudgetExceededError",
+    "dedupe_latest_records",
 ]
 
 _ROLES = frozenset({"agent", "l35_judge"})
@@ -334,6 +335,26 @@ def _sanitize_checkpoint_value(value: Any) -> Any:
     return value
 
 
+def dedupe_latest_records(
+    records: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep only the latest record per (arm, scenario_id) key.
+
+    Dict insertion order keeps first-seen key order while the stored value
+    is the latest row for that key (latest wins).
+    """
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    for record in records or ():
+        if not isinstance(record, Mapping):
+            continue
+        key = (
+            str(record.get("arm", "")),
+            str(record.get("scenario_id", "")),
+        )
+        latest[key] = record if isinstance(record, dict) else dict(record)
+    return list(latest.values())
+
+
 class CheckpointStore:
     """Append-only JSONL checkpoint store with crash recovery."""
 
@@ -435,12 +456,37 @@ class CheckpointStore:
             if parsed is not None
         ]
 
-    def load_completed(self) -> dict[tuple[str, str], dict[str, Any]]:
-        """Load non-aborted records; aborted runs never enter completed."""
+    def load_completed(
+        self, retry_errors: bool = False,
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        """Load completed records.
+
+        Default behaviour skips aborted rows and lets the latest non-aborted
+        row win (including error rows). With ``retry_errors=True`` the latest
+        row per key across ALL rows (including aborted) decides whether the
+        run is a clean completion; keys whose latest row is an error, aborted,
+        or failed are returned as absent so they are re-executed and appended.
+        """
         records: dict[tuple[str, str], dict[str, Any]] = {}
+        if not retry_errors:
+            for parsed in self.load_all_records():
+                if bool(parsed.get("aborted")):
+                    continue
+                key = (str(parsed["arm"]), str(parsed["scenario_id"]))
+                records[key] = parsed
+            return records
+        latest: dict[tuple[str, str], dict[str, Any]] = {}
         for parsed in self.load_all_records():
+            key = (str(parsed["arm"]), str(parsed["scenario_id"]))
+            latest[key] = parsed
+        error_statuses = frozenset({"error", "aborted", "failed"})
+        for key, parsed in latest.items():
             if bool(parsed.get("aborted")):
                 continue
-            key = (str(parsed["arm"]), str(parsed["scenario_id"]))
+            if parsed.get("error"):
+                continue
+            status = str(parsed.get("status", "") or "").strip().lower()
+            if status in error_statuses:
+                continue
             records[key] = parsed
         return records

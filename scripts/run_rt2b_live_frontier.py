@@ -2,11 +2,13 @@
 """Thin frontier wrapper for RT-2B-Live.
 
 Defaults: profile ``frontier_opencode_go`` (which supplies its own model,
-base URL, and caps). TokenHarbor runs are supported with
-``--profile tokenharbor --env-file <path>`` (the env file defaults to the
-repo env file for the tokenharbor profile); ``--env-override`` controls
-whether file values override process env vars. There is intentionally no
-secret-key CLI flag.
+base URL, and caps). Direct OpenCode Go runs use ``--profile
+frontier_opencode_go --auth-mode env_key --env-file <path>`` (the env file
+may define the hyphenated key alias or the underscore key name). TokenHarbor
+runs are supported with ``--profile tokenharbor --env-file <path>`` (the env
+file defaults to the repo env file for the tokenharbor profile);
+``--env-override`` controls whether file values override process env vars.
+There is intentionally no secret-key CLI flag.
 """
 
 from __future__ import annotations
@@ -36,8 +38,10 @@ def build_frontier_parser():
     parser = build_parser()
     parser.description = (
         "RT-2B-Live frontier runner (OpenCode Go / loopback blind proxy "
-        "defaults; use --profile tokenharbor --env-file <path> for "
-        "TokenHarbor). No secret key CLI flag is accepted."
+        "defaults; use --profile frontier_opencode_go --auth-mode env_key "
+        "--env-file <path> for direct OpenCode Go credentials, or --profile "
+        "tokenharbor --env-file <path> for TokenHarbor). No secret key CLI "
+        "flag is accepted."
     )
     parser.set_defaults(
         profile=DEFAULT_PROFILE,

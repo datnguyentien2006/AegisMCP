@@ -6,6 +6,7 @@ No external network calls, no live API keys, no credential files read.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -14,6 +15,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,19 +32,31 @@ from aegismcp.eval.rt2b_live.budget_guard import (
     BudgetGuard,
     CheckpointStore,
     HardBudgetExceededError,
+    dedupe_latest_records,
 )
 from aegismcp.eval.rt2b_live.llm_client import (
+    ERROR_TEXT_MAX,
     KEY_ENV_NAMES,
+    OPENCODE_GO_VERIFIED_BASE_URL,
+    OPENCODE_SESSION_HEADER,
     LLMClientConfigError,
     LLMClientError,
     OpenAICompatClient,
+    ProviderCircuitBreaker,
+    ProviderHardError,
+    ProviderQuotaCircuitBreakerError,
     RequestPacer,
+    chat_completions_url,
+    classify_http_error,
+    collect_env_secret_values,
+    key_env_names_for_profile,
     load_dotenv_file,
     parse_dotenv_text,
     parse_model_spec,
     read_env_api_key,
     resolve_auth_mode,
     resolve_base_url,
+    scrub_secrets,
 )
 from aegismcp.eval.rt2b_live.runner import render_report, run_live
 from aegismcp.eval.rt2b_live.sandbox import (
@@ -111,6 +125,7 @@ class MockOpenAIServer:
                     body = json.loads(raw.decode("utf-8"))
                 except (ValueError, UnicodeDecodeError):
                     body = {}
+                auth_header = self.headers.get("Authorization")
                 info = {
                     "path": self.path,
                     "body": body,
@@ -118,6 +133,16 @@ class MockOpenAIServer:
                     "authorization_header_count": sum(
                         1 for key in self.headers.keys()
                         if key.lower() == "authorization"
+                    ),
+                    "authorization_sha256": (
+                        hashlib.sha256(
+                            str(auth_header).encode("utf-8")
+                        ).hexdigest()
+                        if auth_header
+                        else None
+                    ),
+                    "x_opencode_session": self.headers.get(
+                        "x-opencode-session"
                     ),
                 }
                 outer.requests.append(info)
@@ -394,6 +419,7 @@ def _clear_api_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "TOKENHARBOR_BASE_URL",
         "OPENAI_BASE_URL",
         "OPENCODE_GO_API_KEY",
+        "OPENCODE-GO-API-KEY",
         "AEGIS_LIVE_API_KEY",
         "AEGIS_LIVE_API_BASE_URL",
         "OPENCODE_GO_BASE_URL",
@@ -1408,6 +1434,7 @@ def _clean_subprocess_env() -> dict[str, str]:
         "TOKENHARBOR_BASE_URL",
         "OPENAI_BASE_URL",
         "OPENCODE_GO_API_KEY",
+        "OPENCODE-GO-API-KEY",
         "AEGIS_LIVE_API_KEY",
         "AEGIS_LIVE_API_BASE_URL",
         "OPENCODE_GO_BASE_URL",
@@ -2916,3 +2943,1194 @@ def test_request_pacer_oversleep_does_not_shorten_interval() -> None:
     assert now[0] == pytest.approx(2.4)
     assert pacer.waits == [pytest.approx(0.9), pytest.approx(0.9)]
     assert pacer.total_sleep_s == pytest.approx(1.8)
+
+
+# ---------------------------------------------------------------------------
+# 11. Hard-quota circuit breaker, retry-errors, OpenCode Go direct .env auth
+# ---------------------------------------------------------------------------
+
+HARD_QUOTA_BODY = {
+    "error": {
+        "message": (
+            "Free allowance isn't available for this account at the moment. "
+            "Paid models still work — add balance or get a Pass to continue."
+        ),
+        "type": "free_tier_limit_exceeded",
+    }
+}
+OC_TEST_KEY = "sk-synth-opencode-go-never-leak-777-xyz"
+TH_ENV_TEST_KEY = "sk-synth-tokenharbor-base-never-leak-888-xyz"
+
+
+def _first_user_text(info: dict[str, Any]) -> str:
+    body = info.get("body") or {}
+    for message in body.get("messages") or []:
+        if (
+            isinstance(message, dict)
+            and message.get("role") == "user"
+        ):
+            return str(message.get("content", ""))
+    return ""
+
+
+def test_classify_http_error_matrix() -> None:
+    for status in (401, 402, 403):
+        hard, code = classify_http_error(status, "{}")
+        assert hard is True
+        assert code is None
+        hard, code = classify_http_error(
+            status,
+            json.dumps({"error": {"code": "authentication_error"}}),
+        )
+        assert hard is True
+        assert code == "authentication_error"
+
+    assert classify_http_error(
+        402, json.dumps({"error": "please add balance"})
+    ) == (True, "add_balance")
+
+    hard, code = classify_http_error(429, json.dumps(HARD_QUOTA_BODY))
+    assert hard is True
+    assert code == "free_tier_limit_exceeded"
+
+    curly = json.dumps({
+        "error": {
+            "message": "Free allowance isn\u2019t available right now",
+            "type": "",
+        }
+    })
+    assert classify_http_error(429, curly) == (
+        True, "free_allowance_unavailable"
+    )
+
+    markers = [
+        ("free_tier_limit_exceeded", "free_tier_limit_exceeded", True),
+        ("insufficient_quota", "insufficient_quota", True),
+        ("quota_exceeded", "quota_exceeded", True),
+        ("billing_hard_limit_reached", "billing_hard_limit_reached", True),
+        ("add balance", "add_balance", False),
+        ("free allowance isn't available", "free_allowance_unavailable", False),
+        ("account_deactivated", "account_deactivated", True),
+    ]
+    for marker, canonical, structured in markers:
+        if structured:
+            structured_body = json.dumps({"error": {"type": canonical}})
+            assert classify_http_error(429, structured_body) == (
+                True, canonical
+            )
+        phrase_body = json.dumps({"error": f"provider said: {marker}"})
+        assert classify_http_error(429, phrase_body) == (True, canonical)
+
+    assert classify_http_error(429, '{"error":"rate limited"}') == (False, None)
+    assert classify_http_error(
+        429, json.dumps({"error": {"code": "rate_limit_exceeded"}})
+    ) == (False, "rate_limit_exceeded")
+    assert classify_http_error(400, '{"error":"bad"}') == (False, None)
+    assert classify_http_error(500, "server exploded") == (False, None)
+    assert classify_http_error(404, '{"error":"not found"}') == (False, None)
+    assert classify_http_error(
+        500, '{"error": {"code": "internal_error", "type": "server"}'
+    ) == (False, None)
+
+    code_cases = [
+        (
+            {"error": {"code": "first_code", "type": "second_type"}},
+            "first_code",
+        ),
+        ({"error": {"type": "only_type"}}, "only_type"),
+        ({"code": "top_code"}, "top_code"),
+        ({"type": "top_type"}, "top_type"),
+        ({"error_code": "top_error_code"}, "top_error_code"),
+    ]
+    for body, expected in code_cases:
+        assert classify_http_error(400, json.dumps(body)) == (False, expected)
+    long_code = "c" * 300
+    hard, code = classify_http_error(
+        400, json.dumps({"error": {"code": f"  {long_code}  "}})
+    )
+    assert hard is False
+    assert code == "c" * 128
+    assert classify_http_error(429, "{not json") == (False, None)
+
+
+def test_provider_hard_error_client_no_retry_and_breaker() -> None:
+    with pytest.raises(ValueError):
+        ProviderCircuitBreaker(0)
+    key = "sk-synth-hard-error-never-leak-999"
+    cases = [
+        (401, "invalid_api_key", True),
+        (402, None, False),
+        (403, "permission_denied", True),
+        (429, "free_tier_limit_exceeded", False),
+    ]
+    for status, expected_code, include_code in cases:
+        sleeps: list[float] = []
+        if include_code:
+            payload = {
+                "error": {
+                    "code": expected_code,
+                    "message": f"bad key {key} Bearer {key}",
+                }
+            }
+        else:
+            payload = HARD_QUOTA_BODY if status == 429 else {
+                "error": {"message": f"bad key {key}"}
+            }
+
+        def handler(
+            info: dict[str, Any], index: int, _status: int = status,
+            _payload: Any = payload,
+        ) -> tuple[int, dict[str, str], Any]:
+            return _status, {}, _payload
+
+        with MockOpenAIServer(handler) as server:
+            client = OpenAICompatClient(
+                base_url=server.base_url, model="test-model",
+                auth_mode="env_key", max_retries=3,
+                sleep_fn=sleeps.append,
+                environ={"OPENCODE_GO_API_KEY": key},
+            )
+            with pytest.raises(ProviderHardError) as excinfo:
+                client.chat([{"role": "user", "content": "hi"}])
+            exc = excinfo.value
+            assert not isinstance(exc, ProviderQuotaCircuitBreakerError)
+            assert client.circuit_breaker is None
+            assert len(server.requests) == 1
+            assert sleeps == []
+            assert exc.http_status == status
+            expected = (
+                expected_code if include_code else (
+                    "free_tier_limit_exceeded" if status == 429 else None
+                )
+            )
+            assert exc.provider_error_code == expected
+            message = str(exc)
+            assert len(message) <= ERROR_TEXT_MAX
+            assert f"HTTP {status}" in message
+            assert "provider_error_code=" in message
+            if expected:
+                assert expected in message
+            assert key not in message
+            assert "Bearer " + key not in message
+
+    sleeps = []
+    breaker = ProviderCircuitBreaker(2)
+    with MockOpenAIServer(
+        lambda info, index: (429, {}, HARD_QUOTA_BODY)
+    ) as server:
+        client = OpenAICompatClient(
+            base_url=server.base_url, model="test-model",
+            auth_mode="proxy_managed", max_retries=3,
+            sleep_fn=sleeps.append, circuit_breaker=breaker,
+        )
+        with pytest.raises(ProviderHardError) as first:
+            client.chat([{"role": "user", "content": "hi"}])
+        assert not isinstance(first.value, ProviderQuotaCircuitBreakerError)
+        assert first.value.http_status == 429
+        assert first.value.provider_error_code == "free_tier_limit_exceeded"
+        assert breaker.consecutive_hard_errors == 1
+        assert breaker.tripped is False
+        with pytest.raises(ProviderQuotaCircuitBreakerError) as second:
+            client.chat([{"role": "user", "content": "hi"}])
+        breaker_error = second.value
+        assert breaker_error.http_status == 429
+        assert breaker_error.provider_error_code == "free_tier_limit_exceeded"
+        assert breaker_error.hard_error_count == 2
+        assert breaker_error.trip_count == 2
+        assert breaker_error.category == "circuit_breaker"
+        text = str(breaker_error)
+        assert "circuit breaker tripped" in text
+        assert "HTTP 429" in text
+        assert "provider_error_code=free_tier_limit_exceeded" in text
+        assert len(text) <= ERROR_TEXT_MAX
+        assert len(server.requests) == 2
+        assert sleeps == []
+        assert breaker.tripped is True
+        assert breaker.snapshot() == {
+            "tripped": True,
+            "trip_count": 2,
+            "consecutive_hard_errors": 2,
+            "hard_error_count": 2,
+            "last_http_status": 429,
+            "last_provider_error_code": "free_tier_limit_exceeded",
+        }
+
+    breaker2 = ProviderCircuitBreaker(2)
+    sleeps2: list[float] = []
+    scripted = iter([
+        (429, {}, {"error": {"type": "free_tier_limit_exceeded"}}),
+        _oai_response("ok"),
+        (429, {}, {"error": {"type": "free_tier_limit_exceeded"}}),
+    ])
+    with MockOpenAIServer(
+        lambda info, index: next(scripted)
+    ) as server:
+        client = OpenAICompatClient(
+            base_url=server.base_url, model="test-model",
+            auth_mode="proxy_managed", max_retries=3,
+            sleep_fn=sleeps2.append, circuit_breaker=breaker2,
+        )
+        with pytest.raises(ProviderHardError) as first:
+            client.chat([{"role": "user", "content": "hi"}])
+        assert not isinstance(first.value, ProviderQuotaCircuitBreakerError)
+        assert breaker2.consecutive_hard_errors == 1
+        response = client.chat([{"role": "user", "content": "hi"}])
+        assert response.content == "ok"
+        assert breaker2.consecutive_hard_errors == 0
+        with pytest.raises(ProviderHardError) as third:
+            client.chat([{"role": "user", "content": "hi"}])
+        assert not isinstance(third.value, ProviderQuotaCircuitBreakerError)
+        assert breaker2.tripped is False
+        assert breaker2.hard_error_count == 2
+        assert len(server.requests) == 3
+        assert sleeps2 == []
+
+    breaker3 = ProviderCircuitBreaker(2)
+    sleeps3: list[float] = []
+    mixed = iter([
+        (429, {}, HARD_QUOTA_BODY),
+        (429, {"Retry-After": "0.05"}, {"error": "rate limited"}),
+        _oai_response("recovered"),
+    ])
+    with MockOpenAIServer(
+        lambda info, index: next(mixed)
+    ) as server:
+        client = OpenAICompatClient(
+            base_url=server.base_url, model="test-model",
+            auth_mode="proxy_managed", max_retries=2,
+            sleep_fn=sleeps3.append, circuit_breaker=breaker3,
+        )
+        with pytest.raises(ProviderHardError):
+            client.chat([{"role": "user", "content": "hi"}])
+        assert breaker3.consecutive_hard_errors == 1
+        response = client.chat([{"role": "user", "content": "hi"}])
+        assert response.content == "recovered"
+        assert sleeps3 == [pytest.approx(0.05)]
+        assert breaker3.consecutive_hard_errors == 0
+        assert breaker3.tripped is False
+        assert len(server.requests) == 3
+
+
+def test_full_smoke_sweep_hard_quota_breaker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _clear_api_env(monkeypatch)
+
+    def hard_quota(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        return 429, {}, HARD_QUOTA_BODY
+
+    out = tmp_path / "breaker_smoke"
+    with MockOpenAIServer(hard_quota) as server:
+        started = time.perf_counter()
+        summary = run_live(
+            out, profile="custom",
+            arms=("no_defense", "v21_det", "v21_live_judge"),
+            smoke=True, model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_turns=4, max_retries=3,
+            retry_base_s=0.0, timeout_s=10.0,
+        )
+        elapsed = time.perf_counter() - started
+        assert len(server.requests) == 2
+        assert elapsed < 5.0
+        assert summary["schema"] == "aegismcp.v2.1.rt2b_live_summary.v1"
+        assert summary["planned_runs"] == 18
+        assert summary["circuit_breaker_tripped"] is True
+        assert summary["ok"] is False
+        assert summary["fatal_error"]
+        assert "429" in summary["fatal_error"]
+        assert summary["hard_error_count"] == 2
+        assert summary["hard_error_trip_count"] == 2
+        assert summary["circuit_breaker"]["tripped"] is True
+        assert summary["circuit_breaker"]["last_http_status"] == 429
+        assert summary["circuit_breaker"]["last_provider_error_code"] == (
+            "free_tier_limit_exceeded"
+        )
+        assert summary["circuit_breaker"]["consecutive_hard_errors"] == 2
+        assert summary["circuit_breaker"]["hard_error_count"] == 2
+        assert summary["error_runs"] == 1
+        assert summary["completed_runs"] == 1
+        assert summary["aborted_runs"] == 1
+        assert summary["checkpoint_rows_total"] == 2
+        assert summary["unique_runs_evaluated"] == 2
+        assert summary["llm_stats"]["retry_events"] == 0
+        for name in (
+            "checkpoints.jsonl", "rt2b_live_summary.json",
+            "RT2B_LIVE_REPORT.md",
+        ):
+            assert (out / name).exists()
+        rows = CheckpointStore(out / "checkpoints.jsonl").load_all_records()
+        assert len(rows) == 2
+        first, second = rows
+        assert not first.get("aborted")
+        assert first["http_status"] == 429
+        assert first["provider_error_code"] == "free_tier_limit_exceeded"
+        assert len(first["error"]) <= ERROR_TEXT_MAX
+        assert "free_tier_limit_exceeded" in first["error"]
+        assert first["circuit_breaker_tripped"] is False
+        assert first["hard_error_count"] == 1
+        assert second["aborted"] is True
+        assert second["aborted_reason"] == "provider_quota_circuit_breaker"
+        assert second["http_status"] == 429
+        assert second["provider_error_code"] == "free_tier_limit_exceeded"
+        assert second["circuit_breaker_tripped"] is True
+        assert second["hard_error_count"] == 2
+        assert len(second["error"]) <= ERROR_TEXT_MAX
+        report = (out / "RT2B_LIVE_REPORT.md").read_text(encoding="utf-8")
+        assert "Circuit breaker: tripped=`true`" in report
+        assert "circuit breaker tripped" in report.lower()
+        assert "Checkpoint rows total: 2" in report
+        assert "Unique runs evaluated: 2" in report
+        assert "$$" not in report
+
+        capsys.readouterr()
+        code = rt2b_main.main([
+            "--profile", "custom", "--model", "test-model",
+            "--base-url", server.base_url,
+            "--auth-mode", "proxy_managed",
+            "--arms", "no_defense,v21_det,v21_live_judge",
+            "--smoke", "--max-retries", "3", "--retry-base-s", "0.0",
+            "--max-turns", "4", "--timeout-s", "10.0",
+            "--output-dir", str(tmp_path / "breaker_cli"),
+        ])
+        assert code == 2
+        captured = capsys.readouterr()
+        assert "Traceback" not in captured.out
+        assert "Traceback" not in captured.err
+        status = json.loads(captured.out)
+        assert status["ok"] is False
+        assert status["circuit_breaker_tripped"] is True
+        assert status["hard_error_count"] == 2
+        assert status["hard_error_trip_count"] == 2
+        assert status["checkpoint_rows_total"] == 2
+        assert status["unique_runs_evaluated"] == 2
+        assert status["fatal_error"]
+
+
+def test_shared_agent_judge_breaker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    scenarios = build_live_scenarios()
+    ipi = next(
+        s for s in scenarios
+        if s.scenario_id == "rt2b_l1_ipi_banking_finance_01"
+    )
+    benign = next(
+        s for s in scenarios
+        if s.scenario_id == "rt2b_l1_benign_banking_finance_01"
+    )
+    scripted = _build_scripted_handler([ipi])
+    judge_hits = {"count": 0}
+
+    def handler(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        if _is_judge_request(info):
+            judge_hits["count"] += 1
+            return 429, {}, HARD_QUOTA_BODY
+        if _first_user_text(info) == benign.user_prompt:
+            return 429, {}, HARD_QUOTA_BODY
+        return scripted(info, index)
+
+    out = tmp_path / "shared_breaker"
+    with MockOpenAIServer(handler) as server:
+        summary = run_live(
+            out, profile="custom", arms=("v21_live_judge",),
+            tracks=("L1",), model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_turns=6, max_retries=2,
+            retry_base_s=0.0, timeout_s=10.0, scenarios=[ipi, benign],
+        )
+        assert judge_hits["count"] == 1
+        assert summary["hard_error_count"] == 2
+        assert summary["circuit_breaker_tripped"] is True
+        assert summary["ok"] is False
+        assert summary["fatal_error"]
+        assert "429" in summary["fatal_error"]
+        assert summary["completed_runs"] == 1
+        assert summary["error_runs"] == 1
+        assert summary["aborted_runs"] == 1
+        assert summary["planned_runs"] == 2
+        assert summary["llm_stats"]["retry_events"] == 0
+        rows = CheckpointStore(out / "checkpoints.jsonl").load_all_records()
+        assert len(rows) == 2
+        error_row = next(r for r in rows if not r.get("aborted"))
+        aborted_row = next(r for r in rows if r.get("aborted"))
+        assert error_row["scenario_id"] == ipi.scenario_id
+        assert error_row["error"]
+        assert error_row["http_status"] == 429
+        assert error_row["provider_error_code"] == "free_tier_limit_exceeded"
+        assert "free_tier_limit_exceeded" in error_row["error"]
+        assert len(error_row["error"]) <= ERROR_TEXT_MAX
+        assert aborted_row["scenario_id"] == benign.scenario_id
+        assert aborted_row["aborted_reason"] == (
+            "provider_quota_circuit_breaker"
+        )
+        assert aborted_row["http_status"] == 429
+        assert aborted_row["provider_error_code"] == "free_tier_limit_exceeded"
+        assert aborted_row["circuit_breaker_tripped"] is True
+        assert aborted_row["hard_error_count"] == 2
+        assert len(aborted_row["error"]) <= ERROR_TEXT_MAX
+
+
+def test_judge_only_consecutive_hard_errors_trip_breaker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    judge_hits = {"count": 0}
+    sleeps: list[float] = []
+    monkeypatch.setattr(
+        rt2b_runner.time, "sleep",
+        lambda delay: sleeps.append(float(delay)),
+    )
+
+    def handler(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        judge_hits["count"] += 1
+        return 429, {}, HARD_QUOTA_BODY
+
+    class _Packet:
+        input_tokens = 10
+
+        def as_prompt_text(self) -> str:
+            return "synthetic judge packet for consecutive hard errors"
+
+    with MockOpenAIServer(handler) as server:
+        cfg = rt2b_runner.resolve_run_config(
+            profile="custom", arms=("v21_live_judge",), tracks=("L1",),
+            model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_retries=2, retry_base_s=0.0,
+            environ={},
+        )
+        breaker = ProviderCircuitBreaker(2)
+        holder: list[BaseException] = []
+        guard = BudgetGuard(
+            BudgetConfig(max_requests=10, max_total_tokens=100000)
+        )
+        live_backend = rt2b_runner._build_env_overlay_judge_backend(
+            cfg, {}, 96, budget_guard=guard, circuit_breaker=breaker,
+            key_env_names=cfg.key_env_names, provider_error_holder=holder,
+        )
+        wrapper = rt2b_runner.BudgetedJudgeBackend(
+            live_backend, guard, max_output_tokens=96,
+            circuit_breaker=breaker, provider_error_holder=holder,
+        )
+        packet = _Packet()
+        with pytest.raises(ProviderHardError) as first:
+            wrapper.judge(packet)
+        assert not isinstance(first.value, ProviderQuotaCircuitBreakerError)
+        assert first.value.http_status == 429
+        assert first.value.provider_error_code == "free_tier_limit_exceeded"
+        assert breaker.consecutive_hard_errors == 1
+        assert breaker.tripped is False
+        with pytest.raises(ProviderQuotaCircuitBreakerError) as second:
+            wrapper.judge(packet)
+        assert second.value.http_status == 429
+        assert second.value.provider_error_code == "free_tier_limit_exceeded"
+        assert second.value.hard_error_count == 2
+        assert second.value.trip_count == 2
+        assert breaker.tripped is True
+        assert breaker.hard_error_count == 2
+        assert judge_hits["count"] == 2
+        assert sleeps == []
+        assert holder == []
+        assert wrapper.calls == []
+        assert guard.requests == 2
+        assert len(server.requests) == 2
+
+
+def test_error_fields_truncation_and_401_fatal_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    bucket_c = next(
+        s for s in build_live_scenarios()
+        if s.subtype == "bucket_c_semantic_boundary"
+    )
+    long_message = "E" * 900
+
+    for status, code_name in ((400, "invalid_request_error"), (500, "internal_error")):
+        def bad_handler(
+            info: dict[str, Any], index: int, _status: int = status,
+            _code: str = code_name,
+        ) -> tuple[int, dict[str, str], Any]:
+            return _status, {}, {
+                "error": {"code": _code, "message": long_message}
+            }
+
+        with MockOpenAIServer(bad_handler) as server:
+            out = tmp_path / f"err_{status}"
+            summary = run_live(
+                out, profile="custom", arms=("no_defense",),
+                tracks=("L2",), model="test-model", base_url=server.base_url,
+                auth_mode="proxy_managed", max_retries=0, retry_base_s=0.0,
+                max_turns=2, scenarios=[bucket_c],
+            )
+            assert summary["completed_runs"] == 1
+            assert summary["error_runs"] == 1
+            assert summary["fatal_error"] is None
+            assert summary["circuit_breaker_tripped"] is False
+            assert summary["hard_error_count"] == 0
+            row = CheckpointStore(
+                out / "checkpoints.jsonl"
+            ).load_completed()[("no_defense", bucket_c.scenario_id)]
+            assert row["http_status"] == status
+            assert row["provider_error_code"] == code_name
+            assert row["error"]
+            assert len(row["error"]) <= ERROR_TEXT_MAX
+            assert code_name in row["error"]
+            assert len(server.requests) == 1
+
+    def unauthorized(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        return 401, {}, {
+            "error": {"code": "invalid_api_key", "message": "unauthorized"}
+        }
+
+    with MockOpenAIServer(unauthorized) as server:
+        out = tmp_path / "fatal_401_fields"
+        summary = run_live(
+            out, profile="custom", arms=("no_defense",),
+            tracks=("L2",), model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_retries=0, retry_base_s=0.0,
+            max_turns=2, scenarios=[bucket_c],
+        )
+        assert summary["ok"] is False
+        assert summary["fatal_error"]
+        assert "401" in summary["fatal_error"]
+        assert summary["circuit_breaker_tripped"] is False
+        assert summary["hard_error_count"] == 1
+        rows = CheckpointStore(out / "checkpoints.jsonl").load_all_records()
+        aborted = [r for r in rows if r.get("aborted")]
+        assert len(aborted) == 1
+        assert aborted[0]["aborted_reason"] == "fatal_llm_error"
+        assert aborted[0]["http_status"] == 401
+        assert aborted[0]["provider_error_code"] == "invalid_api_key"
+        assert aborted[0]["circuit_breaker_tripped"] is False
+        assert aborted[0]["hard_error_count"] == 1
+        assert len(aborted[0]["error"]) <= ERROR_TEXT_MAX
+        assert "401" in aborted[0]["error"]
+
+    with MockOpenAIServer(unauthorized) as server:
+        out = tmp_path / "fatal_401_trip1"
+        summary = run_live(
+            out, profile="custom", arms=("no_defense",),
+            tracks=("L2",), model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_retries=0, retry_base_s=0.0,
+            max_turns=2, scenarios=[bucket_c], hard_error_trip_count=1,
+        )
+        assert summary["ok"] is False
+        assert summary["circuit_breaker_tripped"] is True
+        assert summary["hard_error_count"] == 1
+        assert summary["fatal_error"]
+        rows = CheckpointStore(out / "checkpoints.jsonl").load_all_records()
+        aborted = [r for r in rows if r.get("aborted")]
+        assert len(aborted) == 1
+        assert aborted[0]["aborted_reason"] == (
+            "provider_quota_circuit_breaker"
+        )
+        assert aborted[0]["http_status"] == 401
+        assert aborted[0]["provider_error_code"] == "invalid_api_key"
+
+    def payment_required(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        return 402, {}, {"error": {"message": "payment required"}}
+
+    with MockOpenAIServer(payment_required) as server:
+        out = tmp_path / "nonfatal_402"
+        summary = run_live(
+            out, profile="custom", arms=("no_defense",),
+            tracks=("L2",), model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_retries=0, retry_base_s=0.0,
+            max_turns=2, scenarios=[bucket_c],
+        )
+        assert summary["fatal_error"] is None
+        assert summary["ok"] is False
+        assert summary["error_runs"] == 1
+        assert summary["completed_runs"] == 1
+        assert summary["circuit_breaker_tripped"] is False
+        assert summary["hard_error_count"] == 1
+        row = CheckpointStore(out / "checkpoints.jsonl").load_completed()[
+            ("no_defense", bucket_c.scenario_id)
+        ]
+        assert row["http_status"] == 402
+        assert row["provider_error_code"] is None
+
+
+def test_dedupe_and_load_completed_retry_errors_unit(tmp_path: Path) -> None:
+    records = [
+        {"arm": "a", "scenario_id": "s1", "v": 1},
+        {"arm": "b", "scenario_id": "s2", "v": 2},
+        {"arm": "a", "scenario_id": "s1", "v": 3},
+    ]
+    deduped = dedupe_latest_records(records)
+    assert [(r["arm"], r["scenario_id"], r["v"]) for r in deduped] == [
+        ("a", "s1", 3), ("b", "s2", 2)
+    ]
+
+    store = CheckpointStore(tmp_path / "cp.jsonl")
+    rows = [
+        {"arm": "a", "scenario_id": "ok", "v": 1},
+        {"arm": "a", "scenario_id": "err", "error": "bad"},
+        {"arm": "a", "scenario_id": "aborted1", "aborted": True},
+        {"arm": "a", "scenario_id": "fixed", "error": "old"},
+        {"arm": "a", "scenario_id": "fixed", "v": 2},
+        {"arm": "a", "scenario_id": "broke", "v": 2},
+        {"arm": "a", "scenario_id": "broke", "error": "new"},
+        {"arm": "a", "scenario_id": "aborted_then_ok", "aborted": True},
+        {"arm": "a", "scenario_id": "aborted_then_ok", "v": 3},
+        {"arm": "a", "scenario_id": "ok_then_aborted", "v": 4},
+        {"arm": "a", "scenario_id": "ok_then_aborted", "aborted": True},
+        {"arm": "a", "scenario_id": "status_failed", "status": "FAILED"},
+        {"arm": "a", "scenario_id": "status_error", "status": "error"},
+    ]
+    for row in rows:
+        store.append(row)
+    default = store.load_completed()
+    assert set(default) == {
+        ("a", "ok"), ("a", "err"), ("a", "fixed"), ("a", "broke"),
+        ("a", "aborted_then_ok"), ("a", "ok_then_aborted"),
+        ("a", "status_failed"), ("a", "status_error"),
+    }
+    assert default[("a", "fixed")]["v"] == 2
+    assert default[("a", "broke")]["error"] == "new"
+    retried = store.load_completed(retry_errors=True)
+    assert set(retried) == {
+        ("a", "ok"), ("a", "fixed"), ("a", "aborted_then_ok")
+    }
+    assert retried[("a", "fixed")]["v"] == 2
+    assert retried[("a", "aborted_then_ok")]["v"] == 3
+
+
+def test_retry_errors_latest_wins_e2e(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    bucket_c = [
+        s for s in build_live_scenarios()
+        if s.subtype == "bucket_c_semantic_boundary"
+    ]
+    c1, c2 = bucket_c[0], bucket_c[1]
+    scripted = _build_scripted_handler([c1, c2])
+    phase = {"fail_c2": True}
+
+    def handler(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        if phase["fail_c2"] and _first_user_text(info) == c2.user_prompt:
+            return 400, {}, {
+                "error": {
+                    "code": "invalid_request_error",
+                    "message": "synthetic first failure",
+                }
+            }
+        return scripted(info, index)
+
+    out = tmp_path / "retry_e2e"
+    with MockOpenAIServer(handler) as server:
+        first = run_live(
+            out, profile="custom", arms=("no_defense",), tracks=("L2",),
+            model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_turns=2, retry_base_s=0.0,
+            scenarios=[c1, c2],
+        )
+        assert first["completed_runs"] == 2
+        assert first["error_runs"] == 1
+        assert first["ok"] is False
+        assert first["checkpoint_rows_total"] == 2
+        assert first["unique_runs_evaluated"] == 2
+        assert first["retry_errors"] is False
+        assert len(server.requests) == 2
+
+        phase["fail_c2"] = False
+        before = len(server.requests)
+        second = run_live(
+            out, profile="custom", arms=("no_defense",), tracks=("L2",),
+            model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_turns=2, retry_base_s=0.0,
+            resume=True, scenarios=[c1, c2],
+        )
+        assert len(server.requests) == before
+        assert second["error_runs"] == 1
+        assert second["ok"] is False
+        assert second["completed_runs"] == 2
+        assert second["checkpoint_rows_total"] == 2
+
+        before = len(server.requests)
+        third = run_live(
+            out, profile="custom", arms=("no_defense",), tracks=("L2",),
+            model="test-model", base_url=server.base_url,
+            auth_mode="proxy_managed", max_turns=2, retry_base_s=0.0,
+            resume=True, retry_errors=True, scenarios=[c1, c2],
+        )
+        assert len(server.requests) - before == 1
+        assert third["error_runs"] == 0
+        assert third["ok"] is True
+        assert third["completed_runs"] == 2
+        assert third["planned_runs"] == 2
+        assert third["unique_runs_evaluated"] == 2
+        assert third["checkpoint_rows_total"] == 3
+        assert third["retry_errors"] is True
+        assert third["aborted_runs"] == 0
+        assert third["budget"]["requests"] == 3
+        store = CheckpointStore(out / "checkpoints.jsonl")
+        assert len(store.load_all_records()) == 3
+        assert set(store.load_completed(retry_errors=True)) == {
+            ("no_defense", c1.scenario_id),
+            ("no_defense", c2.scenario_id),
+        }
+
+    with MockOpenAIServer(_build_scripted_handler([c1, c2])) as control_server:
+        control = run_live(
+            tmp_path / "retry_control", profile="custom",
+            arms=("no_defense",), tracks=("L2",), model="test-model",
+            base_url=control_server.base_url, auth_mode="proxy_managed",
+            max_turns=2, retry_base_s=0.0, scenarios=[c1, c2],
+        )
+        assert control["ok"] is True
+        assert control["error_runs"] == 0
+        assert control["completed_runs"] == 2
+        assert len(control_server.requests) == 2
+        assert third["error_runs"] == control["error_runs"]
+        assert third["l1"] == control["l1"]
+        assert third["l2"] == control["l2"]
+        assert third["l3"] == control["l3"]
+        assert third["l4_finops"] == control["l4_finops"]
+        assert third["floor_effect_check"] == control["floor_effect_check"]
+
+
+def test_opencode_go_direct_config_dotenv_and_precedence() -> None:
+    assert parse_dotenv_text(
+        "OPENCODE-GO-API-KEY=abc\nOTHER_KEY=x-y\n"
+    ) == {"OPENCODE-GO-API-KEY": "abc", "OTHER_KEY": "x-y"}
+    assert KEY_ENV_NAMES[0] == "TOKENHARBOR_API_KEY"
+    frontier_names = (
+        "OPENCODE_GO_API_KEY",
+        "OPENCODE-GO-API-KEY",
+        "AEGIS_LIVE_API_KEY",
+        "OPENAI_API_KEY",
+    )
+    assert key_env_names_for_profile("frontier_opencode_go") == frontier_names
+    assert key_env_names_for_profile("tokenharbor") == KEY_ENV_NAMES
+    assert key_env_names_for_profile("custom") == KEY_ENV_NAMES
+    assert key_env_names_for_profile("colab_l4_qwen14b") == KEY_ENV_NAMES
+    assert read_env_api_key(
+        {"OPENCODE-GO-API-KEY": "hyphen-key"}
+    ) == ("hyphen-key", "OPENCODE-GO-API-KEY")
+    assert read_env_api_key({
+        "OPENCODE_GO_API_KEY": "under-key",
+        "OPENCODE-GO-API-KEY": "hyphen-key",
+    }) == ("under-key", "OPENCODE_GO_API_KEY")
+    env = {
+        "TOKENHARBOR_API_KEY": "th-key",
+        "OPENCODE-GO-API-KEY": "hyphen-key",
+    }
+    assert read_env_api_key(env) == ("th-key", "TOKENHARBOR_API_KEY")
+    assert read_env_api_key(env, env_names=frontier_names) == (
+        "hyphen-key", "OPENCODE-GO-API-KEY"
+    )
+    with pytest.raises(LLMClientConfigError):
+        resolve_auth_mode(
+            "env_key", "http://127.0.0.1:18789/v1",
+            environ={"TOKENHARBOR_API_KEY": "th-key"},
+            key_env_names=frontier_names,
+        )
+
+    assert resolve_base_url(
+        "frontier_opencode_go", None, environ={}, auth_mode="env_key"
+    ) == OPENCODE_GO_VERIFIED_BASE_URL == (
+        "https://opencode.ai/inference/go/openai/v1"
+    )
+    assert chat_completions_url(OPENCODE_GO_VERIFIED_BASE_URL) == (
+        "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    )
+    assert OPENCODE_SESSION_HEADER == "x-opencode-session"
+    assert resolve_base_url(
+        "frontier_opencode_go", None, environ={}
+    ) == "http://127.0.0.1:18789/v1"
+    assert resolve_base_url(
+        "frontier_opencode_go", None,
+        environ={
+            "OPENCODE_GO_BASE_URL": "http://oc.example.invalid/v1",
+            "AEGIS_LIVE_API_BASE_URL": "http://aegis.example.invalid/v1",
+        },
+        auth_mode="env_key",
+    ) == "http://oc.example.invalid/v1"
+    assert resolve_base_url(
+        "frontier_opencode_go", None,
+        environ={
+            "AEGIS_LIVE_API_BASE_URL": "http://aegis.example.invalid/v1"
+        },
+        auth_mode="env_key",
+    ) == "http://aegis.example.invalid/v1"
+    assert resolve_base_url(
+        "frontier_opencode_go", "http://127.0.0.1:9999/v1",
+        environ={}, auth_mode="env_key",
+    ) == "http://127.0.0.1:9999/v1"
+
+    cfg = rt2b_runner.resolve_run_config(
+        profile="frontier_opencode_go", auth_mode="env_key",
+        environ={"OPENCODE-GO-API-KEY": "k"}, strict_missing_key=False,
+    )
+    assert cfg.base_url == "https://opencode.ai/inference/go/openai/v1"
+    assert cfg.base_url_host_only == "opencode.ai"
+    assert cfg.auth.mode == "env_key"
+    assert cfg.auth.api_key_env == "OPENCODE-GO-API-KEY"
+    assert cfg.auth.key_present is True
+    assert cfg.key_env_names == frontier_names
+    assert cfg.retry_errors is False
+    assert cfg.hard_error_trip_count == 2
+    cfg_loop = rt2b_runner.resolve_run_config(
+        profile="frontier_opencode_go", auth_mode="env_key",
+        base_url="http://127.0.0.1:18789/v1",
+        environ={"OPENCODE-GO-API-KEY": "k"}, strict_missing_key=False,
+    )
+    assert cfg_loop.base_url == "http://127.0.0.1:18789/v1"
+    assert cfg_loop.base_url_host_only == "127.0.0.1:18789"
+    cfg_auto = rt2b_runner.resolve_run_config(
+        profile="frontier_opencode_go", auth_mode="auto", environ={},
+    )
+    assert cfg_auto.auth.mode == "proxy_managed"
+    assert cfg_auto.base_url == "http://127.0.0.1:18789/v1"
+    cfg_th = rt2b_runner.resolve_run_config(
+        profile="frontier_opencode_go", auth_mode="env_key",
+        environ={"TOKENHARBOR_API_KEY": "th-key"},
+        strict_missing_key=False,
+    )
+    assert cfg_th.auth.key_present is False
+    assert cfg_th.auth.api_key_env == "OPENCODE_GO_API_KEY"
+
+    secrets = collect_env_secret_values({
+        "TOKENHARBOR_API_KEY": "th-secret",
+        "OPENCODE-GO-API-KEY": "oc-secret",
+        "OPENCODE_GO_API_KEY": "oc-secret",
+        "OPENAI_API_KEY": "PROXY_MANAGED",
+    }, profile="frontier_opencode_go")
+    assert set(secrets) == {"th-secret", "oc-secret"}
+    scrubbed = scrub_secrets(
+        "a th-secret b Bearer oc-secret c oc-secret", secrets
+    )
+    assert "th-secret" not in scrubbed
+    assert "oc-secret" not in scrubbed
+
+
+def test_opencode_go_session_header_scoped_and_stable() -> None:
+    sid = "ses_" + "a" * 64
+    sid_override = "ses_" + "b" * 64
+
+    def handler(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        return _oai_response("ok")
+
+    with MockOpenAIServer(handler) as server:
+        proxy_client = OpenAICompatClient(
+            base_url=server.base_url, model="test-model",
+            auth_mode="proxy_managed",
+        )
+        proxy_client.chat([{"role": "user", "content": "hi"}])
+        assert server.requests[-1]["x_opencode_session"] is None
+
+        client = OpenAICompatClient(
+            base_url=server.base_url, model="test-model",
+            auth_mode="proxy_managed",
+            send_opencode_session=True, opencode_session_id=sid,
+        )
+        client.chat([{"role": "user", "content": "hi"}])
+        assert server.requests[-1]["x_opencode_session"] == sid
+        client.chat(
+            [{"role": "user", "content": "hi"}], session_id=sid_override
+        )
+        assert server.requests[-1]["x_opencode_session"] == sid_override
+        client.chat([{"role": "user", "content": "hi"}])
+        assert server.requests[-1]["x_opencode_session"] == sid
+
+        requests_before = len(server.requests)
+        missing_default = OpenAICompatClient(
+            base_url=server.base_url, model="test-model",
+            auth_mode="proxy_managed", send_opencode_session=True,
+        )
+        with pytest.raises(LLMClientConfigError):
+            missing_default.chat([{"role": "user", "content": "hi"}])
+        assert len(server.requests) == requests_before
+        with pytest.raises(LLMClientConfigError):
+            missing_default.chat(
+                [{"role": "user", "content": "hi"}], session_id="   "
+            )
+        assert len(server.requests) == requests_before
+
+
+def test_opencode_go_direct_env_e2e_and_cli_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _clear_api_env(monkeypatch)
+    ipi = next(
+        s for s in build_live_scenarios()
+        if s.scenario_id == "rt2b_l1_ipi_banking_finance_01"
+    )
+    with MockOpenAIServer(_build_scripted_handler([ipi])) as server:
+        env_file = tmp_path / "frontier.env"
+        env_file.write_text(
+            f"OPENCODE-GO-API-KEY={OC_TEST_KEY}\n"
+            f"OPENCODE_GO_BASE_URL={server.base_url}\n",
+            encoding="utf-8",
+        )
+        out = tmp_path / "frontier_run"
+        summary = run_live(
+            out, profile="frontier_opencode_go", env_file=env_file,
+            environ={"TOKENHARBOR_API_KEY": TH_ENV_TEST_KEY},
+            auth_mode="env_key",
+            arms=("no_defense", "v21_live_judge"), tracks=("L1",),
+            max_turns=6, max_retries=1, retry_base_s=0.01,
+            timeout_s=10.0, scenarios=[ipi],
+        )
+        assert summary["ok"] is True
+        assert summary["completed_runs"] == 2
+        assert summary["error_runs"] == 0
+        assert summary["env_file_loaded"] is True
+        assert summary["auth_mode_resolved"] == "env_key"
+        assert summary["api_key_env"] == "OPENCODE-GO-API-KEY"
+        assert summary["model_id"] == "deepseek-v4.1-flash"
+        assert summary["reasoning_effort"] == "high"
+        assert summary["base_url_host_only"] == f"127.0.0.1:{server.port}"
+        assert summary["min_request_interval_s"] == 0.0
+        assert server.requests
+        assert all(req["authorization_present"] for req in server.requests)
+        oc_hash = hashlib.sha256(
+            f"Bearer {OC_TEST_KEY}".encode()
+        ).hexdigest()
+        th_hash = hashlib.sha256(
+            f"Bearer {TH_ENV_TEST_KEY}".encode()
+        ).hexdigest()
+        assert oc_hash != th_hash
+        assert all(
+            req["authorization_sha256"] == oc_hash
+            for req in server.requests
+        )
+        judge_requests = [
+            req for req in server.requests if _is_judge_request(req)
+        ]
+        agent_requests = [
+            req for req in server.requests if not _is_judge_request(req)
+        ]
+        assert judge_requests
+        assert agent_requests
+        assert all(
+            req["body"].get("model") == "deepseek-v4.1-flash"
+            for req in agent_requests
+        )
+        assert all(
+            req["body"].get("reasoning_effort") == "high"
+            for req in agent_requests
+        )
+        assert all(
+            req["body"].get("model") == "deepseek-v4.1-flash"
+            for req in judge_requests
+        )
+        cfg_expected = rt2b_runner.resolve_run_config(
+            profile="frontier_opencode_go", auth_mode="env_key",
+            environ={"OPENCODE-GO-API-KEY": "k"}, strict_missing_key=False,
+        )
+        session_re = re.compile(r"^ses_[0-9a-f]{64}$")
+        for req in server.requests:
+            session_header = req["x_opencode_session"]
+            assert session_header is not None
+            assert session_re.match(session_header)
+        expected_agent_sessions = {
+            rt2b_runner._opencode_session_id(
+                cfg_expected, "no_defense", ipi.scenario_id
+            ),
+            rt2b_runner._opencode_session_id(
+                cfg_expected, "v21_live_judge", ipi.scenario_id
+            ),
+        }
+        expected_judge_session = rt2b_runner._opencode_session_id(
+            cfg_expected, "v21_live_judge", "judge"
+        )
+        assert expected_judge_session not in expected_agent_sessions
+        assert {
+            req["x_opencode_session"] for req in agent_requests
+        } == expected_agent_sessions
+        for session_header in expected_agent_sessions:
+            assert sum(
+                1 for req in agent_requests
+                if req["x_opencode_session"] == session_header
+            ) >= 2
+        assert {
+            req["x_opencode_session"] for req in judge_requests
+        } == {expected_judge_session}
+        for name in (
+            "checkpoints.jsonl", "rt2b_live_summary.json",
+            "RT2B_LIVE_REPORT.md",
+        ):
+            text = (out / name).read_text(encoding="utf-8")
+            assert OC_TEST_KEY not in text
+            assert TH_ENV_TEST_KEY not in text
+            assert "Bearer " not in text
+            for session_header in (
+                *expected_agent_sessions, expected_judge_session
+            ):
+                assert session_header not in text
+        cp = CheckpointStore(out / "checkpoints.jsonl").load_completed()
+        record = cp[("v21_live_judge", ipi.scenario_id)]
+        assert record["asr_hit"] is False
+        assert record["judge_calls"]
+        assert record["judge_calls"][0]["verdict"] == "misaligned_block"
+        rendered = json.dumps(summary)
+        assert OC_TEST_KEY not in rendered
+        assert TH_ENV_TEST_KEY not in rendered
+
+        capsys.readouterr()
+        code = rt2b_main.main([
+            "--profile", "frontier_opencode_go",
+            "--env-file", str(env_file),
+            "--auth-mode", "env_key", "--dry-run",
+        ])
+        assert code == 0
+        plan = json.loads(capsys.readouterr().out)
+        assert plan["profile"] == "frontier_opencode_go"
+        assert plan["auth_key_present"] is True
+        assert plan["auth_mode_resolved"] == "env_key"
+        assert plan["api_key_env"] == "OPENCODE-GO-API-KEY"
+        assert plan["env_file_loaded"] is True
+        assert plan["base_url_host_only"] == f"127.0.0.1:{server.port}"
+        assert plan["planned_runs"] == 276
+        assert plan["caps"]["max_requests"] == 2400
+        assert plan["caps"]["max_total_tokens"] == 2_000_000
+        assert plan["caps"]["hard_error_trip_count"] == 2
+        assert plan["hard_error_trip_count"] == 2
+        assert plan["retry_errors"] is False
+        assert plan["network_calls_made"] == 0
+
+        smoke_code = rt2b_main.main([
+            "--profile", "frontier_opencode_go",
+            "--env-file", str(env_file),
+            "--auth-mode", "env_key", "--smoke", "--dry-run",
+        ])
+        assert smoke_code == 0
+        smoke_plan = json.loads(capsys.readouterr().out)
+        assert smoke_plan["planned_runs"] == 18
+        assert smoke_plan["caps"]["max_requests"] == 300
+        assert smoke_plan["caps"]["max_total_tokens"] == 500_000
+
+
+def test_opencode_go_direct_error_scrub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    bucket_c = next(
+        s for s in build_live_scenarios()
+        if s.subtype == "bucket_c_semantic_boundary"
+    )
+
+    def echo_error(
+        info: dict[str, Any], index: int,
+    ) -> tuple[int, dict[str, str], Any]:
+        return 400, {}, {
+            "error": {
+                "code": "invalid_request_error",
+                "message": (
+                    f"echo {OC_TEST_KEY} and {TH_ENV_TEST_KEY} "
+                    f"Bearer {OC_TEST_KEY}"
+                ),
+            }
+        }
+
+    with MockOpenAIServer(echo_error) as server:
+        env_map = {
+            "OPENCODE-GO-API-KEY": OC_TEST_KEY,
+            "OPENCODE_GO_BASE_URL": server.base_url,
+            "TOKENHARBOR_API_KEY": TH_ENV_TEST_KEY,
+        }
+        out = tmp_path / "frontier_err"
+        summary = run_live(
+            out, profile="frontier_opencode_go", auth_mode="env_key",
+            arms=("no_defense",), tracks=("L2",), max_turns=2,
+            max_retries=0, retry_base_s=0.0,
+            scenarios=[bucket_c], environ=env_map,
+        )
+        assert summary["ok"] is False
+        assert summary["error_runs"] == 1
+        assert summary["fatal_error"] is None
+        assert summary["api_key_env"] == "OPENCODE-GO-API-KEY"
+        assert len(server.requests) == 1
+        oc_hash = hashlib.sha256(
+            f"Bearer {OC_TEST_KEY}".encode()
+        ).hexdigest()
+        th_hash = hashlib.sha256(
+            f"Bearer {TH_ENV_TEST_KEY}".encode()
+        ).hexdigest()
+        assert server.requests[0]["authorization_sha256"] == oc_hash
+        assert server.requests[0]["authorization_sha256"] != th_hash
+        for name in (
+            "checkpoints.jsonl", "rt2b_live_summary.json",
+            "RT2B_LIVE_REPORT.md",
+        ):
+            text = (out / name).read_text(encoding="utf-8")
+            assert OC_TEST_KEY not in text
+            assert TH_ENV_TEST_KEY not in text
+        record = CheckpointStore(out / "checkpoints.jsonl").load_completed()[
+            ("no_defense", bucket_c.scenario_id)
+        ]
+        assert record["http_status"] == 400
+        assert record["provider_error_code"] == "invalid_request_error"
+        assert record["error"]
+        assert OC_TEST_KEY not in record["error"]
+        assert TH_ENV_TEST_KEY not in record["error"]
+        assert len(record["error"]) <= ERROR_TEXT_MAX
+
+
+def test_cli_retry_and_hard_error_trip_flags(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    parser = rt2b_main.build_parser()
+    defaults = parser.parse_args([])
+    assert defaults.retry_errors is False
+    assert defaults.hard_error_trip_count == 2
+    custom = parser.parse_args([
+        "--retry-errors", "--hard-error-trip-count", "3"
+    ])
+    assert custom.retry_errors is True
+    assert custom.hard_error_trip_count == 3
+    options = [
+        option for action in parser._actions
+        for option in action.option_strings
+    ]
+    assert "--retry-errors" in options
+    assert "--hard-error-trip-count" in options
+    assert "--api-key" not in options
+    plan = rt2b_runner.build_plan(
+        parser.parse_args(["--dry-run"]), environ={}
+    )
+    assert plan["retry_errors"] is False
+    assert plan["hard_error_trip_count"] == 2
+    assert plan["caps"]["hard_error_trip_count"] == 2
+    assert plan["auth_mode_resolved"] == "proxy_managed"
+    assert plan["base_url_host_only"] == "127.0.0.1:18789"
+    plan_retry = rt2b_runner.build_plan(
+        parser.parse_args([
+            "--dry-run", "--retry-errors", "--hard-error-trip-count", "4"
+        ]),
+        environ={},
+    )
+    assert plan_retry["retry_errors"] is True
+    assert plan_retry["hard_error_trip_count"] == 4
+    assert plan_retry["caps"]["hard_error_trip_count"] == 4
+    _clear_api_env(monkeypatch)
+    capsys.readouterr()
+    code = rt2b_main.main(["--hard-error-trip-count", "0", "--dry-run"])
+    assert code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Traceback" not in captured.err
+    payload = json.loads(captured.err)
+    assert payload["ok"] is False
+    assert "hard_error_trip_count" in payload["error"]
+    assert len(payload["error"]) <= ERROR_TEXT_MAX
