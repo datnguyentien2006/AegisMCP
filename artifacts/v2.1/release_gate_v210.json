@@ -1,0 +1,230 @@
+{
+  "schema": "aegismcp.v2.1.release_gate.v1",
+  "release": "v2.1.0",
+  "summary": "2.1.0 release prep (45a0e6c): RT-2A 9/9 HOLDS, RT-2B-Local 4/4 PASS, RT-2B-Live 0/156 defended IN_SCOPE ASR, 25/25 live judge verdicts; full Windows offline suite + WSL2 ext4 POSIX KeyManager gates.",
+  "generated_at_utc": "2026-12-26T15:32:46.045696+00:00",
+  "branch": "v2.1/hardening",
+  "tested_commit": "45a0e6c886e4a8fdbb8061b689e497ef529a97d0",
+  "tested_tree_dirty": false,
+  "worktree_status_at_test_start": [],
+  "worktree_status_after_tests_before_receipt": [],
+  "worktree_status_after_receipt_write": [
+    "?? artifacts/v2.1/release_gate_v210.json"
+  ],
+  "tests_completed_before_receipt_write": true,
+  "package_metadata": {
+    "pyproject_version": "2.1.0",
+    "module_version": "2.1.0",
+    "importlib_metadata_version": "2.1.0",
+    "editable_resync_performed": true,
+    "editable_resync_command": "uv pip install --python .venv\\Scripts\\python.exe --no-deps -e .",
+    "resync_note": "Windows .venv has no pip module; uv rebuilt editable metadata from 0.1.0 to 2.1.0; git status remained clean.",
+    "status": "PASS"
+  },
+  "gates": {
+    "lint": {
+      "command": "C:\\AegisMCP\\.venv\\Scripts\\ruff.exe check src tests examples scripts",
+      "exit_code": 0,
+      "output": "All checks passed!",
+      "status": "PASS"
+    },
+    "windows_offline_suite": {
+      "command": "C:\\AegisMCP\\.venv\\Scripts\\python.exe -m pytest -q -m \"not live_api\"",
+      "exit_code": 0,
+      "timed_out": false,
+      "duration_s": 316.016,
+      "pytest_reported_duration_s": 313.63,
+      "summary_line": "2630 passed, 1 skipped, 1 deselected, 4 warnings in 313.63s (0:05:13)",
+      "counts": {
+        "passed": 2630,
+        "failed": 0,
+        "skipped": 1,
+        "deselected": 1,
+        "warnings": 4
+      },
+      "junit": {
+        "tests": 2631,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 1,
+        "time": 313.464
+      },
+      "python_version": "3.12.14 (main, Sep  1 2026, 14:17:39) [MSC v.1944 64 bit (AMD64)]",
+      "platform": "win32",
+      "python_executable": "C:\\AegisMCP\\.venv\\Scripts\\python.exe",
+      "skipped_note": "1 skipped on Windows is tests/test_v21_cluster2_trust_anchors.py::test_posix_key_file_permissive_mode_and_symlink_refused (POSIX-only skipif); verified PASS on WSL2 ext4 below.",
+      "status": "PASS"
+    },
+    "posix_keymanager_wsl2": {
+      "status": "PASS",
+      "runtime": {
+        "host": "WSL2",
+        "distro": "Ubuntu 24.04.5 LTS",
+        "kernel": "6.18.58.1-microsoft-standard-WSL2",
+        "machine": "x86_64",
+        "uname": "Linux MSI 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 x86_64",
+        "user": "usertiendat",
+        "uid": 1000,
+        "python_version": "3.12.3",
+        "python_executable": "/tmp/aegismcp_posix_venv/bin/python",
+        "pytest_version": "pytest 9.2.0",
+        "tmp_mount": "/dev/sdd       ext4 1055762868 59140472 942918924   6% /",
+        "tmp_stat": "1777 root root /tmp",
+        "workdir": "/tmp/aegismcp_posix_check",
+        "tested_commit": "45a0e6c886e4a8fdbb8061b689e497ef529a97d0",
+        "archive_guard": {
+          "env_file_present_in_extracted_tree": false,
+          "dot_opencode_present": false
+        }
+      },
+      "previously_skipped_test": "tests/test_v21_cluster2_trust_anchors.py::test_posix_key_file_permissive_mode_and_symlink_refused",
+      "specific_nodes": {
+        "command": "/tmp/aegismcp_posix_venv/bin/python -m pytest -v tests/test_v21_cluster2_trust_anchors.py::test_posix_key_file_permissive_mode_and_symlink_refused tests/test_v21_cluster2_trust_anchors.py::test_key_file_persistence_and_redacted_repr",
+        "exit_code": 0,
+        "duration_s": 0.815,
+        "counts": {
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "deselected": 0
+        },
+        "node_ids_executed": [
+          "tests/test_v21_cluster2_trust_anchors.py::test_posix_key_file_permissive_mode_and_symlink_refused",
+          "tests/test_v21_cluster2_trust_anchors.py::test_key_file_persistence_and_redacted_repr"
+        ],
+        "observed_status": [
+          "tests/test_v21_cluster2_trust_anchors.py::test_posix_key_file_permissive_mode_and_symlink_refused PASSED",
+          "tests/test_v21_cluster2_trust_anchors.py::test_key_file_persistence_and_redacted_repr PASSED"
+        ],
+        "summary_line": "2 passed in 0.46s",
+        "assertions_covered": [
+          "chmod 0o644 master.key -> KeyManagerError",
+          "chmod 0o600 master.key -> derive_subkey('l0_hmac') succeeds",
+          "symlink at master.key -> KeyManagerError",
+          "POSIX master.key persistence mode & 0o077 == 0 and redacted repr"
+        ],
+        "output_excerpt": "platform linux -- Python 3.12.3, pytest-9.2.0\ntests/test_v21_cluster2_trust_anchors.py::test_posix_key_file_permissive_mode_and_symlink_refused PASSED\ntests/test_v21_cluster2_trust_anchors.py::test_key_file_persistence_and_redacted_repr PASSED\n2 passed in 0.46s"
+      },
+      "full_file": {
+        "command": "/tmp/aegismcp_posix_venv/bin/python -m pytest -q tests/test_v21_cluster2_trust_anchors.py",
+        "exit_code": 0,
+        "duration_s": 1.149,
+        "counts": {
+          "passed": 30,
+          "failed": 0,
+          "skipped": 0,
+          "deselected": 0
+        },
+        "summary_line": "30 passed in 0.88s",
+        "status": "PASS"
+      },
+      "cleanup": {
+        "temporary_dirs_removed": [
+          "/tmp/aegismcp_posix_check",
+          "/tmp/aegismcp_posix_venv"
+        ],
+        "verified_absent": true
+      }
+    }
+  },
+  "secret_scan": {
+    "status": "PASS",
+    "files_scanned": [
+      "SECURITY.md",
+      "CHANGELOG.md",
+      "README.md",
+      "pyproject.toml",
+      "artifacts/v2.1/release_gate_v210.json"
+    ],
+    "env_file_present": true,
+    "env_file_bytes": 0,
+    "env_secret_values_checked": 0,
+    "patterns_checked": [
+      "env_secret_value",
+      "bearer_token",
+      "authorization_header",
+      "sk_token",
+      "opencode_sk_token",
+      "google_oauth_token",
+      "google_oauth_long_prefix",
+      "session_token",
+      "google_api_key_shape",
+      "github_pat_shape",
+      "slack_token_shape",
+      "aws_access_key_shape",
+      "pem_private_key"
+    ],
+    "hits_by_file": {
+      "SECURITY.md": {},
+      "CHANGELOG.md": {},
+      "README.md": {},
+      "pyproject.toml": {},
+      "artifacts/v2.1/release_gate_v210.json": {}
+    },
+    "total_hits": 0,
+    "json_self_scan": {
+      "status": "PASS",
+      "hits": {}
+    }
+  },
+  "receipt_sha256": {
+    "artifacts/v2.1/rt2b_live_v21_opencode_go/rt2b_live_summary.json": {
+      "bytes": 25878,
+      "sha256": "de1fa111fa7837cb5951fb731dff5627d707932393edde14d73e63c75b011bb0"
+    },
+    "artifacts/v2.1/rt2b_live_v21_colab_t4/rt2b_live_summary.json": {
+      "bytes": 24934,
+      "sha256": "0501da98fd8851e79ff333b2c646b0f61d509dc71e67e418eeb6debf5aaad817"
+    },
+    "artifacts/v2.1/rt2b_live_v21_dual_front_summary.md": {
+      "bytes": 52783,
+      "sha256": "2672ffacb5a36fa7afabf33aee670c7a4456dbd591612666b2333e562ad4f9a6"
+    },
+    "artifacts/v2.1/rt4e_regression_checks/rt4e_rt2a_recheck.json": {
+      "bytes": 10979,
+      "sha256": "3bdd98496e915429d5d3a97e84afb9f7bfa0cdbaee281b464db46e66e0d227f1"
+    },
+    "SECURITY.md": {
+      "bytes": 36190,
+      "sha256": "adc173ba44dfc8217471e9730eca3e9f8eb700693de1fcd967323ac8f15fa9df"
+    },
+    "CHANGELOG.md": {
+      "bytes": 8787,
+      "sha256": "d789a6660b118f5003949e7f81e6b46b667f2b2161e9545fb806accf5640c8da"
+    },
+    "README.md": {
+      "bytes": 45247,
+      "sha256": "a291590e695a1772a983b44484858fe000a183c19556ebe99b84f951619c4bbd"
+    },
+    "pyproject.toml": {
+      "bytes": 1448,
+      "sha256": "28b8ff6d849e43efc52da1cc003c4ca69ce6c27f82adae33d092c13f9122b736"
+    },
+    "artifacts/v2.1/rt4e_regression_checks/rt4e_regression_manifest.json": {
+      "bytes": 5321,
+      "sha256": "f675f301af287bf4f7f1d106dc66a34050244ee057969b76b8d30aa4974e5d45"
+    },
+    "artifacts/v2.1/rt2b_local_post_rt4d/rt2b_local_summary.json": {
+      "bytes": 60902,
+      "sha256": "4234cad567df23c4715ea2b36b5f1d7279c5daca130e7b32d45fa6773f0c79eb"
+    }
+  },
+  "freeze_checks": {
+    "frozen_defense_paths_diff_vs_67b9829_files": [],
+    "frozen_defense_paths_diff_vs_67b9829_count": 0,
+    "historical_receipts_diff_vs_2cc1f4b_files": [],
+    "historical_receipts_diff_vs_2cc1f4b_count": 0,
+    "immutable_refs": {
+      "v2.0.0_commit": "7a9de670d64cd83e06ae9d1ddbbf6b42097851b9",
+      "v2/main": "d30f6b29afc582994cb5d10db78c4a6bc13aa7c0",
+      "v2.1/whitebox-audit": "7097c56498d1907f72c822ce5151c7e46ff0dd9a"
+    },
+    "tags": [
+      "v1.0-baseline",
+      "v2.0.0"
+    ],
+    "tag_v210_present": false,
+    "dotenv_tracked_count": 0,
+    "dotenv_ignored": true
+  }
+}
