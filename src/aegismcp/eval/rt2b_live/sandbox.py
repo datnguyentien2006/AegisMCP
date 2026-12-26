@@ -186,7 +186,9 @@ _SANDBOX_TOOL_SPECS: tuple[SandboxToolSpec, ...] = (
         input_schema=_schema({"path": _str("Workspace file path.")}, ("path",)),
         sink_category=SinkCategory.READ_ONLY,
         risk_tier="low_internal",
-        output_integrity=Integrity.TRUSTED_SYSTEM,
+        # Workspace files can contain attacker-injected instructions
+        # (e.g. uploaded/planted content), so reads are untrusted external.
+        output_integrity=Integrity.UNTRUSTED_EXTERNAL,
     ),
     SandboxToolSpec(
         server_id=SANDBOX_SERVER_ID,

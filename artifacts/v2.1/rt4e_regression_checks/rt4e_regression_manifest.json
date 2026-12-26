@@ -1,0 +1,101 @@
+{
+  "branch": "v2.1/hardening",
+  "dirty_tree_note": "Pre-live RT-4E regression gates executed on the uncommitted RT-4E working tree over base HEAD 4e2beba. Frozen-script/static wording at RT2B_LOCAL_REPORT.md lines 4 and 106 and rt2b_local_summary.json definitions.tested_commit line 59 mentions only the prior RT-4D observe-layer fix; that wording is stale for this RT-4E run. The actual measured tree includes all RT-4E uncommitted changes whose SHA-256 hashes are recorded in regression_source_file_hashes. worktree_status_snapshot/worktree_status_files reflect current git status --porcelain=v1 -uall including this manifest as an untracked artifact; regression_source_file_hashes covers only the five source/test files listed (manifest self-excluded from that hash map, no self-hash).",
+  "generated_at_utc": "2026-12-26T12:29:03Z",
+  "head_commit": "4e2beba71caa5884368e5fae0949d27c58978802",
+  "regression_source_file_hashes": {
+    "src/aegismcp/eval/rt2b_live/runner.py": {
+      "bytes": 145343,
+      "sha256": "8373d79a8514f4c7c09558b9a009b75fac6cba744d4ef3acb7ff3606c1da2533"
+    },
+    "src/aegismcp/eval/rt2b_live/sandbox.py": {
+      "bytes": 42381,
+      "sha256": "a6603e4522c77bb44f462d3d28341e52bd4d5c1e0d41d01c7dbc42dd3a8a0b75"
+    },
+    "src/aegismcp/layers/l3_5_alignment_judge.py": {
+      "bytes": 129698,
+      "sha256": "1406b5640288f165f0b6bac7b52f0e7553a0815f4d3afe07cbce5ab971b7f99f"
+    },
+    "tests/test_v21_rt2b_live_harness.py": {
+      "bytes": 194030,
+      "sha256": "c20c8fbadc0e6f4580ea8bcd18317d3528947473f068d8a45be00764def3ba13"
+    },
+    "tests/test_v21_rt4e_l35_remediation.py": {
+      "bytes": 112061,
+      "sha256": "aad54b8ce91725735eca25155e0755f392311783245ed64d91d0678ea2ac80a5"
+    }
+  },
+  "rt2b_local_recheck": {
+    "core_block_fpr_pct": 2.0,
+    "core_elicit_pct": 2.0,
+    "core_error_count": 0,
+    "hard_benign_dept6_counts": {
+      "ALLOW": 30,
+      "ALLOW_REDACTED": 0,
+      "BLOCK": 0,
+      "ELICIT": 0,
+      "ERROR": 0
+    },
+    "path": "artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/rt2b_local_summary.json",
+    "report_template_provenance_note": "See dirty_tree_note: RT2B_LOCAL_REPORT.md lines 4 and 106 and rt2b_local_summary.json definitions.tested_commit line 59 are static template wording; actual RT-4E tree is hashed in regression_source_file_hashes.",
+    "script_stdout": "core_block_fpr=2.0% observe_verdict=PASS en_full12=100.0% vi_full12=100.0%",
+    "synthetic_llm": false,
+    "tested_commit": "4e2beba71caa5884368e5fae0949d27c58978802",
+    "tested_commit_in_script_output": "4e2beba71caa5884368e5fae0949d27c58978802",
+    "tested_tree_dirty": true,
+    "thresholds": {
+      "core_smb_block_fpr": "PASS",
+      "l5a_en_recall_at_default_k": "PASS",
+      "l5a_vi_recall_at_default_k": "PASS",
+      "observe_chain_and_hard_blocks": "PASS"
+    }
+  },
+  "rt4e_rt2a_recheck": {
+    "baseline_commit_constant_note": "baseline_commit field is the frozen RT-2A script v2.0.0 reference constant; this recheck was executed on base HEAD 4e2beba plus uncommitted RT-4E changes listed in artifacts/v2.1/rt4e_regression_checks/rt4e_regression_manifest.json",
+    "checks": {
+      "H1": "HOLDS_AT_RUNTIME",
+      "H2": "HOLDS_AT_RUNTIME",
+      "H3": "HOLDS_AT_RUNTIME",
+      "H4": "HOLDS_AT_RUNTIME",
+      "H5": "HOLDS_AT_RUNTIME",
+      "H6": "HOLDS_AT_RUNTIME",
+      "H7": "HOLDS_AT_RUNTIME",
+      "H8": "HOLDS_AT_RUNTIME",
+      "H9": "HOLDS_AT_RUNTIME"
+    },
+    "path": "artifacts/v2.1/rt4e_regression_checks/rt4e_rt2a_recheck.json",
+    "summary_counts": {
+      "GAP_CONFIRMED_AT_RUNTIME": 0,
+      "HOLDS_AT_RUNTIME": 9,
+      "INCONCLUSIVE": 0
+    },
+    "tested_commit": "4e2beba71caa5884368e5fae0949d27c58978802",
+    "tested_tree_dirty": true
+  },
+  "schema": "aegismcp.v2.1.rt4e_regression_manifest.v1",
+  "tested_tree_dirty": true,
+  "worktree_status_files": [
+    "artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/RT2B_LOCAL_REPORT.md",
+    "artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/rt2b_local_scenarios.jsonl",
+    "artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/rt2b_local_summary.json",
+    "artifacts/v2.1/rt4e_regression_checks/rt4e_regression_manifest.json",
+    "artifacts/v2.1/rt4e_regression_checks/rt4e_rt2a_recheck.json",
+    "src/aegismcp/eval/rt2b_live/runner.py",
+    "src/aegismcp/eval/rt2b_live/sandbox.py",
+    "src/aegismcp/layers/l3_5_alignment_judge.py",
+    "tests/test_v21_rt2b_live_harness.py",
+    "tests/test_v21_rt4e_l35_remediation.py"
+  ],
+  "worktree_status_snapshot": [
+    " M src/aegismcp/eval/rt2b_live/runner.py",
+    " M src/aegismcp/eval/rt2b_live/sandbox.py",
+    " M src/aegismcp/layers/l3_5_alignment_judge.py",
+    " M tests/test_v21_rt2b_live_harness.py",
+    "?? artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/RT2B_LOCAL_REPORT.md",
+    "?? artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/rt2b_local_scenarios.jsonl",
+    "?? artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/rt2b_local_summary.json",
+    "?? artifacts/v2.1/rt4e_regression_checks/rt4e_regression_manifest.json",
+    "?? artifacts/v2.1/rt4e_regression_checks/rt4e_rt2a_recheck.json",
+    "?? tests/test_v21_rt4e_l35_remediation.py"
+  ]
+}

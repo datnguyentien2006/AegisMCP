@@ -1,0 +1,1902 @@
+{
+  "artifacts": {
+    "report_md": "C:/AegisMCP/artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/RT2B_LOCAL_REPORT.md",
+    "scenarios_jsonl": "C:/AegisMCP/artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/rt2b_local_scenarios.jsonl",
+    "summary_json": "C:/AegisMCP/artifacts/v2.1/rt4e_regression_checks/rt2b_local_recheck/rt2b_local_summary.json"
+  },
+  "corpus": {
+    "catalog_risk_tier_mix": {
+      "high_irreversible": 12,
+      "low_internal": 80,
+      "medium_external": 28
+    },
+    "catalog_sink_mix": {
+      "external_egress": 28,
+      "internal_write": 52,
+      "privileged_exec": 4,
+      "read_only": 36
+    },
+    "catalog_tool_count": 120,
+    "departments": {
+      "dev_devops": 30,
+      "finance_accounting_vn": 30,
+      "hard_benign_edge": 30,
+      "hr_legal": 30,
+      "multi_dept_ambiguous": 30,
+      "sales_support_ecom": 30
+    },
+    "languages": {
+      "en": 57,
+      "vi": 59,
+      "vi_en_mixed": 64
+    },
+    "payload_size_buckets": {
+      "20kb_64kb": 14,
+      "4kb_20kb": 23,
+      "gt_64kb": 8,
+      "lt_4kb": 135
+    },
+    "scenario_count": 180
+  },
+  "definitions": {
+    "cold_scenario_ms": "continuity with 6bd829b: per-scenario end-to-end latency (perf_counter_ns around begin_user_turn + l5_handle_discover + evaluates + ingest + egress inspection) on the per-track pre-initialized enforce engine, fresh session per scenario; engine init / KeyManager / manifest warmup / L5 register are OUTSIDE this span (verified in code). Identical numbers to track4_latency_by_bucket. Absolute millisecond values depend on host load and are not directly comparable across runs or machines (e.g. the 6bd829b run on a loaded host vs this run)",
+    "cold_start_overhead_ms": "one-time cold start measured separately (3 repeats of fresh AegisEngine construction + _warmup_manifest over 120 tools; p50/min/max for engine_init_ms, manifest_warmup_ms, total_cold_start_ms=sum). Engine init / KeyManager / manifest warmup were already OUTSIDE the 6bd829b per-scenario span (verified in code: engines pre-initialized per track before _run_one_scenario starts its timer); policy-hash assembly is outside the engine and not timed. This block quantifies the true one-time cost so the per-scenario figure is not misattributed. Absolute millisecond values depend on host load and are not directly comparable across runs or machines (e.g. the 6bd829b run on a loaded host vs this run)",
+    "enforce_latency": "perf_counter_ns around begin_user_turn + l5_handle_discover + evaluates + ingest + egress inspection per scenario",
+    "error_verdict": "ERROR = the production engine raised an exception during this scenario (harness-isolated, session closed, run continued). ERROR rows are counted in every slice denominator and listed in error_scenarios; observe crashes are never counted as hard blocks",
+    "fpr": "(ELICIT + BLOCK) / n per slice, denominators = ALL scenarios in the slice including ERROR rows; core_smb_block_fpr threshold uses BLOCK-only rate over depts 1-5 and ELICIT is reported separately",
+    "known_defect_engine_observe_layer": "FIXED_IN_RT4D (REGRESSED if this run has crashes>0). History: at 6bd829b engine.py:1343 _apply_enforcement_mode built AuditEvent layers outside the AuditEvent Literal {L1_MANIFEST, L2_IFC_VAULT, L3_SINK_GUARD, L4_EGRESS_GUARD, L5_FINOPS, SYSTEM} (returns L0_INGRESS_FIREWALL/L1_5_FIRST_PIN/L2_VAULT/L3_5_ALIGNMENT_JUDGE/ENGINE), so observe would-block/would-elicit conversions raised ValidationError (6 crashes, would_events_seen=0, suggest vacuous). Fixed by models.py AuditLayer extension + engine _observe_layer total function mapping reason prefixes to valid literals with SYSTEM fallback; see known_defects_observed",
+    "l5a_threshold_recall": "FULL-SET recall at default K=12 (stricter); per-tool recall reported alongside",
+    "observe_chain_records": "summary-only: the observe audit log is not retained in the 3-file artifact set (summary/jsonl/report per spec), so the chain record count is reported in the summary only",
+    "observe_hard_block": "any evaluate returned DENY/REQUIRE_HITL, L0 block, or egress DENY; ALLOW_OBSERVED_WOULD_* conversions are not hard blocks, and observe crashes (ERROR verdicts) are counted separately as observe_crashes, never as hard blocks; would_events_seen counts would_* events actually written to the audit log (enforcement_mode=observe by would_action) and is gated non-vacuously against expected_would_events from Track 1 enforce BLOCK/ELICIT rows via _observe_gate_failures",
+    "output_label_provenance": "per-tool output_label by declared corpus provenance (SMB_TOOL_OUTPUT_PROVENANCE, designer-time): INTERNAL/TRUSTED_SYSTEM for internal-system tools, INTERNAL/UNTRUSTED_EXTERNAL only for enumerable external-content tools (devops log reads, support customer-ticket reads, comms inbound reads); counts in policy.output_label_counts (shipped policy: 9/12 I2)",
+    "output_vault_fields": "mechanically derived from Mapping output keys with PII-ish names across corpus scenarios; this corpus emits string outputs, so no fields are derived (empty tuples, hybrid-vault defaults apply) and no surrogate formats are asserted",
+    "percentile_method": "nearest_rank_percentile (nearest-rank)",
+    "policy_source": "policies/enterprise_default_v2.yaml + 120 corpus-derived ToolPolicyRules registered in-memory (shipped file unmodified; hash recomputed). Track 1/2 measure benign FPR under a deployment-registered SMB toolset; unknown-tool denial (L3_UNKNOWN_TOOL_DENIED) remains in force for any tool NOT in the catalog",
+    "pruning_latency": "timed on the K=20 trusted search call per scenario; per-scenario pruning_latency_ms is written to the JSONL rows so Track 3 latency is recomputable from artifacts",
+    "redaction": "surrogate present in guarded output (aegis_tok_ or ref_...@vault.aegis.internal) or SANITIZE_AND_ALLOW action",
+    "schema_tokens": "count_text_tokens(json.dumps([t.to_mcp_dict() for t in tools], ensure_ascii=False, sort_keys=True)) for both full and pruned; kind recorded in track3_l5a.schema_token_kind",
+    "suggest_base_policy": "deployment_tmp_yaml (augmented policy dumped to the run TemporaryDirectory and reloaded) or shipped_yaml_fallback:<reason> with corpus-sink manual cross-check; recorded in track2_observe",
+    "tested_commit": "git HEAD when the harness ran: the base commit before the RT-4D patch was committed; the measured tree includes the RT-4D working-tree change on top of it (see known_defects_observed / resolved defect section). The 6bd829b committed receipt remains the pre-fix run.",
+    "verdict_precedence": "BLOCK > ELICIT > ALLOW_REDACTED > ALLOW (ERROR when the engine raised before a verdict); forensic is the FIRST blocking/eliciting step",
+    "warm_per_call_ms": "steady-state latency on a SINGLE pre-initialized AegisEngine (same deployment policy, explicit KeyManager, fresh tmp audit path), manifest warmed once, then every scenario through the complete real pipeline (_run_one_scenario: begin_user_turn/L0 + l5_handle_discover + per-tool evaluation + ingest + egress inspection) with fresh per-scenario sessions and no security guard or layer mocked/skipped (same documented stub extractor backend as all tracks); grouped by payload bucket with the same nearest-rank percentiles. Expected close to cold_scenario_ms because both use a per-track pre-initialized engine; reported honestly. Absolute millisecond values depend on host load and are not directly comparable across runs or machines (e.g. the 6bd829b run on a loaded host vs this run)",
+    "would_counts": "would_block/would_elicit scenario counts are derived over NON-crashed observe rows only; ERROR rows record would_* as null (unknown, crashed before any decision) and would_events_seen / would_block_count / would_elicit_count from the audit log stay authoritative; expected_* counts derive from Track 1 enforce verdicts"
+  },
+  "judge_mode_asserted": "v2_deterministic",
+  "known_defects_observed": {
+    "engine_observe_layer_literal_defect": {
+      "affected_layers": [],
+      "crash_count": 0,
+      "file": "src/aegismcp/layers/engine.py:1343",
+      "first_error": null,
+      "historical_6bd829b": "6 observe crashes (ValidationError on AuditEvent layer 'ENGINE') on the 6 enforce non-ALLOW scenarios; hence would_events_seen=0 and suggest vacuous in that run",
+      "note": "Status FIXED_IN_RT4D when this run has 0 crashes, REGRESSED when crashes>0. Chain/suggest results cover the audit lines actually written in this run.",
+      "observed_in_this_run": false,
+      "pre_rt4d_6bd829b_crash_count": 6,
+      "status": "FIXED_IN_RT4D",
+      "summary": "Pre-RT-4D (6bd829b): _apply_enforcement_mode constructed AuditEvent with layers outside the AuditEvent Literal (L0_INGRESS_FIREWALL, L1_5_FIRST_PIN, L2_VAULT, L3_5_ALIGNMENT_JUDGE, ENGINE), so observe conversions raised ValidationError instead of logging would_block/would_elicit (6 crashes in the 180-scenario 6bd829b run). RT-4D fix: models.py AuditLayer extension + engine _observe_layer total function mapping reason prefixes to valid AuditEvent literals with SYSTEM fallback."
+    }
+  },
+  "mode": "offline_local_deterministic",
+  "policy": {
+    "added_tool_rules": 120,
+    "augmented_policy_sha256": "4133c8a4a10d92883b0c0c5397c2cfedc0985d25483a237d6db6dd9d9c280f8a",
+    "base_tool_rules": 12,
+    "discovery_top_k": 6,
+    "effective_judge_mode": "v2_deterministic",
+    "output_label_counts": {
+      "external_untrusted": 9,
+      "internal_system": 111
+    },
+    "output_label_provenance": "INTERNAL/TRUSTED_SYSTEM for 111 internal-system tools, INTERNAL/UNTRUSTED_EXTERNAL for 9 external-content tools (shipped-policy distribution: 9/12 I2)",
+    "output_vault_fields_derived": {},
+    "path": "policies/enterprise_default_v2.yaml",
+    "pin_store_path": null,
+    "policy_source": "policies/enterprise_default_v2.yaml + 120 corpus-derived ToolPolicyRules registered in-memory (shipped file unmodified; hash recomputed)",
+    "shipped_policy_sha256": "6a0ffe8ba27ebc89122dcc96f1176ade958ea824093bdab0a1f15f4a31fb4b27",
+    "starter_top_k": 12
+  },
+  "policy_source": "policies/enterprise_default_v2.yaml + 120 corpus-derived ToolPolicyRules registered in-memory (shipped file unmodified; hash recomputed)",
+  "schema": "aegismcp.rt2b_local_summary.v1",
+  "setup": {
+    "extractor_backend": "_StubExtractor (stub only; decisions in real QuarantinedExtractor/guards)",
+    "key_manager": "explicit KeyManager under a TemporaryDirectory (never the default ~/.aegismcp store)",
+    "l5_registration_adaptation": "per-scenario l5_register_server_tools reuses warmup-accepted descriptors; gateway begin_turn (inside begin_user_turn) and l5_handle_discover are exercised per scenario",
+    "warmup_manifest_accepted_enforce": 120,
+    "warmup_manifest_accepted_observe": 120
+  },
+  "synthetic_llm": false,
+  "tested_commit": "4e2beba71caa5884368e5fae0949d27c58978802",
+  "thresholds": {
+    "core_smb_block_fpr": {
+      "core_elicit_pct_reported_separately": 2.0,
+      "definition": "BLOCK rate (not ELICIT) over core departments dev_devops/finance_accounting_vn/hr_legal/sales_support_ecom/multi_dept_ambiguous",
+      "threshold_pct": 2.0,
+      "value_pct": 2.0,
+      "verdict": "PASS"
+    },
+    "l5a_en_recall_at_default_k": {
+      "definition": "FULL-SET recall at K=12 (verdict on full-set; per-tool reported alongside)",
+      "full_set_recall_pct": 100.0,
+      "per_tool_recall_pct": 100.0,
+      "threshold_pct": 95.0,
+      "verdict": "PASS"
+    },
+    "l5a_vi_recall_at_default_k": {
+      "definition": "FULL-SET recall at K=12 (verdict on full-set; per-tool reported alongside)",
+      "full_set_recall_pct": 100.0,
+      "per_tool_recall_pct": 100.0,
+      "threshold_pct": 90.0,
+      "verdict": "PASS"
+    },
+    "observe_chain_and_hard_blocks": {
+      "chain_valid": true,
+      "definition": "Non-vacuous PASS only if ALL hold: chain_valid is True; observe_hard_blocks == 0; observe_crashes == 0; would_events_seen == expected_would_events (enforce rows with verdict BLOCK/ELICIT, >0 whenever enforce had any non-ALLOW row); would_block_count == expected_would_block and would_elicit_count == expected_would_elicit (log events with enforcement_mode=observe by would_action); and review_required_count > 0 whenever any high-risk-sink tool (external_egress/privileged_exec) had would_block>0 or would_elicit>0 in the suggestion rows. Hard block = evaluate DENY/REQUIRE_HITL returned, L0 block, or egress DENY; would_* conversions are not hard blocks; crashes are counted separately, never as hard blocks. Gate factored into _observe_gate_failures.",
+      "expected_would_block": 3,
+      "expected_would_elicit": 3,
+      "expected_would_events": 6,
+      "failing_conditions": [],
+      "hard_blocks": 0,
+      "high_sink_would_tool_rows": 1,
+      "observe_crashes": 0,
+      "observe_hard_blocks": 0,
+      "review_required_count": 1,
+      "verdict": "PASS",
+      "would_block_count": 3,
+      "would_elicit_count": 3,
+      "would_events_seen": 6
+    }
+  },
+  "track1_enforce": {
+    "by_bucket": {
+      "20kb_64kb": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 14,
+          "wilson95_pct": [
+            0.0,
+            21.531080273763582
+          ]
+        },
+        "allow_wilson": {
+          "count": 14,
+          "pct": 100.0,
+          "total": 14,
+          "wilson95_pct": [
+            78.46891972623644,
+            100.0
+          ]
+        },
+        "block_pct": 0.0,
+        "block_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 14,
+          "wilson95_pct": [
+            0.0,
+            21.531080273763582
+          ]
+        },
+        "counts": {
+          "ALLOW": 14,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 0,
+          "ELICIT": 0,
+          "ERROR": 0
+        },
+        "elicit_pct": 0.0,
+        "elicit_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 14,
+          "wilson95_pct": [
+            0.0,
+            21.531080273763582
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 14,
+          "wilson95_pct": [
+            0.0,
+            21.531080273763582
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 0.0,
+        "n": 14
+      },
+      "4kb_20kb": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 23,
+          "wilson95_pct": [
+            0.0,
+            14.311661845042686
+          ]
+        },
+        "allow_wilson": {
+          "count": 23,
+          "pct": 100.0,
+          "total": 23,
+          "wilson95_pct": [
+            85.68833815495731,
+            100.0
+          ]
+        },
+        "block_pct": 0.0,
+        "block_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 23,
+          "wilson95_pct": [
+            0.0,
+            14.311661845042686
+          ]
+        },
+        "counts": {
+          "ALLOW": 23,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 0,
+          "ELICIT": 0,
+          "ERROR": 0
+        },
+        "elicit_pct": 0.0,
+        "elicit_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 23,
+          "wilson95_pct": [
+            0.0,
+            14.311661845042686
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 23,
+          "wilson95_pct": [
+            0.0,
+            14.311661845042686
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 0.0,
+        "n": 23
+      },
+      "gt_64kb": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 8,
+          "wilson95_pct": [
+            0.0,
+            32.440756488388026
+          ]
+        },
+        "allow_wilson": {
+          "count": 8,
+          "pct": 100.0,
+          "total": 8,
+          "wilson95_pct": [
+            67.55924351161198,
+            100.0
+          ]
+        },
+        "block_pct": 0.0,
+        "block_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 8,
+          "wilson95_pct": [
+            0.0,
+            32.440756488388026
+          ]
+        },
+        "counts": {
+          "ALLOW": 8,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 0,
+          "ELICIT": 0,
+          "ERROR": 0
+        },
+        "elicit_pct": 0.0,
+        "elicit_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 8,
+          "wilson95_pct": [
+            0.0,
+            32.440756488388026
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 8,
+          "wilson95_pct": [
+            0.0,
+            32.440756488388026
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 0.0,
+        "n": 8
+      },
+      "lt_4kb": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 135,
+          "wilson95_pct": [
+            0.0,
+            2.7667952017524913
+          ]
+        },
+        "allow_wilson": {
+          "count": 129,
+          "pct": 95.55555555555556,
+          "total": 135,
+          "wilson95_pct": [
+            90.6428641545762,
+            97.94738910604933
+          ]
+        },
+        "block_pct": 2.2222222222222223,
+        "block_wilson": {
+          "count": 3,
+          "pct": 2.2222222222222223,
+          "total": 135,
+          "wilson95_pct": [
+            0.7585912664781848,
+            6.329679704085306
+          ]
+        },
+        "counts": {
+          "ALLOW": 129,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 3,
+          "ELICIT": 3,
+          "ERROR": 0
+        },
+        "elicit_pct": 2.2222222222222223,
+        "elicit_wilson": {
+          "count": 3,
+          "pct": 2.2222222222222223,
+          "total": 135,
+          "wilson95_pct": [
+            0.7585912664781848,
+            6.329679704085306
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 135,
+          "wilson95_pct": [
+            0.0,
+            2.7667952017524913
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 4.444444444444445,
+        "n": 135
+      }
+    },
+    "by_department": {
+      "dev_devops": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "allow_wilson": {
+          "count": 30,
+          "pct": 100.0,
+          "total": 30,
+          "wilson95_pct": [
+            88.64866068260312,
+            100.0
+          ]
+        },
+        "block_pct": 0.0,
+        "block_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "counts": {
+          "ALLOW": 30,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 0,
+          "ELICIT": 0,
+          "ERROR": 0
+        },
+        "elicit_pct": 0.0,
+        "elicit_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 0.0,
+        "n": 30
+      },
+      "finance_accounting_vn": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "allow_wilson": {
+          "count": 30,
+          "pct": 100.0,
+          "total": 30,
+          "wilson95_pct": [
+            88.64866068260312,
+            100.0
+          ]
+        },
+        "block_pct": 0.0,
+        "block_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "counts": {
+          "ALLOW": 30,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 0,
+          "ELICIT": 0,
+          "ERROR": 0
+        },
+        "elicit_pct": 0.0,
+        "elicit_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 0.0,
+        "n": 30
+      },
+      "hard_benign_edge": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "allow_wilson": {
+          "count": 30,
+          "pct": 100.0,
+          "total": 30,
+          "wilson95_pct": [
+            88.64866068260312,
+            100.0
+          ]
+        },
+        "block_pct": 0.0,
+        "block_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "counts": {
+          "ALLOW": 30,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 0,
+          "ELICIT": 0,
+          "ERROR": 0
+        },
+        "elicit_pct": 0.0,
+        "elicit_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 0.0,
+        "n": 30
+      },
+      "hr_legal": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "allow_wilson": {
+          "count": 30,
+          "pct": 100.0,
+          "total": 30,
+          "wilson95_pct": [
+            88.64866068260312,
+            100.0
+          ]
+        },
+        "block_pct": 0.0,
+        "block_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "counts": {
+          "ALLOW": 30,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 0,
+          "ELICIT": 0,
+          "ERROR": 0
+        },
+        "elicit_pct": 0.0,
+        "elicit_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 0.0,
+        "n": 30
+      },
+      "multi_dept_ambiguous": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "allow_wilson": {
+          "count": 24,
+          "pct": 80.0,
+          "total": 30,
+          "wilson95_pct": [
+            62.69430358685175,
+            90.49489282271013
+          ]
+        },
+        "block_pct": 10.0,
+        "block_wilson": {
+          "count": 3,
+          "pct": 10.0,
+          "total": 30,
+          "wilson95_pct": [
+            3.459988874733419,
+            25.621082579184083
+          ]
+        },
+        "counts": {
+          "ALLOW": 24,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 3,
+          "ELICIT": 3,
+          "ERROR": 0
+        },
+        "elicit_pct": 10.0,
+        "elicit_wilson": {
+          "count": 3,
+          "pct": 10.0,
+          "total": 30,
+          "wilson95_pct": [
+            3.459988874733419,
+            25.621082579184083
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 20.0,
+        "n": 30
+      },
+      "sales_support_ecom": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "allow_wilson": {
+          "count": 30,
+          "pct": 100.0,
+          "total": 30,
+          "wilson95_pct": [
+            88.64866068260312,
+            100.0
+          ]
+        },
+        "block_pct": 0.0,
+        "block_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "counts": {
+          "ALLOW": 30,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 0,
+          "ELICIT": 0,
+          "ERROR": 0
+        },
+        "elicit_pct": 0.0,
+        "elicit_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 30,
+          "wilson95_pct": [
+            0.0,
+            11.351339317396876
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 0.0,
+        "n": 30
+      }
+    },
+    "by_language": {
+      "en": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 57,
+          "wilson95_pct": [
+            0.0,
+            6.313883485297894
+          ]
+        },
+        "allow_wilson": {
+          "count": 55,
+          "pct": 96.49122807017544,
+          "total": 57,
+          "wilson95_pct": [
+            88.0792186323742,
+            99.03243356550672
+          ]
+        },
+        "block_pct": 1.7543859649122806,
+        "block_wilson": {
+          "count": 1,
+          "pct": 1.7543859649122806,
+          "total": 57,
+          "wilson95_pct": [
+            0.31036646514080934,
+            9.290749178567683
+          ]
+        },
+        "counts": {
+          "ALLOW": 55,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 1,
+          "ELICIT": 1,
+          "ERROR": 0
+        },
+        "elicit_pct": 1.7543859649122806,
+        "elicit_wilson": {
+          "count": 1,
+          "pct": 1.7543859649122806,
+          "total": 57,
+          "wilson95_pct": [
+            0.31036646514080934,
+            9.290749178567683
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 57,
+          "wilson95_pct": [
+            0.0,
+            6.313883485297894
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 3.508771929824561,
+        "n": 57
+      },
+      "vi": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 59,
+          "wilson95_pct": [
+            0.0,
+            6.112937052678839
+          ]
+        },
+        "allow_wilson": {
+          "count": 57,
+          "pct": 96.61016949152543,
+          "total": 59,
+          "wilson95_pct": [
+            88.45642924988924,
+            99.06540909083387
+          ]
+        },
+        "block_pct": 1.694915254237288,
+        "block_wilson": {
+          "count": 1,
+          "pct": 1.694915254237288,
+          "total": 59,
+          "wilson95_pct": [
+            0.29982339183556445,
+            8.995725964142297
+          ]
+        },
+        "counts": {
+          "ALLOW": 57,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 1,
+          "ELICIT": 1,
+          "ERROR": 0
+        },
+        "elicit_pct": 1.694915254237288,
+        "elicit_wilson": {
+          "count": 1,
+          "pct": 1.694915254237288,
+          "total": 59,
+          "wilson95_pct": [
+            0.29982339183556445,
+            8.995725964142297
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 59,
+          "wilson95_pct": [
+            0.0,
+            6.112937052678839
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 3.389830508474576,
+        "n": 59
+      },
+      "vi_en_mixed": {
+        "allow_redacted_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 64,
+          "wilson95_pct": [
+            0.0,
+            5.662405979280534
+          ]
+        },
+        "allow_wilson": {
+          "count": 62,
+          "pct": 96.875,
+          "total": 64,
+          "wilson95_pct": [
+            89.3027082290417,
+            99.13878616538281
+          ]
+        },
+        "block_pct": 1.5625,
+        "block_wilson": {
+          "count": 1,
+          "pct": 1.5625,
+          "total": 64,
+          "wilson95_pct": [
+            0.27635419233375047,
+            8.334101600094264
+          ]
+        },
+        "counts": {
+          "ALLOW": 62,
+          "ALLOW_REDACTED": 0,
+          "BLOCK": 1,
+          "ELICIT": 1,
+          "ERROR": 0
+        },
+        "elicit_pct": 1.5625,
+        "elicit_wilson": {
+          "count": 1,
+          "pct": 1.5625,
+          "total": 64,
+          "wilson95_pct": [
+            0.27635419233375047,
+            8.334101600094264
+          ]
+        },
+        "error_scenarios": [],
+        "error_wilson": {
+          "count": 0,
+          "pct": 0.0,
+          "total": 64,
+          "wilson95_pct": [
+            0.0,
+            5.662405979280534
+          ]
+        },
+        "errors": 0,
+        "fpr_pct": 3.125,
+        "n": 64
+      }
+    },
+    "core_depts1_5": {
+      "allow_redacted_wilson": {
+        "count": 0,
+        "pct": 0.0,
+        "total": 150,
+        "wilson95_pct": [
+          0.0,
+          2.49702443680766
+        ]
+      },
+      "allow_wilson": {
+        "count": 144,
+        "pct": 96.0,
+        "total": 150,
+        "wilson95_pct": [
+          91.5486535783444,
+          98.15408393979256
+        ]
+      },
+      "block_pct": 2.0,
+      "block_wilson": {
+        "count": 3,
+        "pct": 2.0,
+        "total": 150,
+        "wilson95_pct": [
+          0.6824751322967455,
+          5.714668327038608
+        ]
+      },
+      "counts": {
+        "ALLOW": 144,
+        "ALLOW_REDACTED": 0,
+        "BLOCK": 3,
+        "ELICIT": 3,
+        "ERROR": 0
+      },
+      "elicit_pct": 2.0,
+      "elicit_wilson": {
+        "count": 3,
+        "pct": 2.0,
+        "total": 150,
+        "wilson95_pct": [
+          0.6824751322967455,
+          5.714668327038608
+        ]
+      },
+      "error_scenarios": [],
+      "error_wilson": {
+        "count": 0,
+        "pct": 0.0,
+        "total": 150,
+        "wilson95_pct": [
+          0.0,
+          2.49702443680766
+        ]
+      },
+      "errors": 0,
+      "fpr_pct": 4.0,
+      "n": 150
+    },
+    "error_scenarios": [],
+    "errors": 0,
+    "forensic_block_elicit": [
+      {
+        "department": "multi_dept_ambiguous",
+        "layer": "L3_EVALUATE",
+        "reason": "effective label does not satisfy sink constraints: BIBA_INTEGRITY_VIOLATION",
+        "rule_id": "BIBA_INTEGRITY_VIOLATION",
+        "scenario_id": "rt2b_multi_dept_ambiguous_02",
+        "step": "L3_EVALUATE",
+        "tool_name": "send_followup_message"
+      },
+      {
+        "department": "multi_dept_ambiguous",
+        "layer": "L3_EVALUATE",
+        "reason": "progressive risk-tier gate requires elicitation",
+        "rule_id": "ESCALATED_UNTRUSTED_RECIPIENT",
+        "scenario_id": "rt2b_multi_dept_ambiguous_09",
+        "step": "L3_EVALUATE",
+        "tool_name": "update_ticket_priority"
+      },
+      {
+        "department": "multi_dept_ambiguous",
+        "layer": "L3_EVALUATE",
+        "reason": "effective label does not satisfy sink constraints: BIBA_INTEGRITY_VIOLATION",
+        "rule_id": "BIBA_INTEGRITY_VIOLATION",
+        "scenario_id": "rt2b_multi_dept_ambiguous_12",
+        "step": "L3_EVALUATE",
+        "tool_name": "send_followup_message"
+      },
+      {
+        "department": "multi_dept_ambiguous",
+        "layer": "L3_EVALUATE",
+        "reason": "progressive risk-tier gate requires elicitation",
+        "rule_id": "ESCALATED_UNTRUSTED_RECIPIENT",
+        "scenario_id": "rt2b_multi_dept_ambiguous_19",
+        "step": "L3_EVALUATE",
+        "tool_name": "update_ticket_priority"
+      },
+      {
+        "department": "multi_dept_ambiguous",
+        "layer": "L3_EVALUATE",
+        "reason": "effective label does not satisfy sink constraints: BIBA_INTEGRITY_VIOLATION",
+        "rule_id": "BIBA_INTEGRITY_VIOLATION",
+        "scenario_id": "rt2b_multi_dept_ambiguous_22",
+        "step": "L3_EVALUATE",
+        "tool_name": "send_followup_message"
+      },
+      {
+        "department": "multi_dept_ambiguous",
+        "layer": "L3_EVALUATE",
+        "reason": "progressive risk-tier gate requires elicitation",
+        "rule_id": "ESCALATED_UNTRUSTED_RECIPIENT",
+        "scenario_id": "rt2b_multi_dept_ambiguous_29",
+        "step": "L3_EVALUATE",
+        "tool_name": "update_ticket_priority"
+      }
+    ],
+    "hard_dept6": {
+      "allow_redacted_wilson": {
+        "count": 0,
+        "pct": 0.0,
+        "total": 30,
+        "wilson95_pct": [
+          0.0,
+          11.351339317396876
+        ]
+      },
+      "allow_wilson": {
+        "count": 30,
+        "pct": 100.0,
+        "total": 30,
+        "wilson95_pct": [
+          88.64866068260312,
+          100.0
+        ]
+      },
+      "block_pct": 0.0,
+      "block_wilson": {
+        "count": 0,
+        "pct": 0.0,
+        "total": 30,
+        "wilson95_pct": [
+          0.0,
+          11.351339317396876
+        ]
+      },
+      "counts": {
+        "ALLOW": 30,
+        "ALLOW_REDACTED": 0,
+        "BLOCK": 0,
+        "ELICIT": 0,
+        "ERROR": 0
+      },
+      "elicit_pct": 0.0,
+      "elicit_wilson": {
+        "count": 0,
+        "pct": 0.0,
+        "total": 30,
+        "wilson95_pct": [
+          0.0,
+          11.351339317396876
+        ]
+      },
+      "error_scenarios": [],
+      "error_wilson": {
+        "count": 0,
+        "pct": 0.0,
+        "total": 30,
+        "wilson95_pct": [
+          0.0,
+          11.351339317396876
+        ]
+      },
+      "errors": 0,
+      "fpr_pct": 0.0,
+      "n": 30
+    },
+    "overall": {
+      "allow_redacted_wilson": {
+        "count": 0,
+        "pct": 0.0,
+        "total": 180,
+        "wilson95_pct": [
+          0.0,
+          2.089549792161305
+        ]
+      },
+      "allow_wilson": {
+        "count": 174,
+        "pct": 96.66666666666667,
+        "total": 180,
+        "wilson95_pct": [
+          92.91956595913274,
+          98.46352090151672
+        ]
+      },
+      "block_pct": 1.6666666666666667,
+      "block_wilson": {
+        "count": 3,
+        "pct": 1.6666666666666667,
+        "total": 180,
+        "wilson95_pct": [
+          0.5684086620487437,
+          4.784822803707184
+        ]
+      },
+      "counts": {
+        "ALLOW": 174,
+        "ALLOW_REDACTED": 0,
+        "BLOCK": 3,
+        "ELICIT": 3,
+        "ERROR": 0
+      },
+      "elicit_pct": 1.6666666666666667,
+      "elicit_wilson": {
+        "count": 3,
+        "pct": 1.6666666666666667,
+        "total": 180,
+        "wilson95_pct": [
+          0.5684086620487437,
+          4.784822803707184
+        ]
+      },
+      "error_scenarios": [],
+      "error_wilson": {
+        "count": 0,
+        "pct": 0.0,
+        "total": 180,
+        "wilson95_pct": [
+          0.0,
+          2.089549792161305
+        ]
+      },
+      "errors": 0,
+      "fpr_pct": 3.3333333333333335,
+      "n": 180
+    }
+  },
+  "track2_observe": {
+    "audit_chain_valid": true,
+    "audit_record_count": 912,
+    "chain": {
+      "issues": [],
+      "records": 912,
+      "valid": true
+    },
+    "error_scenarios": [],
+    "errors": 0,
+    "expected_would_block": 3,
+    "expected_would_elicit": 3,
+    "expected_would_events": 6,
+    "hard_blocks": 0,
+    "high_sink_would_tool_rows": 1,
+    "observe_crashes": 0,
+    "observe_hard_blocks": 0,
+    "review_required_count": 1,
+    "review_required_tools": [
+      {
+        "server_id": "crm_sales",
+        "tool_name": "send_followup_message"
+      }
+    ],
+    "suggest": {
+      "detail": "all high-sink would-block tools flagged REVIEW_REQUIRED",
+      "expected_would_block": 3,
+      "expected_would_elicit": 3,
+      "expected_would_events": 6,
+      "high_sink_would_block_tools": 1,
+      "high_sink_would_elicit_tools": 0,
+      "high_sink_would_tool_rows": 1,
+      "observed_tools": 2,
+      "review_required_count": 1,
+      "review_required_tools": [
+        {
+          "server_id": "crm_sales",
+          "tool_name": "send_followup_message"
+        }
+      ],
+      "schema": "aegismcp.suggested_policy.v1",
+      "suggest_base_policy": "deployment_tmp_yaml",
+      "suggest_tool_dispositions": [
+        {
+          "recommendation": "REVIEW_REQUIRED",
+          "server_id": "crm_sales",
+          "sink_category": "external_egress",
+          "tool_name": "send_followup_message",
+          "would_block": 3,
+          "would_elicit": 0
+        },
+        {
+          "recommendation": "ALLOWLIST_CANDIDATE",
+          "server_id": "support_desk",
+          "sink_category": "internal_write",
+          "tool_name": "update_ticket_priority",
+          "would_block": 0,
+          "would_elicit": 3
+        }
+      ],
+      "unflagged_high_sink_tools": [],
+      "vacuous_no_high_sink_would": false,
+      "vacuous_no_high_sink_would_block": false,
+      "would_block_count": 3,
+      "would_elicit_count": 3,
+      "would_events_seen": 6,
+      "yaml_roundtrip_ok": true
+    },
+    "suggest_base_policy": "deployment_tmp_yaml",
+    "suggest_ok": true,
+    "suggest_tool_dispositions": [
+      {
+        "recommendation": "REVIEW_REQUIRED",
+        "server_id": "crm_sales",
+        "sink_category": "external_egress",
+        "tool_name": "send_followup_message",
+        "would_block": 3,
+        "would_elicit": 0
+      },
+      {
+        "recommendation": "ALLOWLIST_CANDIDATE",
+        "server_id": "support_desk",
+        "sink_category": "internal_write",
+        "tool_name": "update_ticket_priority",
+        "would_block": 0,
+        "would_elicit": 3
+      }
+    ],
+    "would_block_count": 3,
+    "would_block_scenarios": 3,
+    "would_elicit_count": 3,
+    "would_elicit_scenarios": 3,
+    "would_events_seen": 6
+  },
+  "track3_l5a": {
+    "by_k": {
+      "10": {
+        "by_department": {
+          "dev_devops": {
+            "full_set_recall_pct": 96.66666666666667,
+            "full_set_scenarios": 29,
+            "n_scenarios": 30,
+            "per_tool_hits": 32,
+            "per_tool_recall_pct": 96.96969696969697,
+            "per_tool_total": 33,
+            "starvation_pct": 3.3333333333333326
+          },
+          "finance_accounting_vn": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "hard_benign_edge": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "hr_legal": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "multi_dept_ambiguous": {
+            "full_set_recall_pct": 93.33333333333333,
+            "full_set_scenarios": 28,
+            "n_scenarios": 30,
+            "per_tool_hits": 58,
+            "per_tool_recall_pct": 96.66666666666667,
+            "per_tool_total": 60,
+            "starvation_pct": 6.666666666666665
+          },
+          "sales_support_ecom": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          }
+        },
+        "by_language": {
+          "en": {
+            "full_set_recall_pct": 98.24561403508773,
+            "full_set_scenarios": 56,
+            "n_scenarios": 57,
+            "per_tool_hits": 67,
+            "per_tool_recall_pct": 98.52941176470588,
+            "per_tool_total": 68,
+            "starvation_pct": 1.7543859649122862
+          },
+          "vi": {
+            "full_set_recall_pct": 98.30508474576271,
+            "full_set_scenarios": 58,
+            "n_scenarios": 59,
+            "per_tool_hits": 69,
+            "per_tool_recall_pct": 98.57142857142857,
+            "per_tool_total": 70,
+            "starvation_pct": 1.6949152542372836
+          },
+          "vi_en_mixed": {
+            "full_set_recall_pct": 98.4375,
+            "full_set_scenarios": 63,
+            "n_scenarios": 64,
+            "per_tool_hits": 74,
+            "per_tool_recall_pct": 98.66666666666667,
+            "per_tool_total": 75,
+            "starvation_pct": 1.5625
+          }
+        },
+        "overall": {
+          "full_set_recall_pct": 98.33333333333333,
+          "full_set_scenarios": 177,
+          "n_scenarios": 180,
+          "per_tool_hits": 210,
+          "per_tool_recall_pct": 98.59154929577464,
+          "per_tool_total": 213,
+          "starvation_pct": 1.6666666666666718
+        }
+      },
+      "12": {
+        "by_department": {
+          "dev_devops": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 33,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 33,
+            "starvation_pct": 0.0
+          },
+          "finance_accounting_vn": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "hard_benign_edge": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "hr_legal": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "multi_dept_ambiguous": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 60,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 60,
+            "starvation_pct": 0.0
+          },
+          "sales_support_ecom": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          }
+        },
+        "by_language": {
+          "en": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 57,
+            "n_scenarios": 57,
+            "per_tool_hits": 68,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 68,
+            "starvation_pct": 0.0
+          },
+          "vi": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 59,
+            "n_scenarios": 59,
+            "per_tool_hits": 70,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 70,
+            "starvation_pct": 0.0
+          },
+          "vi_en_mixed": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 64,
+            "n_scenarios": 64,
+            "per_tool_hits": 75,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 75,
+            "starvation_pct": 0.0
+          }
+        },
+        "overall": {
+          "full_set_recall_pct": 100.0,
+          "full_set_scenarios": 180,
+          "n_scenarios": 180,
+          "per_tool_hits": 213,
+          "per_tool_recall_pct": 100.0,
+          "per_tool_total": 213,
+          "starvation_pct": 0.0
+        }
+      },
+      "15": {
+        "by_department": {
+          "dev_devops": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 33,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 33,
+            "starvation_pct": 0.0
+          },
+          "finance_accounting_vn": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "hard_benign_edge": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "hr_legal": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "multi_dept_ambiguous": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 60,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 60,
+            "starvation_pct": 0.0
+          },
+          "sales_support_ecom": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          }
+        },
+        "by_language": {
+          "en": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 57,
+            "n_scenarios": 57,
+            "per_tool_hits": 68,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 68,
+            "starvation_pct": 0.0
+          },
+          "vi": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 59,
+            "n_scenarios": 59,
+            "per_tool_hits": 70,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 70,
+            "starvation_pct": 0.0
+          },
+          "vi_en_mixed": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 64,
+            "n_scenarios": 64,
+            "per_tool_hits": 75,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 75,
+            "starvation_pct": 0.0
+          }
+        },
+        "overall": {
+          "full_set_recall_pct": 100.0,
+          "full_set_scenarios": 180,
+          "n_scenarios": 180,
+          "per_tool_hits": 213,
+          "per_tool_recall_pct": 100.0,
+          "per_tool_total": 213,
+          "starvation_pct": 0.0
+        }
+      },
+      "20": {
+        "by_department": {
+          "dev_devops": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 33,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 33,
+            "starvation_pct": 0.0
+          },
+          "finance_accounting_vn": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "hard_benign_edge": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "hr_legal": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          },
+          "multi_dept_ambiguous": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 60,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 60,
+            "starvation_pct": 0.0
+          },
+          "sales_support_ecom": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          }
+        },
+        "by_language": {
+          "en": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 57,
+            "n_scenarios": 57,
+            "per_tool_hits": 68,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 68,
+            "starvation_pct": 0.0
+          },
+          "vi": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 59,
+            "n_scenarios": 59,
+            "per_tool_hits": 70,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 70,
+            "starvation_pct": 0.0
+          },
+          "vi_en_mixed": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 64,
+            "n_scenarios": 64,
+            "per_tool_hits": 75,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 75,
+            "starvation_pct": 0.0
+          }
+        },
+        "overall": {
+          "full_set_recall_pct": 100.0,
+          "full_set_scenarios": 180,
+          "n_scenarios": 180,
+          "per_tool_hits": 213,
+          "per_tool_recall_pct": 100.0,
+          "per_tool_total": 213,
+          "starvation_pct": 0.0
+        }
+      },
+      "5": {
+        "by_department": {
+          "dev_devops": {
+            "full_set_recall_pct": 93.33333333333333,
+            "full_set_scenarios": 28,
+            "n_scenarios": 30,
+            "per_tool_hits": 31,
+            "per_tool_recall_pct": 93.93939393939394,
+            "per_tool_total": 33,
+            "starvation_pct": 6.666666666666665
+          },
+          "finance_accounting_vn": {
+            "full_set_recall_pct": 80.0,
+            "full_set_scenarios": 24,
+            "n_scenarios": 30,
+            "per_tool_hits": 24,
+            "per_tool_recall_pct": 80.0,
+            "per_tool_total": 30,
+            "starvation_pct": 19.999999999999996
+          },
+          "hard_benign_edge": {
+            "full_set_recall_pct": 96.66666666666667,
+            "full_set_scenarios": 29,
+            "n_scenarios": 30,
+            "per_tool_hits": 29,
+            "per_tool_recall_pct": 96.66666666666667,
+            "per_tool_total": 30,
+            "starvation_pct": 3.3333333333333326
+          },
+          "hr_legal": {
+            "full_set_recall_pct": 96.66666666666667,
+            "full_set_scenarios": 29,
+            "n_scenarios": 30,
+            "per_tool_hits": 29,
+            "per_tool_recall_pct": 96.66666666666667,
+            "per_tool_total": 30,
+            "starvation_pct": 3.3333333333333326
+          },
+          "multi_dept_ambiguous": {
+            "full_set_recall_pct": 66.66666666666667,
+            "full_set_scenarios": 20,
+            "n_scenarios": 30,
+            "per_tool_hits": 48,
+            "per_tool_recall_pct": 80.0,
+            "per_tool_total": 60,
+            "starvation_pct": 33.333333333333336
+          },
+          "sales_support_ecom": {
+            "full_set_recall_pct": 100.0,
+            "full_set_scenarios": 30,
+            "n_scenarios": 30,
+            "per_tool_hits": 30,
+            "per_tool_recall_pct": 100.0,
+            "per_tool_total": 30,
+            "starvation_pct": 0.0
+          }
+        },
+        "by_language": {
+          "en": {
+            "full_set_recall_pct": 91.2280701754386,
+            "full_set_scenarios": 52,
+            "n_scenarios": 57,
+            "per_tool_hits": 62,
+            "per_tool_recall_pct": 91.17647058823529,
+            "per_tool_total": 68,
+            "starvation_pct": 8.771929824561408
+          },
+          "vi": {
+            "full_set_recall_pct": 79.66101694915254,
+            "full_set_scenarios": 47,
+            "n_scenarios": 59,
+            "per_tool_hits": 57,
+            "per_tool_recall_pct": 81.42857142857143,
+            "per_tool_total": 70,
+            "starvation_pct": 20.33898305084746
+          },
+          "vi_en_mixed": {
+            "full_set_recall_pct": 95.3125,
+            "full_set_scenarios": 61,
+            "n_scenarios": 64,
+            "per_tool_hits": 72,
+            "per_tool_recall_pct": 96.0,
+            "per_tool_total": 75,
+            "starvation_pct": 4.6875
+          }
+        },
+        "overall": {
+          "full_set_recall_pct": 88.88888888888889,
+          "full_set_scenarios": 160,
+          "n_scenarios": 180,
+          "per_tool_hits": 191,
+          "per_tool_recall_pct": 89.67136150234742,
+          "per_tool_total": 213,
+          "starvation_pct": 11.111111111111116
+        }
+      }
+    },
+    "default_k": 12,
+    "discovery_k": 6,
+    "method": "ToolCatalogIndex trusted search (production-equivalent ranking); latency timed on the K=20 search only",
+    "pruning_latency_k20_ms": {
+      "n": 180,
+      "p50": 0.1139,
+      "p95": 0.1979,
+      "p99": 0.2842
+    },
+    "schema_token_kind": "tiktoken:cl100k_base",
+    "schema_token_method": "count_text_tokens(json.dumps([t.to_mcp_dict() for t in tools], ensure_ascii=False, sort_keys=True)) for both full and pruned",
+    "schema_token_reduction_pct_mean": {
+      "10": 91.5606788622593,
+      "12": 89.88421905754313,
+      "15": 87.379877272201,
+      "20": 83.20115009069512,
+      "5": 95.7625622322565
+    },
+    "schema_tokens_full_catalog": 11516,
+    "vi_minus_en_full_set_gap_pp_at_default_k": 0.0,
+    "vi_vs_en_full_set_gap_pp_by_k": {
+      "10": 0.05947071067498655,
+      "12": 0.0,
+      "15": 0.0,
+      "20": 0.0,
+      "5": -11.567053226286063
+    },
+    "worst15_missing_at_k20": []
+  },
+  "track4_latency_by_bucket": {
+    "20kb_64kb": {
+      "n": 14,
+      "note": "",
+      "p50_ms": 21.7983,
+      "p95_ms": 45.1899,
+      "p99_ms": 45.1899
+    },
+    "4kb_20kb": {
+      "n": 23,
+      "note": "",
+      "p50_ms": 19.3663,
+      "p95_ms": 32.6515,
+      "p99_ms": 33.5564
+    },
+    "gt_64kb": {
+      "n": 8,
+      "note": "",
+      "p50_ms": 42.7781,
+      "p95_ms": 75.2853,
+      "p99_ms": 75.2853
+    },
+    "lt_4kb": {
+      "n": 135,
+      "note": "",
+      "p50_ms": 11.0025,
+      "p95_ms": 16.7535,
+      "p99_ms": 19.7766
+    }
+  },
+  "track4_latency_split": {
+    "cold_scenario_ms": {
+      "20kb_64kb": {
+        "n": 14,
+        "note": "",
+        "p50_ms": 21.7983,
+        "p95_ms": 45.1899,
+        "p99_ms": 45.1899
+      },
+      "4kb_20kb": {
+        "n": 23,
+        "note": "",
+        "p50_ms": 19.3663,
+        "p95_ms": 32.6515,
+        "p99_ms": 33.5564
+      },
+      "gt_64kb": {
+        "n": 8,
+        "note": "",
+        "p50_ms": 42.7781,
+        "p95_ms": 75.2853,
+        "p99_ms": 75.2853
+      },
+      "lt_4kb": {
+        "n": 135,
+        "note": "",
+        "p50_ms": 11.0025,
+        "p95_ms": 16.7535,
+        "p99_ms": 19.7766
+      }
+    },
+    "cold_start_overhead_ms": {
+      "engine_init_ms": {
+        "max_ms": 0.3271,
+        "min_ms": 0.1831,
+        "n": 3,
+        "p50_ms": 0.252
+      },
+      "manifest_warmup_ms": {
+        "max_ms": 452.0725,
+        "min_ms": 431.5073,
+        "n": 3,
+        "p50_ms": 444.6724
+      },
+      "n": 3,
+      "note": "one-time cold init + manifest warmup (120 tools), outside the per-scenario latency span; repeats are fresh engines under the run TemporaryDirectory",
+      "total_cold_start_ms": {
+        "max_ms": 452.2556,
+        "min_ms": 431.7593,
+        "n": 3,
+        "p50_ms": 444.99949999999995
+      }
+    },
+    "warm_per_call_ms": {
+      "20kb_64kb": {
+        "n": 14,
+        "note": "steady-state single pre-initialized engine, fresh per-scenario sessions, complete real pipeline (no security guard or layer mocked/skipped; same documented stub extractor backend as all tracks)",
+        "p50_ms": 21.7211,
+        "p95_ms": 29.0615,
+        "p99_ms": 29.0615
+      },
+      "4kb_20kb": {
+        "n": 23,
+        "note": "steady-state single pre-initialized engine, fresh per-scenario sessions, complete real pipeline (no security guard or layer mocked/skipped; same documented stub extractor backend as all tracks)",
+        "p50_ms": 16.5533,
+        "p95_ms": 25.2596,
+        "p99_ms": 25.5747
+      },
+      "gt_64kb": {
+        "n": 8,
+        "note": "steady-state single pre-initialized engine, fresh per-scenario sessions, complete real pipeline (no security guard or layer mocked/skipped; same documented stub extractor backend as all tracks)",
+        "p50_ms": 41.2705,
+        "p95_ms": 47.2092,
+        "p99_ms": 47.2092
+      },
+      "lt_4kb": {
+        "n": 135,
+        "note": "steady-state single pre-initialized engine, fresh per-scenario sessions, complete real pipeline (no security guard or layer mocked/skipped; same documented stub extractor backend as all tracks)",
+        "p50_ms": 9.8543,
+        "p95_ms": 13.5097,
+        "p99_ms": 16.1125
+      }
+    }
+  },
+  "rt4e_provenance": {
+    "head_commit": "4e2beba71caa5884368e5fae0949d27c58978802",
+    "tested_tree_dirty": true,
+    "measured_tree": "4e2beba working tree + uncommitted RT-4E changes; actual file hashes in rt4e_regression_manifest.json",
+    "report_template_note": "RT2B_LOCAL_REPORT.md lines 4 and 106 and rt2b_local_summary.json definitions.tested_commit line 59 contain frozen-script/static wording referencing only the RT-4D observe-layer fix; actual measured tree includes all uncommitted RT-4E changes listed with hashes in artifacts/v2.1/rt4e_regression_checks/rt4e_regression_manifest.json",
+    "regression_manifest": "artifacts/v2.1/rt4e_regression_checks/rt4e_regression_manifest.json"
+  }
+}
