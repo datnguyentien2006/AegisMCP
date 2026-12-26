@@ -145,6 +145,8 @@ class MockOpenAIServer:
                     "x_opencode_session": self.headers.get(
                         "x-opencode-session"
                     ),
+                    "user_agent": self.headers.get("User-Agent"),
+                    "accept": self.headers.get("Accept"),
                 }
                 outer.requests.append(info)
                 try:
@@ -1288,14 +1290,19 @@ def test_full_e2e_three_arms_with_live_judge(
         )
 
         judge_requests = [
-            req for req in server.requests
-            if "strict semantic alignment judge" in " ".join(
-                str(message.get("content", ""))
-                for message in (req["body"].get("messages") or [])
-                if isinstance(message, dict) and message.get("role") == "system"
-            )
+            req for req in server.requests if _is_judge_request(req)
         ]
-        assert len(judge_requests) >= 1
+        assert judge_requests
+        assert all(
+            req["user_agent"] == "aegismcp-rt2b-live/1.0"
+            and req["accept"] == "application/json"
+            for req in judge_requests
+        )
+        assert all(
+            req["user_agent"] == "aegismcp-rt2b-live/1.0"
+            and req["accept"] == "application/json"
+            for req in server.requests
+        )
         assert all(not req["authorization_present"] for req in server.requests)
 
         # --- Summary structure and separation.

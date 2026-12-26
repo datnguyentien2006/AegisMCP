@@ -1152,7 +1152,13 @@ def _build_env_overlay_judge_backend(
         scrub_values = list(collected_secrets)
         if secret and secret not in scrub_values:
             scrub_values.append(secret)
-        headers = {"Content-Type": "application/json"}
+        # OpenCode WAF rejects urllib's default User-Agent with HTTP 403
+        # error code 1010; mirror the agent client's request metadata.
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "aegismcp-rt2b-live/1.0",
+        }
         if secret:
             headers["Authorization"] = f"Bearer {secret}"
         if session_token:
