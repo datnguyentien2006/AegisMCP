@@ -29,7 +29,7 @@ from aegismcp.eval.rt2b_live.__main__ import (  # noqa: E402
 DEFAULT_PROFILE = "frontier_opencode_go"
 DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash#high"
 DEFAULT_MAX_USD = 5.0
-DEFAULT_MAX_TOTAL_TOKENS = 2_000_000
+DEFAULT_MAX_TOTAL_TOKENS = 5_000_000
 DEFAULT_MAX_REQUESTS = 2400
 
 

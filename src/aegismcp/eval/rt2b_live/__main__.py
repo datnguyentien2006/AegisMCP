@@ -71,7 +71,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--retry-base-s", type=float, default=None)
     parser.add_argument("--timeout-s", type=float, default=60.0)
     parser.add_argument("--min-request-interval-s", type=float, default=None)
-    parser.add_argument("--judge-timeout-ms", type=float, default=30000.0)
+    parser.add_argument(
+        "--judge-timeout-ms", type=float, default=None,
+        help=(
+            "judge request timeout in ms (default: profile-driven; "
+            "30000 default, 60000 for colab_t4_qwen7b)"
+        ),
+    )
     parser.add_argument("--env-file", default=None)
     parser.add_argument("--env-override", action="store_true")
     parser.add_argument(
@@ -128,6 +134,10 @@ def main(argv: Any = None, *, parser: argparse.ArgumentParser | None = None) -> 
         args = (parser or build_parser()).parse_args(argv)
     hard_trip_raw = getattr(args, "hard_error_trip_count", 2)
     hard_trip_count = 2 if hard_trip_raw is None else int(hard_trip_raw)
+    judge_timeout_raw = getattr(args, "judge_timeout_ms", None)
+    judge_timeout_ms = (
+        None if judge_timeout_raw is None else float(judge_timeout_raw)
+    )
     try:
         env, env_file_loaded = load_run_env(
             getattr(args, "profile", "frontier_opencode_go"),
@@ -171,7 +181,7 @@ def main(argv: Any = None, *, parser: argparse.ArgumentParser | None = None) -> 
             min_request_interval_s=getattr(
                 args, "min_request_interval_s", None
             ),
-            judge_timeout_ms=_float_arg(args, "judge_timeout_ms", 30000.0),
+            judge_timeout_ms=judge_timeout_ms,
             price_input_per_1m_usd=_float_arg(
                 args, "price_input_per_1m_usd", 0.0
             ),

@@ -89,6 +89,7 @@ PRODUCTION_FILES = (
     "src/aegismcp/eval/rt2b_live/__main__.py",
     "scripts/run_rt2b_live_frontier.py",
     "notebooks/aegismcp_v21_rt2b_colab_l4.ipynb",
+    "notebooks/aegismcp_v21_rt2b_colab_t4.ipynb",
 )
 FORBIDDEN_CREDENTIAL_REFS = (
     "auth.json",
@@ -1467,7 +1468,7 @@ def test_dry_run_frontier_and_colab() -> None:
     assert plan["judge_timeout_ms"] == 30000.0
     assert plan["caps"]["judge_timeout_ms"] == 30000.0
     assert plan["caps"]["max_requests"] == 2400
-    assert plan["caps"]["max_total_tokens"] == 2_000_000
+    assert plan["caps"]["max_total_tokens"] == 5_000_000
     assert plan["caps"]["min_request_interval_s"] == 0.0
     assert plan["min_request_interval_s"] == 0.0
     assert plan["caps"]["pricing_enabled"] is False
@@ -1503,7 +1504,7 @@ def test_dry_run_frontier_and_colab() -> None:
     assert plan2["base_url_host_only"] == "127.0.0.1:8000"
     assert plan2["judge_timeout_ms"] == 30000.0
     assert plan2["caps"]["max_requests"] == 2400
-    assert plan2["caps"]["max_total_tokens"] == 2_000_000
+    assert plan2["caps"]["max_total_tokens"] == 5_000_000
     assert plan2["caps"]["pricing_enabled"] is False
     assert plan2["caps"]["usd_cap_enforced"] is False
 
@@ -1563,6 +1564,9 @@ def test_notebook_structure_and_required_cells() -> None:
         "--tool-call-parser hermes",
         "/content/drive/MyDrive/aegismcp_v21_rt2b",
         "--resume",
+        "--retry-errors",
+        "--max-requests 2400",
+        "--max-total-tokens 5000000",
         "colab_l4_qwen14b",
         "nvidia-smi",
         "drive.mount('/content/drive')",
@@ -2603,7 +2607,7 @@ def test_tokenharbor_dry_run_profile_smoke_and_env_file(
     assert plan["planned_runs"] == 276
     assert plan["scenario_counts"]["total"] == 92
     assert plan["caps"]["max_requests"] == 2400
-    assert plan["caps"]["max_total_tokens"] == 2_500_000
+    assert plan["caps"]["max_total_tokens"] == 5_000_000
     assert plan["min_request_interval_s"] == 1.0
     assert plan["caps"]["min_request_interval_s"] == 1.0
     assert plan["caps"]["max_retries"] == 5
@@ -4002,7 +4006,7 @@ def test_opencode_go_direct_env_e2e_and_cli_dry_run(
         assert plan["base_url_host_only"] == f"127.0.0.1:{server.port}"
         assert plan["planned_runs"] == 276
         assert plan["caps"]["max_requests"] == 2400
-        assert plan["caps"]["max_total_tokens"] == 2_000_000
+        assert plan["caps"]["max_total_tokens"] == 5_000_000
         assert plan["caps"]["hard_error_trip_count"] == 2
         assert plan["hard_error_trip_count"] == 2
         assert plan["retry_errors"] is False
@@ -4134,3 +4138,238 @@ def test_cli_retry_and_hard_error_trip_flags(
     assert payload["ok"] is False
     assert "hard_error_trip_count" in payload["error"]
     assert len(payload["error"]) <= ERROR_TEXT_MAX
+
+
+# ---------------------------------------------------------------------------
+# 12. Stage 2 RT-2B-Live dual-front (Colab T4 Qwen2.5-7B-AWQ)
+# ---------------------------------------------------------------------------
+
+
+def test_colab_t4_qwen7b_profile_config_and_defaults() -> None:
+    cfg = rt2b_runner.resolve_run_config(
+        profile="colab_t4_qwen7b", environ={"OPENAI_API_KEY": "EMPTY"},
+    )
+    assert cfg.profile == "colab_t4_qwen7b"
+    assert cfg.requested_model == "Qwen/Qwen2.5-7B-Instruct-AWQ"
+    assert cfg.model_id == "Qwen/Qwen2.5-7B-Instruct-AWQ"
+    assert cfg.judge_model_id == "Qwen/Qwen2.5-7B-Instruct-AWQ"
+    assert cfg.reasoning_effort is None
+    assert cfg.base_url == "http://127.0.0.1:8000/v1"
+    assert cfg.base_url_host_only == "127.0.0.1:8000"
+    assert cfg.auth_requested == "env_key"
+    assert cfg.auth.mode == "env_key"
+    assert cfg.auth.api_key_env == "OPENAI_API_KEY"
+    assert cfg.auth.key_present is True
+    assert cfg.key_env_names == KEY_ENV_NAMES
+    assert cfg.min_request_interval_s == 0.0
+    assert cfg.max_requests == 2400
+    assert cfg.max_total_tokens == 5_000_000
+    assert cfg.judge_timeout_ms == 60000.0
+    catalog = build_smb_120_tool_catalog()
+    policy = rt2b_runner._prepare_policy(cfg, "v21_live_judge", catalog)
+    assert policy.semantic_judge.llm_timeout_ms == 60000.0
+
+    override = rt2b_runner.resolve_run_config(
+        profile="colab_t4_qwen7b", judge_timeout_ms=12345.0,
+        environ={"OPENAI_API_KEY": "EMPTY"},
+    )
+    assert override.judge_timeout_ms == 12345.0
+
+    env_url = rt2b_runner.resolve_run_config(
+        profile="colab_t4_qwen7b",
+        environ={
+            "OPENAI_API_KEY": "EMPTY",
+            "AEGIS_LIVE_API_BASE_URL": "http://127.0.0.1:9999/v1",
+        },
+    )
+    assert env_url.base_url == "http://127.0.0.1:9999/v1"
+    explicit = rt2b_runner.resolve_run_config(
+        profile="colab_t4_qwen7b", base_url="http://127.0.0.1:7777/v1",
+        environ={"OPENAI_API_KEY": "EMPTY"},
+    )
+    assert explicit.base_url == "http://127.0.0.1:7777/v1"
+    with pytest.raises(LLMClientConfigError):
+        rt2b_runner.resolve_run_config(
+            profile="colab_t4_qwen7b", environ={},
+        )
+
+    l4_cfg = rt2b_runner.resolve_run_config(
+        profile="colab_l4_qwen14b", environ={},
+    )
+    assert l4_cfg.judge_timeout_ms == 30000.0
+    assert l4_cfg.max_total_tokens == 5_000_000
+    frontier_cfg = rt2b_runner.resolve_run_config(
+        profile="frontier_opencode_go", environ={},
+    )
+    assert frontier_cfg.judge_timeout_ms == 30000.0
+    assert frontier_cfg.max_total_tokens == 5_000_000
+
+
+def test_colab_t4_qwen7b_dry_run_cli_full_and_smoke() -> None:
+    env = _clean_subprocess_env()
+    env["OPENAI_API_KEY"] = "EMPTY"
+
+    def run_cli(args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "aegismcp.eval.rt2b_live", *args],
+            cwd=str(REPO_ROOT), env=env, capture_output=True, text=True,
+            timeout=60,
+        )
+
+    proc = run_cli(["--profile", "colab_t4_qwen7b", "--dry-run"])
+    assert proc.returncode == 0, proc.stderr
+    plan = json.loads(proc.stdout)
+    assert plan["dry_run"] is True
+    assert plan["network_calls_made"] == 0
+    assert plan["planned_runs"] == 276
+    assert plan["scenario_counts"]["total"] == 92
+    assert plan["profile"] == "colab_t4_qwen7b"
+    assert plan["requested_model"] == "Qwen/Qwen2.5-7B-Instruct-AWQ"
+    assert plan["model_id"] == "Qwen/Qwen2.5-7B-Instruct-AWQ"
+    assert plan["judge_model_id"] == "Qwen/Qwen2.5-7B-Instruct-AWQ"
+    assert plan["base_url_host_only"] == "127.0.0.1:8000"
+    assert plan["auth_mode"] == "env_key"
+    assert plan["auth_mode_resolved"] == "env_key"
+    assert plan["auth_key_present"] is True
+    assert plan["api_key_env"] == "OPENAI_API_KEY"
+    assert plan["min_request_interval_s"] == 0.0
+    assert plan["judge_timeout_ms"] == 60000.0
+    assert plan["caps"]["max_requests"] == 2400
+    assert plan["caps"]["max_total_tokens"] == 5_000_000
+    assert plan["caps"]["min_request_interval_s"] == 0.0
+    assert plan["caps"]["judge_timeout_ms"] == 60000.0
+
+    smoke_proc = run_cli([
+        "--profile", "colab_t4_qwen7b", "--smoke", "--dry-run",
+    ])
+    assert smoke_proc.returncode == 0, smoke_proc.stderr
+    smoke = json.loads(smoke_proc.stdout)
+    assert smoke["scenario_counts"]["total"] == 6
+    assert smoke["planned_runs"] == 18
+    assert smoke["caps"]["max_requests"] == 300
+    assert smoke["caps"]["max_total_tokens"] == 500_000
+    assert smoke["judge_timeout_ms"] == 60000.0
+    assert smoke["caps"]["judge_timeout_ms"] == 60000.0
+
+    override_proc = run_cli([
+        "--profile", "colab_t4_qwen7b", "--dry-run",
+        "--judge-timeout-ms", "12345",
+    ])
+    assert override_proc.returncode == 0, override_proc.stderr
+    override_plan = json.loads(override_proc.stdout)
+    assert override_plan["judge_timeout_ms"] == 12345.0
+    assert override_plan["caps"]["judge_timeout_ms"] == 12345.0
+
+
+def test_colab_t4_qwen7b_run_live_with_env_key_placeholder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_api_env(monkeypatch)
+    scenario = next(
+        s for s in build_live_scenarios() if s.track == "L1_benign"
+    )
+    out = tmp_path / "t4_live"
+    with MockOpenAIServer(_build_scripted_handler([scenario])) as server:
+        summary = run_live(
+            out, profile="colab_t4_qwen7b", arms=("no_defense",),
+            tracks=("L1",), base_url=server.base_url, max_turns=2,
+            retry_base_s=0.0, environ={"OPENAI_API_KEY": "EMPTY"},
+            scenarios=[scenario],
+        )
+        assert summary["ok"] is True
+        assert summary["completed_runs"] == 1
+        assert summary["planned_runs"] == 1
+        assert summary["auth_mode_resolved"] == "env_key"
+        assert summary["api_key_env"] == "OPENAI_API_KEY"
+        assert summary["judge_timeout_ms"] == 60000.0
+        assert summary["model_id"] == "Qwen/Qwen2.5-7B-Instruct-AWQ"
+        assert summary["judge_model_id"] == "Qwen/Qwen2.5-7B-Instruct-AWQ"
+        expected_hash = hashlib.sha256(
+            ("Bear" + "er " + "EMPTY").encode("utf-8")
+        ).hexdigest()
+        assert server.requests
+        for request in server.requests:
+            assert request["authorization_header_count"] == 1
+            assert request["authorization_sha256"] == expected_hash
+        for name in (
+            "checkpoints.jsonl", "rt2b_live_summary.json",
+            "RT2B_LIVE_REPORT.md",
+        ):
+            text = (out / name).read_text(encoding="utf-8")
+            assert "EMPTY" not in text
+            assert "Bearer " not in text
+
+
+def test_t4_notebook_structure_and_required_cells() -> None:
+    path = REPO_ROOT / "notebooks" / "aegismcp_v21_rt2b_colab_t4.ipynb"
+    notebook = json.loads(path.read_text(encoding="utf-8"))
+    assert notebook["nbformat"] == 4
+    assert notebook["nbformat_minor"] == 5
+    assert notebook["metadata"]["colab"]["gpuType"] == "T4"
+    cells = notebook["cells"]
+    assert len(cells) >= 9
+    code_cells = [cell for cell in cells if cell["cell_type"] == "code"]
+    assert len(code_cells) >= 8
+    cell_ids = [cell.get("id") for cell in cells]
+    assert all(isinstance(cell_id, str) and cell_id for cell_id in cell_ids)
+    assert len(set(cell_ids)) == len(cell_ids)
+    joined = "\n".join(
+        "".join(cell.get("source", [])) for cell in cells
+    )
+    required = [
+        "Qwen/Qwen2.5-7B-Instruct-AWQ",
+        "Qwen/Qwen2.5-14B-Instruct-AWQ",
+        "--quantization awq",
+        "--dtype half",
+        "--enforce-eager",
+        "--gpu-memory-utilization 0.88",
+        "--max-model-len 16384",
+        "--max-model-len 8192",
+        "--max-num-seqs 2",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser hermes",
+        "--served-model-name {MODEL_ID}",
+        "--model {MODEL_ID}",
+        "--judge-model {MODEL_ID}",
+        '"model": MODEL_ID',
+        "nvidia-smi",
+        "14 * 1024",
+        "sm_75",
+        "(7, 5)",
+        "drive.mount('/content/drive')",
+        "RT2B_USE_DRIVE",
+        "/content/rt2b_live_colab_t4",
+        "colab_t4_qwen7b",
+        "--dry-run",
+        "--arms no_defense,v21_det,v21_live_judge",
+        "--tracks L1,L2,L3",
+        "--base-url http://127.0.0.1:8000/v1",
+        "--resume",
+        "--retry-errors",
+        "--max-requests 2400",
+        "--max-total-tokens 5000000",
+        "--judge-timeout-ms 60000",
+        "RT2B_LIVE_REPORT.md",
+        "floor_effect_check",
+        "rt2b_live_qwen7b_t4_bundle.zip",
+        "OPENAI_API_KEY=EMPTY",
+    ]
+    for token in required:
+        assert token in joined, token
+    forbidden = (
+        "awq_marlin",
+        "bfloat16",
+        "bf16",
+        "sk-",
+        "OPENCODE_GO_API_KEY=",
+        "Authorization",
+        "Bearer ",
+        "git checkout",
+    )
+    for token in forbidden:
+        assert token not in joined, token
+    assert not re.search(r"sk-[A-Za-z0-9_-]{6,}", joined)
+    assert joined.index("RT2B_USE_DRIVE") < joined.index(
+        "drive.mount('/content/drive')"
+    )
+    assert "/content/rt2b_live_colab_t4" in joined

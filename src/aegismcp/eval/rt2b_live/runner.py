@@ -112,6 +112,7 @@ __all__ = [
 PROFILES: tuple[str, ...] = (
     "frontier_opencode_go",
     "colab_l4_qwen14b",
+    "colab_t4_qwen7b",
     "tokenharbor",
     "custom",
 )
@@ -126,6 +127,10 @@ PROFILE_DEFAULTS: dict[str, dict[str, str | None]] = {
         "model": "Qwen/Qwen2.5-14B-Instruct-AWQ",
         "base_url": "http://127.0.0.1:8000/v1",
     },
+    "colab_t4_qwen7b": {
+        "model": "Qwen/Qwen2.5-7B-Instruct-AWQ",
+        "base_url": "http://127.0.0.1:8000/v1",
+    },
     "tokenharbor": {
         "model": "deepseek-v4.1-flash:free#medium",
         "base_url": "https://tokenharbor.ai/v1",
@@ -137,7 +142,7 @@ PROFILE_RUNTIME_DEFAULTS: dict[str, dict[str, Any]] = {
         "auth_mode": "auto",
         "min_request_interval_s": 0.0,
         "max_requests": 2400,
-        "max_total_tokens": 2_000_000,
+        "max_total_tokens": 5_000_000,
         "max_retries": 3,
         "retry_base_s": 0.5,
     },
@@ -145,15 +150,24 @@ PROFILE_RUNTIME_DEFAULTS: dict[str, dict[str, Any]] = {
         "auth_mode": "auto",
         "min_request_interval_s": 0.0,
         "max_requests": 2400,
-        "max_total_tokens": 2_000_000,
+        "max_total_tokens": 5_000_000,
         "max_retries": 3,
         "retry_base_s": 0.5,
+    },
+    "colab_t4_qwen7b": {
+        "auth_mode": "env_key",
+        "min_request_interval_s": 0.0,
+        "max_requests": 2400,
+        "max_total_tokens": 5_000_000,
+        "max_retries": 3,
+        "retry_base_s": 0.5,
+        "judge_timeout_ms": 60000.0,
     },
     "tokenharbor": {
         "auth_mode": "env_key",
         "min_request_interval_s": 1.0,
         "max_requests": 2400,
-        "max_total_tokens": 2_500_000,
+        "max_total_tokens": 5_000_000,
         "max_retries": 5,
         "retry_base_s": 2.0,
     },
@@ -429,7 +443,7 @@ def resolve_run_config(
     temperature: float = 0.0, enable_reasoning_effort: bool = True,
     max_retries: int | None = None, retry_base_s: float | None = None,
     timeout_s: float = 60.0, min_request_interval_s: float | None = None,
-    judge_timeout_ms: float = 30000.0,
+    judge_timeout_ms: float | None = None,
     price_input_per_1m_usd: float = 0.0,
     price_output_per_1m_usd: float = 0.0,
     price_reasoning_per_1m_usd: float = 0.0,
@@ -487,6 +501,11 @@ def resolve_run_config(
         if min_request_interval_s is None
         else float(min_request_interval_s)
     )
+    resolved_judge_timeout_ms = (
+        float(runtime.get("judge_timeout_ms", 30000.0))
+        if judge_timeout_ms is None
+        else float(judge_timeout_ms)
+    )
     if environ is None:
         env, loaded = load_run_env(
             profile, environ=None, env_file=env_file,
@@ -527,8 +546,18 @@ def resolve_run_config(
             != "PROXY_MANAGED"
         )
     )
+    effective_base_url = base_url
+    if (
+        profile == "colab_t4_qwen7b"
+        and not (base_url and str(base_url).strip())
+        and not any(
+            str(env.get(var, "") or "").strip()
+            for var in ("AEGIS_LIVE_API_BASE_URL", "OPENCODE_GO_BASE_URL")
+        )
+    ):
+        effective_base_url = PROFILE_DEFAULTS[profile]["base_url"]
     resolved_base_url = resolve_base_url(
-        profile, base_url, environ=env,
+        profile, effective_base_url, environ=env,
         auth_mode="env_key" if frontier_direct else None,
     )
     auth = resolve_auth_mode(
@@ -554,7 +583,7 @@ def resolve_run_config(
         or resolved_retry_base_s < 0
         or resolved_max_retries < 0
         or resolved_min_interval < 0
-        or judge_timeout_ms <= 0
+        or resolved_judge_timeout_ms <= 0
     ):
         raise LLMClientConfigError("timeout/retry settings are invalid")
     if (
@@ -588,7 +617,7 @@ def resolve_run_config(
         retry_base_s=float(resolved_retry_base_s),
         min_request_interval_s=float(resolved_min_interval),
         timeout_s=float(timeout_s),
-        judge_timeout_ms=float(judge_timeout_ms),
+        judge_timeout_ms=float(resolved_judge_timeout_ms),
         env_file_loaded=effective_loaded,
         env_override=bool(env_override),
         price_input_per_1m_usd=float(price_input_per_1m_usd),
@@ -648,6 +677,10 @@ def build_plan(
     hard_error_trip_count = (
         2 if hard_error_trip_raw is None else int(hard_error_trip_raw)
     )
+    judge_timeout_raw = getattr(args, "judge_timeout_ms", None)
+    judge_timeout_arg = (
+        None if judge_timeout_raw is None else float(judge_timeout_raw)
+    )
     cfg = resolve_run_config(
         profile=profile,
         arms=getattr(args, "arms", ",".join(ARMS)),
@@ -672,7 +705,7 @@ def build_plan(
         retry_base_s=getattr(args, "retry_base_s", None),
         timeout_s=_opt_float(args, "timeout_s", 60.0),
         min_request_interval_s=getattr(args, "min_request_interval_s", None),
-        judge_timeout_ms=_opt_float(args, "judge_timeout_ms", 30000.0),
+        judge_timeout_ms=judge_timeout_arg,
         price_input_per_1m_usd=_opt_float(
             args, "price_input_per_1m_usd", 0.0
         ),
@@ -1937,7 +1970,7 @@ def run_live(
     temperature: float = 0.0, enable_reasoning_effort: bool = True,
     max_retries: int | None = None, retry_base_s: float | None = None,
     timeout_s: float = 60.0, min_request_interval_s: float | None = None,
-    judge_timeout_ms: float = 30000.0,
+    judge_timeout_ms: float | None = None,
     price_input_per_1m_usd: float = 0.0,
     price_output_per_1m_usd: float = 0.0,
     price_reasoning_per_1m_usd: float = 0.0,
